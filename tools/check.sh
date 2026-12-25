@@ -19,11 +19,16 @@ if [ "${1:-}" != "--quick" ]; then
 	tmp=$(mktemp -d); export tmp
 	run() {
 		name=$(basename "$1")
-		if [[ $1 == tests/sim/* ]]; then cmd=(tools/sim.sh "/$name"); else cmd=(luau "$1"); fi
+		if [[ $1 == online* ]]; then cmd=(tools/sim.sh "$1"); elif [[ $1 == tests/sim/* ]]; then cmd=(tools/sim.sh "/$name"); else cmd=(luau "$1"); fi
 		if "${cmd[@]}" >"$tmp/$name" 2>&1; then echo "ok    $1"; else echo "FAIL  $1"; tail -60 "$tmp/$name"; exit 1; fi
 	}
 	export -f run
-	printf '%s\n' tests/sim/*.spec.luau tests/unit/*.spec.luau | xargs -P "$(nproc)" -I{} bash -c 'run {}' || fail=1
+	# The online spec plays every game, so its groups run on their own.
+	groups=$(grep -cE '^		\{ "' tests/sim/Online.spec.luau)
+	{
+		seq -f 'online group %g' "$groups"
+		ls tests/sim/*.spec.luau tests/unit/*.spec.luau | grep -v Online
+	} | xargs -P "$(nproc)" -I{} bash -c 'run "$1"' _ {} || fail=1
 	step "simulator self-test" tools/sim.sh --self
 	rm -rf "$tmp"
 fi

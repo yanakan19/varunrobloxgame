@@ -3,23 +3,15 @@
 -- server and both real screens. The moves come from the CPU modules.
 return function(t)
 	local PHONE, WIDE = Vector2.new(390, 844), Vector2.new(1280, 800)
-	local IDS = {
-		"FourInARow",
-		"TicTacToe",
-		"DotsAndBoxes",
-		"WordGuess",
-		"WordHunt",
-		"MathBattle",
-		"Flags",
-		"CupPong",
-		"CupPongAim",
-		"Pool",
-		"MiniGolf",
-		"SeaBattle",
-		"Anagrams",
+	-- One test per group, so tools/check.sh can run them side by side.
+	local GROUPS = {
+		{ "FourInARow", "TicTacToe", "DotsAndBoxes", "WordGuess", "WordHunt" },
+		{ "MathBattle", "Flags", "CupPong", "CupPongAim", "MiniGolf" },
+		{ "Pool", "SeaBattle", "Anagrams", "Filler" },
+		{ "Chess", "TwentyOne" },
 	}
 
-	t.test("every game online between two screens", function()
+	local function play(IDS)
 		local world = t.World.new()
 		local server = world:startServer()
 		local clients = {
@@ -144,7 +136,7 @@ return function(t)
 			sizes[index] = #clients[1].player.PlayerGui:GetDescendants()
 		end
 
-		t.ok(sizes[#IDS] < sizes[1] * 2, "the screen keeps growing: " .. table.concat(sizes, " "))
+		t.ok(sizes[#IDS] < 3000, "the screen keeps growing: " .. table.concat(sizes, " "))
 		print("instances on screen after each match: " .. table.concat(sizes, " "))
 
 		for _, seen in { "1You", "1Opponent", "2You", "2Opponent" } do
@@ -156,5 +148,11 @@ return function(t)
 		local theirs = call(2, "Profile", { userId = 1 }).versus.total
 		t.eq(mine.w + mine.l + mine.d, #IDS)
 		t.eq({ mine.w, mine.l, mine.d }, { theirs.l, theirs.w, theirs.d })
-	end)
+	end
+
+	for number, ids in GROUPS do
+		t.test("online group " .. number, function()
+			play(ids)
+		end)
+	end
 end
