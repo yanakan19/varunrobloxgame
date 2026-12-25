@@ -20,6 +20,7 @@ export type State = {
 	marks: { { boolean } }, -- [seat][round] right or not
 	done: boolean,
 	solo: boolean,
+	ask: number?, -- seconds a question stays open, where not ASK
 }
 
 local Rules = {
@@ -208,12 +209,12 @@ function Rules.validate(state: State, seat: number, action: unknown, now: number
 	return round == state.round
 		and Check.int(choice, 1, 4)
 		and state.picks[seat] == 0
-		and now - state.phaseAt <= Rules.ASK + Rules.GRACE
+		and now - state.phaseAt <= (state.ask or Rules.ASK) + Rules.GRACE
 end
 
 -- 100 for right, plus up to 50 for speed.
-function Rules.points(seconds: number): number
-	local slow = math.clamp((seconds - Rules.GRACE) / (Rules.ASK - Rules.GRACE), 0, 1)
+function Rules.points(seconds: number, ask: number?): number
+	local slow = math.clamp((seconds - Rules.GRACE) / ((ask or Rules.ASK) - Rules.GRACE), 0, 1)
 	return 100 + math.floor(50 * (1 - slow) + 0.5)
 end
 
@@ -222,7 +223,7 @@ local function reveal(state: State, now: number): Types.Event
 	local round = state.rounds[state.round]
 	for seat = 1, 2 do
 		local right = state.picks[seat] == round.answer
-		state.gains[seat] = if right then Rules.points(state.pickedAt[seat] - state.phaseAt) else 0
+		state.gains[seat] = if right then Rules.points(state.pickedAt[seat] - state.phaseAt, state.ask) else 0
 		state.score[seat] += state.gains[seat]
 		state.marks[seat][state.round] = right
 	end
@@ -246,7 +247,7 @@ function Rules.tick(state: State, now: number): { Types.Event }
 		return {}
 	end
 	if state.phase == "ask" then
-		if now - state.phaseAt > Rules.ASK + Rules.GRACE then
+		if now - state.phaseAt > (state.ask or Rules.ASK) + Rules.GRACE then
 			return { reveal(state, now) }
 		end
 		return {}

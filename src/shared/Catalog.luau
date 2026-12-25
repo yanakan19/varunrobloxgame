@@ -582,7 +582,13 @@ local games: { Types.GameInfo } = {
 		category = "brain",
 		blurb = "Spot the misfit",
 		solo = true,
-		howTo = { "Pick the one that does not belong." },
+		best = "high",
+		unit = "points",
+		howTo = {
+			"Tap the word that does not belong with the others.",
+			"Faster right answers score more.",
+			"Ten questions.",
+		},
 	},
 	{
 		id = "ElementSymbols",

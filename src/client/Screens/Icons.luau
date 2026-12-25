@@ -421,6 +421,17 @@ function drawings.NameThemAll(root)
 	end
 end
 
+function drawings.OddOneOut(root)
+	-- three of a kind and one that is not
+	for i, at in { { 29, 29 }, { 71, 29 }, { 29, 71 }, { 71, 71 } } do
+		box(root, at[1], at[2], 38, 38, if i == 4 then "near" else "card", 0.2)
+		if i < 4 then
+			dot(root, at[1], at[2], 22, "you")
+		end
+	end
+	box(root, 71, 71, 18, 18, "opp", 0.15, 45)
+end
+
 function drawings.Sudoku(root)
 	-- a small grid with one square being filled
 	box(root, 50, 50, 84, 84, "card", 0.1)

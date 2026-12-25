@@ -68,6 +68,10 @@ export type Kind = {
 	show: (cloth: GuiObject, state: any) -> (GuiObject, number),
 	-- The text size of one answer, where some are too long for the usual one.
 	answerSize: ((name: string) -> number)?,
+	-- Seconds on the timer bar, where not Flags' own.
+	ask: number?,
+	-- Adds to the picture once the answer is out.
+	revealed: ((cloth: GuiObject, state: any) -> ())?,
 }
 
 local FLAGS: Kind = {
@@ -331,6 +335,9 @@ function View.mount(ctx: Types.ViewContext, other: Kind?): Types.GameView
 		if kind.named then
 			note.Text ..= " · " .. state.choices[answer]
 		end
+		if kind.revealed then
+			kind.revealed(cloth, state)
+		end
 		if not animate then
 			return
 		end
@@ -381,7 +388,7 @@ function View.mount(ctx: Types.ViewContext, other: Kind?): Types.GameView
 		if state.phase ~= "ask" then
 			return
 		end
-		local left = math.clamp(1 - (ctx.now() - state.phaseAt) / Rules.ASK, 0, 1)
+		local left = math.clamp(1 - (ctx.now() - state.phaseAt) / (kind.ask or Rules.ASK), 0, 1)
 		bar.Size = UDim2.fromScale(left, 1)
 		local low = left < 0.25
 		if low ~= warned then

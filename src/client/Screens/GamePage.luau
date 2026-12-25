@@ -23,6 +23,7 @@ local COUNTED = {
 	Flags = "Questions",
 	HigherLower = "Questions",
 	Capitals = "Questions",
+	OddOneOut = "Questions",
 	CountryShapes = "Questions",
 	EmojiRiddles = "Questions",
 	MysteryAnimal = "Questions",
