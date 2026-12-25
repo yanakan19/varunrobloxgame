@@ -66,6 +66,8 @@ export type Kind = {
 	named: boolean, -- say the right name again under the picture
 	-- Draws this round into `cloth` and returns the drawing and its width over height.
 	show: (cloth: GuiObject, state: any) -> (GuiObject, number),
+	-- The text size of one answer, where some are too long for the usual one.
+	answerSize: ((name: string) -> number)?,
 }
 
 local FLAGS: Kind = {
@@ -285,6 +287,9 @@ function View.mount(ctx: Types.ViewContext, other: Kind?): Types.GameView
 		end
 		for i, choice in choices do
 			choice.label.Text = state.choices[i]
+			if kind.answerSize then
+				choice.label.TextSize = kind.answerSize(state.choices[i])
+			end
 			choice.label.TextTransparency = 0
 			markChoice(choice.stroke, false)
 			choice.dot.Visible = false

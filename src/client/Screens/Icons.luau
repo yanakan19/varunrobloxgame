@@ -390,6 +390,19 @@ function drawings.HigherLower(root, s)
 	end
 end
 
+function drawings.Capitals(root)
+	-- a domed hall with its columns and a flag
+	box(root, 50, 87, 86, 10, "text", 0.2)
+	for _, x in { 24, 41, 59, 76 } do
+		box(root, x, 71, 8, 22, "quiet", 0.2)
+	end
+	-- the roof beam covers the foot of the dome
+	box(root, 50, 44, 46, 30, "you", 0.5)
+	box(root, 50, 57, 72, 8, "text", 0.2)
+	box(root, 50, 19, 4, 20, "text", 0.3)
+	box(root, 61, 14, 20, 11, "opp", 0.15)
+end
+
 function drawings.Darts(root, s)
 	-- the board's rings, and a dart in the middle
 	dot(root, 50, 50, 88, "text")

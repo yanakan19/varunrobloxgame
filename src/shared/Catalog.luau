@@ -171,8 +171,8 @@ local games: { Types.GameInfo } = {
 		unit = "points",
 		howTo = {
 			"Pick the capital of the country shown.",
-			"Quick right answers score more.",
-			"A wrong answer locks you out for a moment.",
+			"Faster right answers score more.",
+			"Ten countries.",
 		},
 	},
 	{

@@ -51,6 +51,7 @@ Images.map = {
 	CountryShapes = { sheet = "games-3", cell = 4 },
 	Darts = { sheet = "games-3", cell = 3 },
 	HigherLower = { sheet = "games-3", cell = 5 },
+	Capitals = { sheet = "games-3", cell = 7 },
 	-- Plain white interface icons, tinted with ImageColor3.
 	["ui:play"] = { sheet = "games-2", cell = 5 },
 	["ui:social"] = { sheet = "games-2", cell = 6 },
