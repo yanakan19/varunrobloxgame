@@ -14,6 +14,8 @@ Images.sheets = {
 	["play-map"] = "",
 	["play-pool"] = "rbxassetid://102577867477063",
 	["play-sea"] = "",
+	["shapes-1"] = "", -- Country Shapes' outlines: 8 x 8 cells of 128 px (shapes.js)
+	["shapes-2"] = "",
 	["flairs-1"] = "rbxassetid://139346256787720",
 }
 
@@ -45,6 +47,7 @@ Images.map = {
 	ColourConnect = { sheet = "games-2", cell = 4 },
 	PenaltyShootout = { sheet = "games-3", cell = 1 },
 	MapPin = { sheet = "games-3", cell = 2 },
+	CountryShapes = { sheet = "games-3", cell = 4 },
 	-- Plain white interface icons, tinted with ImageColor3.
 	["ui:play"] = { sheet = "games-2", cell = 5 },
 	["ui:social"] = { sheet = "games-2", cell = 6 },

@@ -281,12 +281,9 @@ function Rules.best(state: State, seat: number): number?
 	return if usual and state.score[seat] > 0 then state.score[seat] else nil
 end
 
-function Rules.view(state: State, seat: number): any
+-- What every picture quiz shows; the picture and the names are the game's own.
+function Rules.board(state: State, seat: number): any
 	local round = state.rounds[state.round]
-	local names = {}
-	for i, id in round.choices do
-		names[i] = Countries.byId[id].name
-	end
 	local shown = state.phase == "reveal"
 	local right = { 0, 0 }
 	for s = 1, 2 do
@@ -307,8 +304,6 @@ function Rules.view(state: State, seat: number): any
 		},
 		phase = state.phase,
 		phaseAt = state.phaseAt,
-		flag = Countries.byId[round.id].spec, -- shapes only, never the name
-		choices = names,
 		pick = state.picks[seat],
 		opponentPicked = state.picks[3 - seat] ~= 0,
 		marks = table.clone(state.marks[seat]),
@@ -319,6 +314,18 @@ function Rules.view(state: State, seat: number): any
 		done = state.done,
 		solo = if state.solo then true else nil,
 	}
+end
+
+function Rules.view(state: State, seat: number): any
+	local round = state.rounds[state.round]
+	local view = Rules.board(state, seat)
+	local names = {}
+	for i, id in round.choices do
+		names[i] = Countries.byId[id].name
+	end
+	view.flag = Countries.byId[round.id].spec -- shapes only, never the name
+	view.choices = names
+	return view
 end
 
 return Rules

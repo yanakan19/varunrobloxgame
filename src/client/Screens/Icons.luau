@@ -343,6 +343,29 @@ function drawings.MapPin(root, s)
 	dot(root, 58, 27, 10, "card")
 end
 
+function drawings.CountryShapes(root, s)
+	-- an outline in blocks, a question, and four names to choose from
+	box(root, 36, 24, 46, 20, "you", 0.3)
+	box(root, 46, 42, 24, 30, "you", 0.3)
+	box(root, 57, 55, 30, 16, "you", 0.4)
+	box(root, 67, 65, 12, 14, "you", 0.3)
+	box(root, 17, 45, 11, 20, "you", 0.4)
+	dot(root, 80, 22, 30, "near")
+	Kit.text("?", math.floor(24 * s), {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.8, 0.22),
+		Size = UDim2.fromScale(0.3, 0.3),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextTruncate = Enum.TextTruncate.None,
+		FontFace = Theme.Bold,
+		Theme = { TextColor3 = "onColor" },
+		Parent = root,
+	})
+	for i = 0, 3 do
+		box(root, 31 + (i % 2) * 38, 80 + (i // 2) * 14, 34, 11, if i == 1 then "good" else "line", 0.4)
+	end
+end
+
 function drawings.Filler(root)
 	local rows: { { Theme.Token } } = {
 		{ "near", "good", "well", "opp" },

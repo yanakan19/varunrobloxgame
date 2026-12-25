@@ -58,7 +58,29 @@ local function markChoice(stroke: UIStroke, mine: boolean)
 	Theme.bind(stroke, { Color = if mine then "you" else "edge" })
 end
 
-function View.mount(ctx: Types.ViewContext): Types.GameView
+-- What a picture quiz puts above the four names. Country Shapes passes its own.
+export type Kind = {
+	name: string,
+	noun: string, -- "Flag 3 of 10"
+	flag: boolean, -- an edge around the picture
+	named: boolean, -- say the right name again under the picture
+	-- Draws this round into `cloth` and returns the drawing and its width over height.
+	show: (cloth: GuiObject, state: any) -> (GuiObject, number),
+}
+
+local FLAGS: Kind = {
+	name = "Flags",
+	noun = "Flag",
+	flag = true,
+	named = false,
+	show = function(cloth: GuiObject, state: any): (GuiObject, number)
+		local spec = state.flag
+		return Flag.draw(cloth, spec), spec.w / spec.h
+	end,
+}
+
+function View.mount(ctx: Types.ViewContext, other: Kind?): Types.GameView
+	local kind: Kind = other or FLAGS
 	local maid = Maid.new()
 	local state: any = ctx.state
 	local active = false
@@ -67,7 +89,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local picked = 0 -- my choice this round, as soon as it is tapped
 	local solo: boolean = state.solo == true
 
-	local root = maid:add(Kit.group({ Name = "Flags", Parent = ctx.parent }))
+	local root = maid:add(Kit.group({ Name = kind.name, Parent = ctx.parent }))
 
 	local dots = Kit.group({ Size = UDim2.new(1, 0, 0, 8), Parent = root }, {
 		Kit.stack("x", 6, Enum.HorizontalAlignment.Center),
@@ -105,7 +127,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		Parent = root,
 	})
 	local holder = Kit.new("Frame", {
-		Name = "FlagHolder",
+		Name = kind.noun .. "Holder",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromScale(1, 1),
@@ -113,7 +135,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		Parent = area,
 	})
 	local ratio = Kit.new("UIAspectRatioConstraint", { AspectRatio = 1.5, Parent = holder })
-	Kit.new("UIStroke", { Thickness = 1.5, Theme = { Color = "line" }, Parent = holder })
+	if kind.flag then
+		Kit.new("UIStroke", { Thickness = 1.5, Theme = { Color = "line" }, Parent = holder })
+	end
 	local cloth = Kit.new("CanvasGroup", {
 		Size = UDim2.fromScale(1, 1),
 		BackgroundTransparency = 1,
@@ -243,15 +267,14 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local function newRound(animate: boolean)
 		shownRound = state.round
 		picked = 0
-		local spec = state.flag
-		ratio.AspectRatio = spec.w / spec.h
 		cloth:ClearAllChildren()
-		local drawn = Flag.draw(cloth, spec)
+		local drawn, shape = kind.show(cloth, state)
+		ratio.AspectRatio = shape
 		cloth.Size = UDim2.fromScale(1, 1)
 		local full = holder.AbsoluteSize
 		if animate and not Motion.reduced() and full.X > 0 then
 			-- Unfurl from the hoist: the cloth widens while the drawing stays put.
-			drawn.Size = UDim2.fromOffset(spec.w / spec.h * full.Y, full.Y)
+			drawn.Size = UDim2.fromOffset(shape * full.Y, full.Y)
 			cloth.Size = UDim2.fromScale(0, 1)
 			local tween = Motion.to(cloth, 0.45, { Size = UDim2.fromScale(1, 1) })
 			tween.Completed:Once(function()
@@ -270,7 +293,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Theme.bind(choice.button, { BackgroundColor3 = "card" })
 		end
 		-- With nobody to wait for, the line under the flag keeps count instead.
-		note.Text = if solo then `Flag {state.round} of {state.rounds}` else ""
+		note.Text = if solo then `{kind.noun} {state.round} of {state.rounds}` else ""
 	end
 
 	local function showReveal(animate: boolean)
@@ -299,6 +322,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			if run > 1 then
 				note.Text = `Correct · {run} in a row`
 			end
+		end
+		if kind.named then
+			note.Text ..= " · " .. state.choices[answer]
 		end
 		if not animate then
 			return

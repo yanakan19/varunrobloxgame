@@ -23,7 +23,7 @@ return function(t)
 		{ "MathBattle", "Flags", "CupPong", "CupPongAim", "MiniGolf" },
 		{ "Pool", "SeaBattle", "Anagrams", "Filler" },
 		{ "Chess", "TwentyOne", "StackUp", "FiveInARow", "Game2048" },
-		{ "UltimateTicTacToe", "ColourConnect", "PenaltyShootout", "MapPin" },
+		{ "UltimateTicTacToe", "ColourConnect", "PenaltyShootout", "MapPin", "CountryShapes" },
 	}
 
 	local function play(IDS)
