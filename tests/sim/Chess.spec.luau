@@ -306,6 +306,7 @@ return function(t)
 			world:advance(0.3)
 			card = find("Chess")
 		end
+		a:reveal(card)
 		a:tap(card)
 		world:advance(1)
 		a:tap(find("Hard"))

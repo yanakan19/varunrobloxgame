@@ -53,6 +53,7 @@ resolve to that context, and yielding is allowed. **Anything that yields must be
 
 **Client** (the handle survives teleports) `player`, `gui` (PlayerGui), `game`, `server`, `viewport`, `run`,
 `require`, `leave()`, `resize(vector2)`, `invitePrompts`, `soundsPlayed`, `kickMessage`, any service by name.
+- `reveal(inst)` scrolls the list that `inst` is in until it is in view, as a person would before tapping
 - `tap(inst)` errors if hidden, disabled, zero size, off screen, clipped or covered by a button/Active element
 - `drag({Vector2,...}, seconds)` in AbsolutePosition coordinates; `type(textBox, text, enter?)`; `key(Enum.KeyCode.X)`
 - `find(fn | {Name, Text, ClassName})`, `findAll`, `findText(substring)`: visible objects under PlayerGui only

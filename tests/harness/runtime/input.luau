@@ -301,6 +301,23 @@ local function check(client, inst)
 	return p
 end
 
+-- Scroll the way a person would until `inst` is in view, if it is in a scrolling list.
+function Client:reveal(inst)
+	local scroll = inst.Parent
+	while scroll and scroll.ClassName ~= "ScrollingFrame" do
+		scroll = scroll.Parent
+	end
+	if scroll then
+		local top = inst.AbsolutePosition.Y - scroll.AbsolutePosition.Y
+		local over = top + inst.AbsoluteSize.Y - scroll.AbsoluteSize.Y
+		if top < 0 or over > 0 then
+			local by = if top < 0 then top - 16 else over + 16
+			scroll.CanvasPosition = V2(0, math.max(0, scroll.CanvasPosition.Y + by))
+			self.world:advance(0.1)
+		end
+	end
+end
+
 function Client:tap(inst)
 	local p = check(self, inst)
 	local ctx, world = self.ctx, self.world

@@ -15,6 +15,7 @@ return function(t)
 		local found = c:find({ Name = name, ClassName = "TextButton" })
 			or c:find({ Text = name, ClassName = "TextButton" })
 		t.ok(found, "no button " .. name .. "\n" .. c:tree())
+		c:reveal(found)
 		c:tap(found)
 		world:advance(settle or 0.6)
 	end
