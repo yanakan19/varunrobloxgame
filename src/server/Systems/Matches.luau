@@ -199,7 +199,8 @@ local function step(match: Match)
 		return
 	end
 	if rules.tick then
-		broadcast(match, rules.tick(match.state, now), false)
+		local events = rules.tick(match.state, now)
+		broadcast(match, events, rules.result(match.state) ~= nil)
 		checkResult(match)
 		if match.done then
 			return
@@ -208,7 +209,8 @@ local function step(match: Match)
 
 	if rules.duration then
 		if now >= rules.duration + ALLOWANCE and rules.finish then
-			broadcast(match, rules.finish(match.state, rules.duration), false)
+			-- Always sent: the final view reveals what was hidden during play.
+			broadcast(match, rules.finish(match.state, rules.duration), true)
 			checkResult(match)
 			if not match.done then
 				finish(match, { winner = 0, reason = "time" })

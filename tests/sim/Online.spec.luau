@@ -120,7 +120,10 @@ return function(t)
 				client:shot("online-" .. id .. "-end-" .. i)
 			end
 			if id == "WordHunt" then
-				t.ok(not clients[1]:findText("0 words"), "the screen agrees with the score")
+				t.ok(
+					clients[1]:findText("Best you both missed"),
+					"the word lists show\n" .. clients[1]:tree()
+				)
 			end
 			sizes[index] = #clients[1].player.PlayerGui:GetDescendants()
 		end

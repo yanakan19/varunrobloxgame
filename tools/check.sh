@@ -15,12 +15,16 @@ step "types" luau-lsp analyze --platform=roblox --sourcemap=sourcemap.json \
 	--definitions:@roblox="$DEFS" --ignore='src/server/Packages/**' src
 if [ "${1:-}" != "--quick" ]; then
 	step "build" rojo build default.project.json -o Minigames.rbxl
-	pids=(); specs=(tests/unit/*.spec.luau); tmp=$(mktemp -d)
-	for s in "${specs[@]}"; do luau "$s" >"$tmp/$(basename "$s")" 2>&1 & pids+=($!); done
-	for i in "${!specs[@]}"; do
-		if wait "${pids[$i]}"; then echo "ok    ${specs[$i]}"; else echo "FAIL  ${specs[$i]}"; cat "$tmp/$(basename "${specs[$i]}")"; fail=1; fi
-	done
+	# Every spec is independent, so run them side by side, a few at a time.
+	tmp=$(mktemp -d); export tmp
+	run() {
+		name=$(basename "$1")
+		if [[ $1 == tests/sim/* ]]; then cmd=(tools/sim.sh "/$name"); else cmd=(luau "$1"); fi
+		if "${cmd[@]}" >"$tmp/$name" 2>&1; then echo "ok    $1"; else echo "FAIL  $1"; tail -60 "$tmp/$name"; exit 1; fi
+	}
+	export -f run
+	printf '%s\n' tests/sim/*.spec.luau tests/unit/*.spec.luau | xargs -P "$(nproc)" -I{} bash -c 'run {}' || fail=1
+	step "simulator self-test" tools/sim.sh --self
 	rm -rf "$tmp"
-	if [ -x tools/sim.sh ]; then step "simulation" tools/sim.sh; fi
 fi
 exit $fail
