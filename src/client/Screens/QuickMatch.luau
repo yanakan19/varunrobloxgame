@@ -110,7 +110,8 @@ function QuickMatch.open(app: any)
 			local width = math.min(Layout.size().X - Theme.Gap.l * 2, 1424)
 			holder.Size = UDim2.new(0, width, 1, 0)
 			local title = head:FindFirstChildWhichIsA("TextLabel") :: TextLabel
-			title.TextSize = if width < 350 then 24 else Theme.Size.Title
+			local tight = width < 350
+			title.TextSize = if tight then Theme.Size.Heading else Theme.Size.Title
 			find.Size = UDim2.fromOffset(if wide then 400 else width - 6, 52)
 			-- Big tiles on wide screens, bigger still on tall ones.
 			local big = if Layout.size().Y > 900 then 176 else 128
