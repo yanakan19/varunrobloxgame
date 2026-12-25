@@ -212,8 +212,21 @@ One file, `src/shared/Versions.json`, feeds the What's New screen, `CHANGELOG.md
 | Version | What it brings |
 | --- | --- |
 | 1.0 | First release, 17 games (live now) |
-| 1.1 | New look, new Home, centred boards, How to Play, rounds, favourites, version history |
-| 1.2 | Social and leaderboards, new Profile, flairs, Settings |
-| 1.3 | Realistic Cup Pong, 8 Ball Pool and Mini Golf; new 21 Race, Four and Five in a Row, Filler |
-| 1.4 | Shop, and ready for under-16s |
-| 1.5 onwards | One new game each, in the order in section 10 |
+| 1.1 | New look, Social, flairs, rounds, realistic games, new rules (built, being tested) |
+| Next | Party Lobby, 2048, Ultimate Tic-Tac-Toe, Colour Connect, Penalty Shootout: each its own update, numbered as they are finished |
+| After that | Shop, ready for under-16s, then the rest of the games in section 10 |
+
+## 13. Party Lobby
+
+Set up one lobby with friends and play many games from it, instead of inviting them to each game.
+
+1. **Create Lobby** on Home. The host sets the number of players, 2 to 8. Private: friends join by invite or code.
+2. **Waiting:** everyone sees who is in, with flairs, and presses Ready. The host can start once everyone in the lobby is ready and there are at least 2.
+3. **Choosing games:** the host picks **One Game**, or **Game Mix** with 2 to 10 games. A mix plays every game picked once, in a shuffled order. Rounds are the usual number.
+4. **Playing:** every game is 1v1, so with more than 2 players they are paired up and play the same game at the same time. Pairs change each game. With an odd number one player sits out, and it is never the same player twice until everyone has. A win is 3 points, a draw or sitting out is 1.
+5. **Between games:** a scoreboard, what is next, and a short countdown. It waits for the slowest pair, up to the match limit.
+6. **At the end:** final scoreboard, then Play Again, Choose Games or Leave Lobby.
+
+**Leaving:** Leave Game forfeits that match and goes back to the lobby, still in for the next game. Leave Lobby forfeits any match being played and leaves for good. If the host leaves, the next player becomes host. Someone who loses connection has a short time to come back.
+
+Results count for records and XP like other matches against people. The present way to invite a friend to one game stays.
