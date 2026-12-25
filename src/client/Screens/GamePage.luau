@@ -21,6 +21,7 @@ local COUNTED = {
 	TwentyOne = "Points to win",
 	MiniGolf = "Holes",
 	Flags = "Questions",
+	HigherLower = "Questions",
 	Capitals = "Questions",
 	CountryShapes = "Questions",
 	EmojiRiddles = "Questions",

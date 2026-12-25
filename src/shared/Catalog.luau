@@ -193,14 +193,14 @@ local games: { Types.GameInfo } = {
 		id = "HigherLower",
 		name = "Higher or Lower",
 		category = "brain",
-		blurb = "Which country has more?",
+		blurb = "Which way does it go?",
 		solo = true,
 		best = "high",
 		unit = "points",
 		howTo = {
-			"Two countries, one question: which has more?",
-			"Right answers in a row are worth more.",
-			"Highest score when time runs out wins.",
+			"Is the second number higher or lower than the first?",
+			"Faster right answers score more.",
+			"Ten questions.",
 		},
 	},
 	{

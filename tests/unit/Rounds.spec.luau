@@ -94,13 +94,21 @@ local GAMES = {
 	ColourConnect = { 1, 3 },
 	Flags = { 5, 10, 15 },
 	CountryShapes = { 5, 10, 15 },
+	HigherLower = { 5, 10, 15 },
 	MapPin = { 3, 5, 10 },
 	MiniGolf = { 3, 6, 9 },
 	TwentyOne = { 3, 5, 7 },
 	Darts = { 1, 3 },
 }
-local COUNTED =
-	{ Flags = true, CountryShapes = true, MapPin = true, MiniGolf = true, TicTacToe = true, TwentyOne = true }
+local COUNTED = {
+	Flags = true,
+	HigherLower = true,
+	CountryShapes = true,
+	MapPin = true,
+	MiniGolf = true,
+	TicTacToe = true,
+	TwentyOne = true,
+}
 
 for id, choices in GAMES do
 	t.test(id .. ": a full match at every choice", function()

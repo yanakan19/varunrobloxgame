@@ -366,6 +366,30 @@ function drawings.CountryShapes(root, s)
 	end
 end
 
+function drawings.HigherLower(root, s)
+	-- a known number, a hidden one, and the two ways
+	for i, y in { 29, 71 } do
+		box(root, if i == 1 then 40 else 60, y, 52, 34, if i == 1 then "card" else "near", 0.25)
+		Kit.text(if i == 1 then "42" else "?", math.floor(22 * s), {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(if i == 1 then 0.4 else 0.6, y / 100),
+			Size = UDim2.fromScale(0.5, 0.34),
+			TextXAlignment = Enum.TextXAlignment.Center,
+			TextTruncate = Enum.TextTruncate.None,
+			FontFace = Theme.Bold,
+			Theme = { TextColor3 = if i == 1 then "text" else "onColor" },
+			Parent = root,
+		})
+	end
+	-- up and down arrows
+	for _, a in { { 82, 29, -1, "you" }, { 18, 71, 1, "opp" } } do
+		local x, y, way, token = a[1] :: number, a[2] :: number, a[3] :: number, a[4] :: Theme.Token
+		box(root, x, y, 7, 30, token, 0.5)
+		box(root, x - 6, y + way * 10, 7, 20, token, 0.5, way * 45)
+		box(root, x + 6, y + way * 10, 7, 20, token, 0.5, -way * 45)
+	end
+end
+
 function drawings.Darts(root, s)
 	-- the board's rings, and a dart in the middle
 	dot(root, 50, 50, 88, "text")
