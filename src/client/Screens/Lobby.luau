@@ -172,7 +172,8 @@ local function picker(app: any, current: () -> Types.Room): () -> ()
 			rings,
 			paint,
 			function(width, wide)
-				title.TextSize = if width < 350 then 24 else Theme.Size.Title
+				local tight = width < 350
+				title.TextSize = if tight then Theme.Size.Heading else Theme.Size.Title
 				done.Size = UDim2.fromOffset(if wide then 400 else width - 6, 52)
 			end
 		)
@@ -380,6 +381,7 @@ function Lobby.open(app: any, first: Types.Room): LobbyScreen
 					end
 				end, {
 					Name = "InviteMore",
+					Visible = #room.members < 2, -- nobody else fits
 					AnchorPoint = Vector2.new(1, 0.5),
 					Position = UDim2.new(1, -16, 0.5, 0),
 					Size = UDim2.fromOffset(104, 52),

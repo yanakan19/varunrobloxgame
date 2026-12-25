@@ -247,4 +247,41 @@ return function(t)
 		tap(world, b, "Confirm", 1.5)
 		seen(world, a, "Sam left the lobby")
 	end)
+
+	t.test("picking by tapping is seen live; fewer than 2 cannot finish", function()
+		local world, a, b = together(PHONE)
+		local function theirs()
+			local picks = b:find({ Name = "Picks" })
+			local n = 0
+			for _, child in picks:GetChildren() do
+				if child:IsA("Frame") then
+					n += 1
+				end
+			end
+			return n
+		end
+		local function tile(id)
+			local found = a:find({ Name = "LobbyPicker" }):FindFirstChild(id, true)
+			a:reveal(found)
+			a:tap(found)
+			world:advance(0.8)
+		end
+		a:run(function()
+			game:GetService("ReplicatedStorage").Remotes.Call
+				:InvokeServer("LobbySet", { picks = { "Chess", "Filler" } })
+		end)
+		world:advance(1)
+		t.eq(theirs(), 2)
+		tap(world, a, "ChooseGames", 1.5)
+		tile("TicTacToe")
+		t.eq(theirs(), 3)
+		tile("Chess")
+		t.eq(theirs(), 2)
+		tile("Filler")
+		seen(world, a, "Pick at least 2 games")
+		tile("FourInARow")
+		seen(world, a, "Done · 2 games")
+		tap(world, a, "Done", 1)
+		t.eq(theirs(), 2)
+	end)
 end

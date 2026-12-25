@@ -94,7 +94,7 @@ return function(t)
 		local all = #listed(a)
 		t.ok(all > 10, "every game is listed")
 		tap(world, a, "A to Z", 0.3)
-		t.eq(listed(a)[1], "TwentyOne")
+		t.eq({ listed(a)[1], listed(a)[2] }, { "Game2048", "TwentyOne" })
 		tap(world, a, "Brain", 0.3)
 		for _, id in listed(a) do
 			t.ok(id ~= "Chess", "a board game in Brain")
