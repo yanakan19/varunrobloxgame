@@ -9,6 +9,7 @@ Images.sheets = {
 	["games-2"] = "rbxassetid://112203540470543",
 	["games-3"] = "",
 	["play-darts"] = "",
+	["play-bowling"] = "",
 	["play-cup"] = "rbxassetid://110296095023053",
 	["play-goal"] = "",
 	["play-golf"] = "rbxassetid://72133928057089",
@@ -56,6 +57,7 @@ Images.map = {
 	Capitals = { sheet = "games-3", cell = 7 },
 	NameThemAll = { sheet = "games-3", cell = 8 },
 	Sudoku = { sheet = "games-3", cell = 10 },
+	Bowling = { sheet = "games-3", cell = 9 },
 	-- Plain white interface icons, tinted with ImageColor3.
 	["ui:play"] = { sheet = "games-2", cell = 5 },
 	["ui:social"] = { sheet = "games-2", cell = 6 },

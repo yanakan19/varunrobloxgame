@@ -342,7 +342,7 @@ local games: { Types.GameInfo } = {
 		best = "high",
 		unit = "points",
 		howTo = {
-			"Set your spot and aim, then flick to bowl.",
+			"Slide to your spot, then swipe up. Curve it for spin.",
 			"Two balls a frame. Strikes and spares earn extra.",
 			"Highest score after five frames wins.",
 		},

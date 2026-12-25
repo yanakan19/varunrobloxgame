@@ -29,8 +29,13 @@ local EMOJI = { "👍", "😂", "😮", "😅", "🔥", "👏" }
 local ROUND_CARD = 1.5 -- seconds
 -- What the line under a name says, for games whose score is not rounds.
 local PENALTY_DECIDE = 10 -- Penalty Shootout's time to choose
-local COUNTS: { [string]: string } =
-	{ Filler = "Tiles", TwentyOne = "Points", MiniGolf = "Strokes", PenaltyShootout = "Goals" }
+local COUNTS: { [string]: string } = {
+	Filler = "Tiles",
+	TwentyOne = "Points",
+	MiniGolf = "Strokes",
+	PenaltyShootout = "Goals",
+	Bowling = "Points",
+}
 local LEVELS = { easy = "Easy", medium = "Medium", hard = "Hard" }
 
 local Match = {}

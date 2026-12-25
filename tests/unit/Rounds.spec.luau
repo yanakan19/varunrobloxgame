@@ -102,6 +102,7 @@ local GAMES = {
 	TwentyOne = { 3, 5, 7 },
 	Darts = { 1, 3 },
 	TankDuel = { 1, 3 },
+	Bowling = { 3, 5, 10 },
 }
 local COUNTED = {
 	Flags = true,
@@ -110,6 +111,7 @@ local COUNTED = {
 	CountryShapes = true,
 	MapPin = true,
 	MiniGolf = true,
+	Bowling = true,
 	TicTacToe = true,
 	TwentyOne = true,
 }

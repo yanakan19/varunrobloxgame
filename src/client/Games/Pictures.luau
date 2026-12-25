@@ -51,6 +51,10 @@ local pieces: { [string]: Piece } = {
 	keeperOpp = piece("goal", 800, 350, 180, 250),
 }
 pieces.worldMap = piece("map", 0, 0, 1024, 512) -- Map Pin's world (map.js)
+pieces.laneArt = piece("bowling", 0, 0, 600, 960)
+pieces.pin = piece("bowling", 620, 0, 120, 270)
+pieces.pinDown = piece("bowling", 620, 290, 264, 120)
+pieces.bowlingBall = piece("bowling", 620, 430, 200, 200)
 pieces.dartBoard = piece("darts", 0, 0, 800, 800)
 pieces.dartYou = piece("darts", 812, 0, 200, 200)
 pieces.dartOpp = piece("darts", 812, 204, 200, 200)

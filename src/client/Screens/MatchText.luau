@@ -36,6 +36,7 @@ local PLAIN = {
 	["all square"] = "All square after ten each",
 	zero = "Checked out on zero",
 	knockout = "A tank ran out of health",
+	pins = "Most points wins",
 	tiles = "Most tiles wins",
 	checkmate = "Checkmate",
 	stalemate = "Stalemate: no legal moves",

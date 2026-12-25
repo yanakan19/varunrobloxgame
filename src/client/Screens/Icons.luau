@@ -435,6 +435,21 @@ function drawings.Sudoku(root)
 	dot(root, 50, 50, 12, "you")
 end
 
+function drawings.Bowling(root)
+	-- three pins and a ball
+	for _, at in { { 24, 40 }, { 76, 40 }, { 50, 34 } } do
+		local x, y = at[1], at[2]
+		box(root, x, y + 12, 24, 36, "card", 0.5)
+		box(root, x, y - 10, 10, 22, "card", 0.5)
+		dot(root, x, y - 20, 16, "card")
+		box(root, x, y - 4, 13, 4, "opp", 0.2)
+	end
+	dot(root, 50, 72, 48, "you")
+	for _, at in { { 43, 65 }, { 56, 65 }, { 50, 75 } } do
+		dot(root, at[1], at[2], 7, "text")
+	end
+end
+
 function drawings.Darts(root, s)
 	-- the board's rings, and a dart in the middle
 	dot(root, 50, 50, 88, "text")

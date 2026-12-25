@@ -25,7 +25,7 @@ return function(t)
 		{ "Chess", "TwentyOne", "StackUp", "FiveInARow", "Game2048" },
 		{ "UltimateTicTacToe", "ColourConnect", "PenaltyShootout", "MapPin", "CountryShapes" },
 		{ "Darts", "HigherLower", "Capitals", "TankDuel", "NameThemAll" },
-		{ "Sudoku" },
+		{ "Sudoku", "Bowling" },
 	}
 
 	local function play(IDS)

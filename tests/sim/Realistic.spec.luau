@@ -38,6 +38,7 @@ return function(t)
 				"play-map",
 				"play-darts",
 				"play-tanks",
+				"play-bowling",
 			}
 		do
 			t.eq(Images.sheets[sheet], "", sheet .. " is for the owner to upload")
@@ -252,6 +253,13 @@ return function(t)
 				t.eq(s.find("Sky") ~= nil, pictures)
 				t.eq(s.find("Tank1"):FindFirstChild("Art") ~= nil, pictures)
 				s.client:shot("real_tanks_" .. tag)
+			end)
+
+			t.test("bowling " .. tag, function()
+				local s = stage(screen, "Bowling", pictures, theme)
+				t.eq(s.find("Lane"):FindFirstChild("Art") ~= nil, pictures)
+				t.eq(s.find("Pin1"):FindFirstChild("Up"):IsA("ImageLabel"), pictures)
+				s.client:shot("real_bowling_" .. tag)
 			end)
 
 			t.test("golf " .. tag, function()
