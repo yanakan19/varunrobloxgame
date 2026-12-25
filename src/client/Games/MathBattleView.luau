@@ -344,8 +344,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	arrange()
 	reset(state)
 
-	maid:add(UserInputService.InputBegan:Connect(function(input)
-		if UserInputService:GetFocusedTextBox() then
+	maid:add(UserInputService.InputBegan:Connect(function(input, taken)
+		if taken or UserInputService:GetFocusedTextBox() then
 			return
 		end
 		local digit = DIGIT_KEYS[input.KeyCode]

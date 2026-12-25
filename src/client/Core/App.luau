@@ -338,7 +338,6 @@ function app.moving()
 		local column = Common.page(screen.frame, 420, 12, 180)
 		Common.centered("Moving you over", 28, nil, { LayoutOrder = 1, Parent = column })
 		Common.centered("Joining your friend's server.", 16, "quiet", { LayoutOrder = 2, Parent = column })
-		Common.button("Stay here", "soft", screen.close, { LayoutOrder = 3, Parent = column })
 		screen.maid:add(task.delay(40, function()
 			screen.close()
 			app.toast("Could not move servers. Try the code again.")
@@ -476,12 +475,13 @@ local function listen()
 end
 
 local function keys()
-	UserInputService.InputBegan:Connect(function(input: InputObject)
+	UserInputService.InputBegan:Connect(function(input: InputObject, taken: boolean)
 		local key = input.KeyCode
 		if key == Enum.KeyCode.Escape or key == Enum.KeyCode.ButtonB then
 			Router.back()
 		elseif
 			(key == Enum.KeyCode.Return or key == Enum.KeyCode.KeypadEnter)
+			and not taken
 			and not UserInputService:GetFocusedTextBox()
 		then
 			Router.enter()
@@ -493,8 +493,6 @@ end
 function App.start(root: Frame, overlay: Frame)
 	app.overlay = overlay
 	local boot = Boot.open(overlay)
-	Net.start()
-	listen()
 
 	local function load()
 		local reply = Net.call("Bootstrap", {})
@@ -512,6 +510,10 @@ function App.start(root: Frame, overlay: Frame)
 		Router.start(root, tabs)
 		shell = Shell.build(tabs, app)
 		keys()
+		-- Only now is there somewhere to draw what the server says. Anything it sent
+		-- while we loaded (a link can drop you straight into a match) waits in the remote.
+		listen()
+		Net.start()
 		boot.done()
 		if data.room then
 			app.onRoom(data.room)

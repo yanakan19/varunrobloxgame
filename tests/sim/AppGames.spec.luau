@@ -133,6 +133,25 @@ return function(t)
 		t.ok(b:findText("Robin") and a:findText("Sam"), b:tree())
 	end)
 
+	t.test("a friend's link lands you in the match, even when loading is slow", function()
+		local world = t.World.new({ dsLatency = 2 })
+		local server = world:startServer()
+		local a = server:join({ UserId = 1, Name = "Robin", viewport = PHONE })
+		world:advance(8)
+		tap(world, a, "TicTacToe")
+		tap(world, a, "Play a friend", 2)
+		local code = ""
+		for i = 1, 5 do
+			code ..= a:find({ Name = "Code" .. i }).Text
+		end
+		local link = `\{"code":"{code}"}`
+		local b = server:join({ UserId = 2, Name = "Sam", viewport = PHONE, launchData = link })
+		world:advance(12)
+		t.ok(a:findText("Sam"), a:tree())
+		t.ok(b:find({ Name = "Leave", ClassName = "TextButton" }), "Sam sees the match\n" .. b:tree())
+		t.ok(b:findText("Robin"), "Sam sees Robin\n" .. b:tree())
+	end)
+
 	t.test("no server answers, then it does", function()
 		local world = t.World.new()
 		local server = world:startServer()

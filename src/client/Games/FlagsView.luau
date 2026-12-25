@@ -339,8 +339,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 	end))
 
-	maid:add(UserInputService.InputBegan:Connect(function(input)
-		if UserInputService:GetFocusedTextBox() then
+	maid:add(UserInputService.InputBegan:Connect(function(input, taken)
+		if taken or UserInputService:GetFocusedTextBox() then
 			return
 		end
 		local i = table.find(KEYS, input.KeyCode)

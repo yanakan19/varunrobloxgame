@@ -299,8 +299,12 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 	end
 
-	maid:add(UserInputService.InputBegan:Connect(function(input: InputObject)
-		if input.UserInputType ~= Enum.UserInputType.Keyboard or UserInputService:GetFocusedTextBox() then
+	maid:add(UserInputService.InputBegan:Connect(function(input: InputObject, taken: boolean)
+		if
+			taken
+			or input.UserInputType ~= Enum.UserInputType.Keyboard
+			or UserInputService:GetFocusedTextBox()
+		then
 			return
 		end
 		local code = input.KeyCode

@@ -69,8 +69,21 @@ local Theme = {
 	Bold = Font.new(FAMILY, Enum.FontWeight.Bold),
 }
 
--- Weak keys, so a destroyed instance drops out on its own.
-local bound: { [Instance]: { [string]: Token } } = setmetatable({}, { __mode = "k" }) :: any
+-- Strong keys: a weak entry can vanish while its instance is still on screen,
+-- because the engine's own hold on an instance does not count.
+local bound: { [Instance]: { [string]: Token } } = {}
+
+local function tokensOf(instance: Instance): { [string]: Token }
+	local current = bound[instance]
+	if not current then
+		current = {}
+		bound[instance] = current
+		instance.Destroying:Once(function()
+			bound[instance] = nil
+		end)
+	end
+	return current
+end
 
 function Theme.color(token: Token): Color3
 	return palettes[Theme.name][token]
@@ -78,9 +91,8 @@ end
 
 -- Theme.bind(label, { TextColor3 = "text" }). Call again to change a token.
 function Theme.bind(instance: Instance, tokens: { [string]: Token })
-	local current = bound[instance] or {}
+	local current = tokensOf(instance)
 	local target: any = instance
-	bound[instance] = current
 	for property, token in tokens do
 		current[property] = token
 		target[property] = Theme.color(token)
@@ -89,8 +101,7 @@ end
 
 -- Same as bind, but glides to the new colour.
 function Theme.glide(instance: Instance, tokens: { [string]: Token }, seconds: number?)
-	local current = bound[instance] or {}
-	bound[instance] = current
+	local current = tokensOf(instance)
 	local goal: { [string]: any } = {}
 	for property, token in tokens do
 		current[property] = token

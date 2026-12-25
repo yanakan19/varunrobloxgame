@@ -111,7 +111,7 @@ local function prune()
 	end
 end
 
-local function write(pair: string, gameId: string, outcome: string)
+local function write(pair: string, tagged: { number }, gameId: string, outcome: string)
 	prune()
 	writing += 1
 	task.spawn(function()
@@ -123,7 +123,8 @@ local function write(pair: string, gameId: string, outcome: string)
 					local head = old or blank()
 					head.games = head.games or {}
 					add(head, gameId, outcome)
-					return head
+					-- Tagged with both people, so Roblox can find it for a deletion request.
+					return head, tagged
 				end)
 			)
 		end)
@@ -277,7 +278,7 @@ function Records.record(summary: Summary): { Outcome }
 				outcomes[seat].versus = clone(next, player.userId > summary.players[3 - seat].userId)
 			end
 		end
-		write(pair, summary.gameId, outcome)
+		write(pair, { a.userId, b.userId }, summary.gameId, outcome)
 	end
 	return outcomes
 end

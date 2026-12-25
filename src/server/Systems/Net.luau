@@ -15,7 +15,7 @@ local Net = {}
 -- { tokens per second, burst }
 local DEFAULT_RATE = { 5, 10 }
 local RATES: { [string]: { number } } = {
-	Profile = { 2, 6 },
+	Profile = { 0.5, 8 }, -- each one can cost a DataStore read, which saves need too
 	RoomCreate = { 1, 5 },
 	RoomJoin = { 1, 5 },
 	RoomInvite = { 1, 6 },
@@ -30,7 +30,7 @@ local actHandler: ((Player, string, unknown) -> ())? = nil
 local buckets: { [Player]: { [string]: { tokens: number, at: number } } } = {}
 local push: RemoteEvent
 -- A leaving player can still be found in Players while PlayerRemoving runs.
-local gone: { [Player]: true } = setmetatable({}, { __mode = "k" }) :: any
+local gone: { [Player]: true } = {}
 
 local function allow(player: Player, key: string): boolean
 	local rate = RATES[key] or DEFAULT_RATE
@@ -125,6 +125,9 @@ end
 
 function Net.forget(player: Player)
 	gone[player] = true
+	task.delay(10, function()
+		gone[player] = nil
+	end)
 	buckets[player] = nil
 end
 

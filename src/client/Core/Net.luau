@@ -18,7 +18,7 @@ local function remote(name: string): any
 	return if found then found:WaitForChild(name, TIMEOUT) else nil
 end
 
--- Connects Push once. Subscribe with Net.on before calling Bootstrap.
+-- Connects Push once. Subscribe with Net.on first: what arrived earlier is delivered now.
 function Net.start()
 	task.spawn(function()
 		-- No timeout: a slow server must not leave the app deaf after a retry.
