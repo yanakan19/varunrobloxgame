@@ -218,15 +218,14 @@ One file, `src/shared/Versions.json`, feeds the What's New screen, `CHANGELOG.md
 
 ## 13. Party Lobby
 
-Set up one lobby with friends and play many games from it, instead of inviting them to each game.
+Set up one lobby with a friend and play many games from it, instead of inviting them to each game. Two players, private.
 
-1. **Create Lobby** on Home. The host sets the number of players, 2 to 8. Private: friends join by invite or code.
-2. **Waiting:** everyone sees who is in, with flairs, and presses Ready. The host can start once everyone in the lobby is ready and there are at least 2.
+1. **Create Lobby** on Home. The friend joins by invite or code.
+2. **Waiting:** both players are shown with their flairs, and both press Ready.
 3. **Choosing games:** the host picks **One Game**, or **Game Mix** with 2 to 10 games. A mix plays every game picked once, in a shuffled order. Rounds are the usual number.
-4. **Playing:** every game is 1v1, so with more than 2 players they are paired up and play the same game at the same time. Pairs change each game. With an odd number one player sits out, and it is never the same player twice until everyone has. A win is 3 points, a draw or sitting out is 1.
-5. **Between games:** a scoreboard, what is next, and a short countdown. It waits for the slowest pair, up to the match limit.
-6. **At the end:** final scoreboard, then Play Again, Choose Games or Leave Lobby.
+4. **Between games:** the score in games won, what is next, and a short countdown.
+5. **At the end:** final score, then Play Again, Choose Games or Leave Lobby.
 
-**Leaving:** Leave Game forfeits that match and goes back to the lobby, still in for the next game. Leave Lobby forfeits any match being played and leaves for good. If the host leaves, the next player becomes host. Someone who loses connection has a short time to come back.
+**Leaving:** Leave Game forfeits that match and goes back to the lobby, still in for the next game. Leave Lobby forfeits any match being played and leaves for good; the friend stays in the lobby as host and can invite someone else. Someone who loses connection has a short time to come back.
 
-Results count for records and XP like other matches against people. The present way to invite a friend to one game stays.
+Results count for records and XP like other matches against people. The present way to invite a friend to one game stays. Build it so that more players could be added later.
