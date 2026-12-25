@@ -58,6 +58,7 @@ Images.map = {
 	NameThemAll = { sheet = "games-3", cell = 8 },
 	Sudoku = { sheet = "games-3", cell = 10 },
 	Bowling = { sheet = "games-3", cell = 9 },
+	Backwords = { sheet = "games-3", cell = 11 },
 	OddOneOut = { sheet = "games-3", cell = 12 },
 	ElementSymbols = { sheet = "games-3", cell = 13 },
 	-- Plain white interface icons, tinted with ImageColor3.

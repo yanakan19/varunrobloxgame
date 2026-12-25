@@ -84,6 +84,7 @@ local GAMES = {
 	TicTacToe = { 1, 3, 5 },
 	UltimateTicTacToe = { 1, 3 },
 	WordGuess = { 1, 3 },
+	Backwords = { 1, 3 },
 	WordHunt = { 1, 3 },
 	Anagrams = { 1, 3 },
 	CupPong = { 1, 3 },

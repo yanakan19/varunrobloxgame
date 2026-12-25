@@ -27,6 +27,7 @@ return function(t)
 		{ "Darts", "HigherLower", "Capitals", "TankDuel", "NameThemAll" },
 		{ "Sudoku", "Bowling" },
 		{ "OddOneOut", "ElementSymbols" },
+		{ "Backwords" },
 	}
 
 	local function play(IDS)

@@ -532,7 +532,14 @@ local games: { Types.GameInfo } = {
 		name = "Backwords",
 		category = "brain",
 		blurb = "Find words for the colours",
-		howTo = { "Type a word that would get the colours shown." },
+		solo = true,
+		best = "low",
+		unit = "seconds",
+		howTo = {
+			"The answer is shown. Type a real word that gets the outlined colours.",
+			"Green: right spot. Yellow: wrong spot. Grey: not in the word.",
+			"Fill all four rows first. A word with other colours costs a life.",
+		},
 	},
 	{
 		id = "MemoryMatch",

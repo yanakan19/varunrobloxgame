@@ -477,6 +477,17 @@ function drawings.Bowling(root)
 	end
 end
 
+function drawings.Backwords(root)
+	-- the answer on top, two rows of colours under it
+	box(root, 50, 22, 30, 28, "card", 0.2)
+	box(root, 50, 22, 12, 12, "you", 0.2)
+	for r, row in { { "good", "line", "near" }, { "near", "good", "line" } } :: { { Theme.Token } } do
+		for c, token in row do
+			box(root, 24 + (c - 1) * 26, 32 + r * 22, 22, 18, token, 0.2)
+		end
+	end
+end
+
 function drawings.Darts(root, s)
 	-- the board's rings, and a dart in the middle
 	dot(root, 50, 50, 88, "text")

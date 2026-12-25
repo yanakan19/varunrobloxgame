@@ -107,7 +107,9 @@ return function(t)
 				t.near(middle(area).Y, between, 1, id .. " area")
 
 				-- A keyboard stays close under its rows, and the two are centred together.
-				local board = if id == "WordGuess" then nil else holder:FindFirstChild("Board", true)
+				local board = if id == "WordGuess" or id == "Backwords"
+					then nil
+					else holder:FindFirstChild("Board", true)
 				local low, high
 				if board then
 					low, high = board.AbsolutePosition, board.AbsolutePosition + board.AbsoluteSize

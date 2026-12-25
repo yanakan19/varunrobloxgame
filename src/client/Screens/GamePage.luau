@@ -33,6 +33,7 @@ local COUNTED = {
 	Darts = "Turns",
 	PenaltyShootout = "Shots each",
 	WordGuess = "Rounds",
+	Backwords = "Words",
 	WordHunt = "Rounds",
 	Anagrams = "Rounds",
 	NameThemAll = "Categories",

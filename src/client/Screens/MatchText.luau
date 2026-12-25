@@ -77,6 +77,13 @@ function MatchText.reason(why: string, outcome: Outcome, them: string): string
 			then "The same number of right squares"
 			elseif won then "You had more right squares"
 			else them .. " had more right squares"
+	elseif why == "filled" then
+		return if won then "You filled every row first" else them .. " filled every row first"
+	elseif why == "rows" then
+		return if outcome == "draw"
+			then "The same number of rows"
+			elseif won then "You filled more rows"
+			else them .. " filled more rows"
 	elseif why == "faster" then
 		return if won then "You were faster" else them .. " was faster"
 	elseif PLAIN[why] then
