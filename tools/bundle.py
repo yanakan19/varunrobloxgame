@@ -11,7 +11,7 @@ import argparse, os, pathlib, subprocess, sys
 REPO = pathlib.Path(__file__).resolve().parent.parent
 TESTS = REPO / "tests"
 OUT = TESTS / ".out"
-PROFILESTORE = pathlib.Path("/opt/rbx/dl/ProfileStore.luau")
+PROFILESTORE = REPO / "src/server/Packages/ProfileStore.luau"
 
 
 def lit(text):

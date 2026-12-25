@@ -2,7 +2,7 @@
 """Regenerate runtime/api_gen.luau from a Roblox globalTypes.d.luau."""
 import re, sys, pathlib
 
-SRC = sys.argv[1] if len(sys.argv) > 1 else "/opt/rbx/dl/globalTypes.d.luau"
+SRC = sys.argv[1] if len(sys.argv) > 1 else ".tools/globalTypes.d.luau"
 OUT = pathlib.Path(__file__).parent / "runtime" / "api_gen.luau"
 
 WANT = """Instance Object ServiceProvider DataModel Workspace Model Camera Folder Configuration
