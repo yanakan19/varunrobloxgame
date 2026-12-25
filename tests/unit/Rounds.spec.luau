@@ -96,6 +96,7 @@ local GAMES = {
 	CountryShapes = { 5, 10, 15 },
 	HigherLower = { 5, 10, 15 },
 	Capitals = { 5, 10, 15 },
+	NameThemAll = { 1, 3, 5 },
 	MapPin = { 3, 5, 10 },
 	MiniGolf = { 3, 6, 9 },
 	TwentyOne = { 3, 5, 7 },

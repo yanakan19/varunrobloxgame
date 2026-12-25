@@ -34,6 +34,7 @@ local COUNTED = {
 	WordGuess = "Rounds",
 	WordHunt = "Rounds",
 	Anagrams = "Rounds",
+	NameThemAll = "Categories",
 }
 
 local GamePage = {}

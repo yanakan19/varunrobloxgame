@@ -54,6 +54,7 @@ Images.map = {
 	HigherLower = { sheet = "games-3", cell = 5 },
 	TankDuel = { sheet = "games-3", cell = 6 },
 	Capitals = { sheet = "games-3", cell = 7 },
+	NameThemAll = { sheet = "games-3", cell = 8 },
 	-- Plain white interface icons, tinted with ImageColor3.
 	["ui:play"] = { sheet = "games-2", cell = 5 },
 	["ui:social"] = { sheet = "games-2", cell = 6 },

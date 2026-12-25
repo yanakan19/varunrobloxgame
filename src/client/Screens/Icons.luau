@@ -403,6 +403,24 @@ function drawings.Capitals(root)
 	box(root, 61, 14, 20, 11, "opp", 0.15)
 end
 
+function drawings.NameThemAll(root)
+	-- a list being ticked off
+	box(root, 50, 50, 68, 84, "card", 0.14)
+	for i, token in { "good", "good", "near" } :: { Theme.Token } do
+		local y = 8 + i * 21
+		dot(root, 30, y, 13, token)
+		box(
+			root,
+			if i == 3 then 50 else 58,
+			y,
+			if i == 3 then 18 else 34,
+			8,
+			if i == 3 then "line" else "you",
+			0.5
+		)
+	end
+end
+
 function drawings.Darts(root, s)
 	-- the board's rings, and a dart in the middle
 	dot(root, 50, 50, 88, "text")

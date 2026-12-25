@@ -115,6 +115,7 @@ rounds(
 	{ "UltimateTicTacToe", "CupPong", "CupPongAim", "Pool", "SeaBattle", "StackUp", "Game2048" }
 )
 rounds(1, { 1 }, { "Chess" })
+rounds(1, { 1, 3, 5 }, { "NameThemAll" })
 
 -- Games with a choice of length. A game not listed has only one.
 Settings.rounds = byGame
