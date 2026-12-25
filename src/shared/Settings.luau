@@ -101,7 +101,7 @@ rounds(10, { 5, 10, 15 }, { "Flags", "Capitals", "CountryShapes", "EmojiRiddles"
 rounds(5, { 3, 5, 10 }, { "MapPin", "Bowling", "Archery", "Darts", "PenaltyShootout" })
 rounds(3, { 3, 6, 9 }, { "MiniGolf" })
 rounds(1, { 1, 3, 5 }, { "FourInARow", "FiveInARow", "Filler", "DotsAndBoxes" })
-rounds(1, { 1, 3 }, { "WordGuess", "WordHunt", "Anagrams", "WordBits", "WordCross" })
+rounds(1, { 1, 3 }, { "WordGuess", "WordHunt", "Anagrams", "WordBits", "WordCross", "ColourConnect" })
 rounds(5, { 3, 5, 7 }, { "TwentyOne" })
 rounds(
 	1,

@@ -39,6 +39,7 @@ Images.map = {
 	Anagrams = { sheet = "games-2", cell = 1 },
 	Game2048 = { sheet = "games-2", cell = 2 },
 	UltimateTicTacToe = { sheet = "games-2", cell = 3 },
+	ColourConnect = { sheet = "games-2", cell = 4 },
 	-- Plain white interface icons, tinted with ImageColor3.
 	["ui:play"] = { sheet = "games-2", cell = 5 },
 	["ui:social"] = { sheet = "games-2", cell = 6 },

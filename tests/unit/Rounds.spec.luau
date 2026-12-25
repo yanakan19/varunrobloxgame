@@ -91,6 +91,7 @@ local GAMES = {
 	SeaBattle = { 1, 3 },
 	StackUp = { 1, 3 },
 	Game2048 = { 1, 3 },
+	ColourConnect = { 1, 3 },
 	Flags = { 5, 10, 15 },
 	MiniGolf = { 3, 6, 9 },
 	TwentyOne = { 3, 5, 7 },

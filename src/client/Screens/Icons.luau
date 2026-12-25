@@ -96,6 +96,21 @@ function drawings.FiveInARow(root)
 	end
 end
 
+function drawings.ColourConnect(root)
+	box(root, 50, 50, 96, 96, "well", 0.14)
+	box(root, 23, 50, 13, 66, "you", 0.5)
+	box(root, 36.5, 76.5, 40, 13, "you", 0.5)
+	box(root, 63.5, 23.5, 40, 13, "opp", 0.5)
+	box(root, 50, 37, 13, 40, "opp", 0.5)
+	box(root, 77, 63.5, 13, 40, "good", 0.5)
+	dot(root, 23, 23, 22, "you")
+	dot(root, 50, 77, 22, "you")
+	dot(root, 77, 23, 22, "opp")
+	dot(root, 50, 50, 22, "opp")
+	dot(root, 77, 50, 20, "good")
+	dot(root, 77, 77, 20, "good")
+end
+
 function drawings.Game2048(root, s)
 	box(root, 50, 50, 96, 96, "well", 0.14)
 	letter(root, 28, 28, 40, "card", "text", "2", s)
