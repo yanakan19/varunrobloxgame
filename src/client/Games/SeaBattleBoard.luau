@@ -1,10 +1,12 @@
 --!strict
 -- One 8 by 8 sea. Everything is placed by scale, so the same drawing serves as the
 -- big board and, shrunk, as the live miniature.
---   miss  a hollow ring       hit  a disc with a cross      sunk  a hollow hull, crosses
+--   miss  ripples      hit  a fire burst      sunk  the boat dark and broken
 --   smoke water known to be empty round a sunk ship     shaded: no room for a ship
+-- What is on a sea is kept and changed in place. SeaBattleArt draws it.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Art = require(script.Parent.SeaBattleArt)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Motion = require(script.Parent.Parent.Ui.Motion)
 local Theme = require(script.Parent.Parent.Ui.Theme)
@@ -15,21 +17,21 @@ local SIZE = Rules.SIZE
 local Board = {}
 
 export type Ship = { c: number, v: boolean }
--- "afloat": solid. "sunk": outline. "found": shown after the end, never sunk.
+-- "afloat": whole. "sunk": broken. "found": shown after the end, never sunk.
 export type Style = "afloat" | "sunk" | "found"
 
 export type Board = {
 	frame: TextButton,
 	ship: (i: number, ship: Ship, style: Style) -> Frame,
-	removeShip: (i: number) -> (),
-	mark: (cell: number, hit: boolean, sunk: boolean) -> (),
+	mark: (cell: number, hit: boolean, sunk: boolean) -> Frame,
 	smoke: (cell: number, puff: boolean) -> (),
+	prune: (ships: { [number]: boolean }, cells: { [number]: boolean }) -> (), -- removes the rest
+	last: (cell: number?) -> (), -- rings the latest shot
 	block: (cells: { [number]: boolean }) -> (), -- squares a ship may not use
 	drop: (cell: number) -> (), -- the marker falling on to a square
 	splash: (cell: number, hit: boolean) -> (),
 	target: (cell: number?, sure: boolean?) -> (),
 	edge: (strong: boolean) -> (),
-	clear: () -> (),
 }
 
 function Board.at(cell: number): (number, number)
@@ -60,24 +62,9 @@ local function ring(parent: Instance, token: Theme.Token, thickness: number, siz
 	return frame, stroke
 end
 
-local function cross(parent: Instance, token: Theme.Token, length: number, width: number)
-	for _, angle in { 45, -45 } do
-		Kit.new("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.5, 0.5),
-			Size = UDim2.fromScale(length, width),
-			Rotation = angle,
-			Corner = 1,
-			Theme = { BackgroundColor3 = token },
-			Parent = parent,
-		})
-	end
-end
-
--- `mine`: the local player's sea, so its ships are `you` and shots on it `opp`.
+-- `mine`: the local player's sea, so its ships are blue and shots on it coral.
 function Board.new(parent: Instance, mine: boolean): Board
 	local side: Theme.Token = if mine then "you" else "opp"
-	local soft: Theme.Token = if mine then "youSoft" else "oppSoft"
 	local shooter: Theme.Token = if mine then "opp" else "you"
 
 	local frame = Kit.new("TextButton", {
@@ -88,25 +75,19 @@ function Board.new(parent: Instance, mine: boolean): Board
 	})
 	local edge = Kit.new("UIStroke", {
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-		Thickness = 1.5,
+		Thickness = 2,
 		Theme = { Color = side },
 		Parent = frame,
 	})
-	-- A wash of blue over the well reads as water in both themes.
-	Kit.new("Frame", {
-		Size = UDim2.fromScale(1, 1),
-		BackgroundTransparency = 0.6,
-		Corner = 12,
-		Theme = { BackgroundColor3 = "youSoft" },
-		Parent = frame,
-	})
+	Art.sea(frame)
 	for i = 1, SIZE - 1 do
 		for _, across in { true, false } do
 			Kit.new("Frame", {
 				Position = if across then UDim2.new(0, 0, i / SIZE, 0) else UDim2.new(i / SIZE, 0, 0, 0),
 				Size = if across then UDim2.new(1, 0, 0, 1) else UDim2.new(0, 1, 1, 0),
-				BackgroundTransparency = 0.25,
-				Theme = { BackgroundColor3 = "card" },
+				BackgroundColor3 = Color3.fromRGB(205, 235, 255),
+				BackgroundTransparency = 0.7,
+				ZIndex = 0,
 				Parent = frame,
 			})
 		end
@@ -114,138 +95,108 @@ function Board.new(parent: Instance, mine: boolean): Board
 
 	local ships: { [number]: Frame } = {}
 	local marks: { [number]: Frame } = {}
+	local blocked: { [number]: Frame } = {}
 	local reticle: Frame? = nil
-	local blocked: { Frame } = {}
+	local reticleBox: Frame? = nil
+	local latest: Frame? = nil
 	local board = { frame = frame } :: Board
 
-	function board.removeShip(i: number)
-		if ships[i] then
-			ships[i]:Destroy()
-			ships[i] = nil
-		end
+	local function place(object: GuiObject, cell: number)
+		local x, y = Board.at(cell)
+		object.Position = UDim2.fromScale((x + 0.5) / SIZE, (y + 0.5) / SIZE)
 	end
 
 	function board.ship(i: number, ship: Ship, style: Style): Frame
-		board.removeShip(i)
 		local length = Rules.FLEET[i]
 		local x, y = Board.at(ship.c)
 		local w, h = if ship.v then 1 else length, if ship.v then length else 1
-		local hull = Kit.new("Frame", {
-			Name = "Ship" .. i,
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale((x + w / 2) / SIZE, (y + h / 2) / SIZE),
-			Size = UDim2.fromScale((w - 0.18) / SIZE, (h - 0.18) / SIZE),
-			BackgroundTransparency = if style == "found" then 0.55 else 0,
-			ZIndex = 2,
-			Corner = 1,
-			Theme = { BackgroundColor3 = if style == "sunk" then soft else side },
-			Parent = frame,
-		})
-		if style == "sunk" then
-			Kit.new("UIStroke", { Thickness = 2, Theme = { Color = side }, Parent = hull })
-		elseif style == "afloat" then
-			-- Deck and funnel.
-			Kit.new("Frame", {
+		local hull = ships[i]
+		if not hull then
+			hull = Kit.new("Frame", {
+				Name = "Ship" .. i,
 				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.fromScale(0.5, 0.5),
-				Size = if ship.v
-					then UDim2.fromScale(0.42, 1 - 0.7 / length)
-					else UDim2.fromScale(1 - 0.7 / length, 0.42),
-				BackgroundTransparency = 0.7,
-				Corner = 1,
-				Theme = { BackgroundColor3 = "onColor" },
-				Parent = hull,
-			})
-			Kit.new("Frame", {
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = if ship.v
-					then UDim2.fromScale(0.5, 0.5 / length + 0.06)
-					else UDim2.fromScale(0.5 / length + 0.06, 0.5),
-				Size = if ship.v
-					then UDim2.fromScale(0.24, 0.24 / length)
-					else UDim2.fromScale(0.24 / length, 0.24),
-				BackgroundTransparency = 0.2,
-				Corner = 1,
-				Theme = { BackgroundColor3 = "onColor" },
-				Parent = hull,
-			})
+				ZIndex = 2,
+				Corner = 8,
+				Parent = frame,
+			}) :: Frame
+			ships[i] = hull
 		end
-		ships[i] = hull
+		hull.BackgroundTransparency = 1
+		hull.Position = UDim2.fromScale((x + w / 2) / SIZE, (y + h / 2) / SIZE)
+		hull.Size = UDim2.fromScale(w / SIZE, h / SIZE)
+		Art.boat(hull, i, length, mine, style, ship.v)
 		return hull
 	end
 
-	function board.mark(cell: number, hit: boolean, sunk: boolean)
-		if marks[cell] then
-			marks[cell]:Destroy()
+	local function markAt(cell: number, kind: string, art: string?): (Frame, GuiObject?)
+		local name = kind .. cell
+		local old = marks[cell]
+		if old and old.Name == name then
+			return old, old:FindFirstChild("Art") :: GuiObject?
+		elseif old then
+			old:Destroy()
 		end
-		local mark = square(cell, 1, frame, 3)
-		mark.Name = (if sunk then "Sunk" elseif hit then "Hit" else "Miss") .. cell
-		if sunk then
-			cross(mark, shooter, 0.6, 0.11)
-		elseif hit then
-			local disc = Kit.new("Frame", {
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.fromScale(0.5, 0.5),
-				Size = UDim2.fromScale(0.68, 0.68),
-				Corner = 1,
-				Theme = { BackgroundColor3 = shooter },
-				Parent = mark,
-			})
-			cross(disc, "onColor", 0.66, 0.15)
-		else
-			ring(mark, "quiet", 2, 0.3)
-		end
-		marks[cell] = mark
+		local made = square(cell, 1, frame, 3)
+		made.Name = name
+		marks[cell] = made
+		return made, if art then Art.mark(made, art) else nil
 	end
 
-	-- Three soft circles. They swell once and settle; nothing keeps moving.
+	-- A sunk ship's squares need no burst: the broken boat says it.
+	function board.mark(cell: number, hit: boolean, sunk: boolean): Frame
+		local kind = if sunk then "Sunk" elseif hit then "Hit" else "Miss"
+		return (markAt(cell, kind, if sunk then nil else kind))
+	end
+
+	-- It swells once and settles; nothing keeps moving.
 	function board.smoke(cell: number, puff: boolean)
-		if marks[cell] then
-			marks[cell]:Destroy()
+		local old = marks[cell]
+		local new = not old or old.Name ~= "Smoke" .. cell
+		local _, art = markAt(cell, "Smoke", "Smoke")
+		if new and puff and art and not Motion.reduced() then
+			art.Size = UDim2.fromScale(0.2, 0.2)
+			Motion.to(
+				art,
+				0.45,
+				{ Size = UDim2.fromScale(1, 1) },
+				Enum.EasingStyle.Back,
+				Enum.EasingDirection.Out
+			)
 		end
-		local mark = square(cell, 1, frame, 3)
-		mark.Name = "Smoke" .. cell
-		for _, blob in { { 0.4, 0.55, 0.38 }, { 0.6, 0.56, 0.34 }, { 0.5, 0.4, 0.36 } } do
-			local size = UDim2.fromScale(blob[3], blob[3])
-			local circle = Kit.new("Frame", {
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.fromScale(blob[1], blob[2]),
-				Size = size,
-				BackgroundTransparency = 0.6,
-				Corner = 1,
-				Theme = { BackgroundColor3 = "quiet" },
-				Parent = mark,
-			})
-			if puff and not Motion.reduced() then
-				circle.Size = UDim2.fromScale(0.1, 0.1)
-				circle.BackgroundTransparency = 0.2
-				Motion.to(
-					circle,
-					0.45,
-					{ Size = size, BackgroundTransparency = 0.6 },
-					Enum.EasingStyle.Back,
-					Enum.EasingDirection.Out
-				)
+	end
+
+	function board.prune(keep: { [number]: boolean }, cells: { [number]: boolean })
+		for i, hull in ships do
+			if not keep[i] then
+				hull:Destroy()
+				ships[i] = nil
 			end
 		end
-		marks[cell] = mark
+		for cell, mark in marks do
+			if not cells[cell] then
+				mark:Destroy()
+				marks[cell] = nil
+			end
+		end
 	end
 
 	function board.block(cells: { [number]: boolean })
-		for _, shade in blocked do
-			shade:Destroy()
+		for cell, shade in blocked do
+			shade.Visible = cells[cell] == true
 		end
-		blocked = {}
 		for cell in cells do
+			if blocked[cell] then
+				continue
+			end
 			local shade = square(cell, 1, frame, 1)
 			shade.Name = "Blocked" .. cell
 			Kit.new("Frame", {
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.fromScale(0.5, 0.5),
-				Size = UDim2.new(1, -3, 1, -3),
-				BackgroundTransparency = 0.82,
+				Size = UDim2.new(1, -4, 1, -4),
+				BackgroundColor3 = Color3.fromRGB(5, 24, 46),
+				BackgroundTransparency = 0.58,
 				Corner = 6,
-				Theme = { BackgroundColor3 = "quiet" },
 				Parent = shade,
 			})
 			Kit.new("Frame", {
@@ -253,11 +204,37 @@ function Board.new(parent: Instance, mine: boolean): Board
 				Position = UDim2.fromScale(0.5, 0.5),
 				Size = UDim2.fromScale(0.34, 0.06),
 				Rotation = -45,
-				BackgroundTransparency = 0.45,
-				Theme = { BackgroundColor3 = "quiet" },
+				BackgroundColor3 = Color3.fromRGB(205, 232, 250),
+				BackgroundTransparency = 0.4,
+				Corner = 1,
 				Parent = shade,
 			})
-			table.insert(blocked, shade)
+			blocked[cell] = shade
+		end
+	end
+
+	function board.last(cell: number?)
+		if not latest then
+			if not cell then
+				return
+			end
+			local made = square(1, 1, frame, 4)
+			made.Name = "Last"
+			local box = Kit.new("Frame", {
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromScale(0.5, 0.5),
+				Size = UDim2.new(1, -3, 1, -3),
+				BackgroundTransparency = 1,
+				Corner = 6,
+				Parent = made,
+			})
+			Kit.new("UIStroke", { Thickness = 2.5, Theme = { Color = "accent" }, Parent = box })
+			latest = made
+		end
+		local made = latest :: Frame
+		made.Visible = cell ~= nil
+		if cell then
+			place(made, cell)
 		end
 	end
 
@@ -324,43 +301,36 @@ function Board.new(parent: Instance, mine: boolean): Board
 
 	-- The square being aimed at. `sure` fills it, for the second tap.
 	function board.target(cell: number?, sure: boolean?)
-		if reticle then
-			reticle:Destroy()
-			reticle = nil
-		end
 		if not cell then
+			if reticle then
+				reticle.Visible = false
+				reticle.Name = "Aim"
+			end
 			return
 		end
-		local made = square(cell, 1, frame, 4)
+		if not reticle then
+			local made = square(cell, 1, frame, 4)
+			local box = Kit.new("Frame", {
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromScale(0.5, 0.5),
+				Size = UDim2.new(1, -6, 1, -6),
+				Corner = 8,
+				Theme = { BackgroundColor3 = shooter },
+				Parent = made,
+			}) :: Frame
+			Kit.new("UIStroke", { Thickness = 2.5, Theme = { Color = shooter }, Parent = box })
+			ring(made, shooter, 2, 0.24)
+			reticle, reticleBox = made, box
+		end
+		local made = reticle :: Frame
 		made.Name = "Target"
-		local box = Kit.new("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.5, 0.5),
-			Size = UDim2.new(1, -6, 1, -6),
-			BackgroundTransparency = if sure then 0.55 else 1,
-			Corner = 8,
-			Theme = { BackgroundColor3 = shooter },
-			Parent = made,
-		})
-		Kit.new("UIStroke", { Thickness = 2.5, Theme = { Color = shooter }, Parent = box })
-		ring(made, shooter, 2, 0.24)
-		reticle = made
+		made.Visible = true
+		(reticleBox :: Frame).BackgroundTransparency = if sure then 0.55 else 1
+		place(made, cell)
 	end
 
 	function board.edge(strong: boolean)
-		edge.Thickness = if strong then 2.5 else 1.5
-	end
-
-	function board.clear()
-		for i in ships do
-			board.removeShip(i)
-		end
-		for _, mark in marks do
-			mark:Destroy()
-		end
-		marks = {}
-		board.block({})
-		board.target(nil)
+		edge.Thickness = if strong then 3 else 2
 	end
 
 	return board

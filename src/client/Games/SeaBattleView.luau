@@ -1,7 +1,7 @@
 --!strict
 -- Sea Battle. Arrange your fleet, then fire. On a phone the sea that matters is
--- big (theirs on your turn, yours on theirs) and the other sits small beneath it;
--- on a wide screen they sit side by side.
+-- big (theirs on your turn, yours on theirs) and the other sits small beneath it,
+-- or beside it on a wide screen.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -68,17 +68,27 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	-- Headings -----------------------------------------------------------------
 	local function heading(text: string, token: Theme.Token): (Frame, TextLabel)
 		local frame = Kit.group({ Parent = root })
-		Kit.new("Frame", {
+		local badge = Kit.new("Frame", {
 			AnchorPoint = Vector2.new(0, 0.5),
-			Position = UDim2.new(0, 2, 0.5, 0),
-			Size = UDim2.fromOffset(10, 10),
+			Position = UDim2.new(0, 0, 0.5, 0),
+			Size = UDim2.fromOffset(16, 16),
 			Corner = 1,
 			Theme = { BackgroundColor3 = token },
 			Parent = frame,
 		})
+		-- Told apart by shape too: a dot for yours, a diamond for theirs.
+		Kit.new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(6, 6),
+			Rotation = if token == "you" then 0 else 45,
+			Corner = if token == "you" then 1 else nil,
+			Theme = { BackgroundColor3 = "onColor" },
+			Parent = badge,
+		})
 		local label = Kit.text(text, 17, {
-			Position = UDim2.fromOffset(18, 0),
-			Size = UDim2.new(1, -18, 1, 0),
+			Position = UDim2.fromOffset(22, 0),
+			Size = UDim2.new(1, -22, 1, 0),
 			FontFace = Theme.Bold,
 			Parent = frame,
 		})
@@ -103,7 +113,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local icons = {}
 		for i, length in FLEET do
 			icons[i] = Kit.new("Frame", {
-				Size = UDim2.fromOffset(length * 9, 10),
+				Size = UDim2.fromOffset(length * 11, 10),
 				LayoutOrder = i,
 				Corner = 1,
 				Theme = { BackgroundColor3 = if owner == seat then "you" else "opp" },
@@ -171,27 +181,36 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	local function drawSea(owner: number)
 		local sea = seas[owner]
-		sea.clear()
+		local ships: { [number]: boolean }, cells: { [number]: boolean } = {}, {}
 		local which, squares = sunkSet(owner)
+		local function put(i: number, ship: Rules.Ship, style: Board.Style)
+			ships[i] = true
+			sea.ship(i, ship, style)
+		end
 		if owner == seat then
 			for i, ship in myShips() do
-				sea.ship(i, ship, if which[i] then "sunk" else "afloat")
+				put(i, ship, if which[i] then "sunk" else "afloat")
 			end
 		else
+			-- Theirs: only what the server has told us, sunk ships until the end.
 			for i, ship in state.theirs or {} do
-				sea.ship(i, ship, "found")
+				put(i, ship, "found")
 			end
 			for _, ship in state.sunk[owner] do
-				sea.ship(ship.i, ship, "sunk")
+				put(ship.i, ship, "sunk")
 			end
 		end
 		for cell, shot in state.shots[3 - owner] do
-			if shot == 3 then
-				sea.smoke(cell, false)
-			elseif shot ~= 0 then
-				sea.mark(cell, shot == 2, squares[cell] == true)
+			if shot ~= 0 then
+				cells[cell] = true
+				if shot == 3 then
+					sea.smoke(cell, false)
+				else
+					sea.mark(cell, shot == 2, squares[cell] == true)
+				end
 			end
 		end
+		sea.prune(ships, cells)
 		if owner == seat then
 			shade()
 		end
@@ -224,6 +243,14 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 	end
 
+	-- The little hulls get shorter where there is not room for them at full length.
+	local function fit(fleet: Strip, room: number)
+		local unit = math.clamp((room - 24) // 14, 4, 11)
+		for i, icon in fleet.icons do
+			icon.Size = UDim2.fromOffset(FLEET[i] * unit, 10)
+		end
+	end
+
 	-- Layout -------------------------------------------------------------------
 	local function put(object: GuiObject, x: number, y: number, w: number, h: number, seconds: number?)
 		local goal = { Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h) }
@@ -249,7 +276,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if width <= 0 or height <= 0 then
 			return
 		end
-		wide = width >= WIDE and not placing
+		-- beside each other only where that keeps the big sea big
+		wide = not placing and width >= WIDE and width - 204 >= (height - HEADER) * 0.8
 		local other = 3 - shown
 		controls.Visible = placing
 		for owner = 1, 2 do
@@ -282,20 +310,28 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		titles[seat].Text = "Your waters"
 
 		if wide then
-			local side = math.min((width - 20) // 2, height - HEADER - 30 - 52)
-			local x = (width - side * 2 - 16) // 2
-			local y = math.max(0, (height - side - HEADER - 30 - 52) // 2)
-			put(message, x, y, side * 2 + 16, 26)
-			message.TextXAlignment = Enum.TextXAlignment.Center
-			y += 30
-			for n, owner in { seat, them } do
-				local left = x + (n - 1) * (side + 16)
-				put(heads[owner], left, y, side, HEADER)
-				put(seas[owner].frame, left, y + HEADER, side, side, seconds)
+			-- The sea that matters is big; the other sits beside it above the fleets.
+			local column = math.clamp(math.floor(width * 0.3), 184, 280)
+			local side = math.min(width - column - 20, height - HEADER - 8)
+			side -= side % 2
+			local x = (width - side - 16 - column) // 2
+			local y = math.max(0, (height - side - HEADER) // 2)
+			put(heads[shown], x, y, 122, HEADER)
+			put(message, x + 122, y, side - 122, HEADER)
+			message.TextXAlignment = Enum.TextXAlignment.Right
+			seas[shown].frame.ZIndex = 2
+			seas[other].frame.ZIndex = 1
+			put(seas[shown].frame, x, y + HEADER, side, side, seconds)
+			local left = x + side + 16
+			local small = math.min(column, side - 100)
+			put(heads[other], left, y, column, HEADER)
+			put(seas[other].frame, left, y + HEADER, small, small, seconds)
+			for n, owner in { them, seat } do
 				local fleet = strips[owner]
-				put(fleet.frame, left, y + HEADER + side + 10, side, 36)
-				put(fleet.label, 2, 0, side, 16)
-				put(fleet.row, 2, 20, side, 12)
+				put(fleet.frame, left, y + HEADER + small + 12 + (n - 1) * 42, column, 34)
+				put(fleet.label, 0, 0, column, 16)
+				put(fleet.row, 0, 20, column, 12)
+				fit(fleet, column)
 			end
 			return
 		end
@@ -318,6 +354,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			put(fleet.frame, left, top + spare + (n - 1) * (34 + spare), side - below - 14, 34)
 			put(fleet.label, 0, 0, side - below - 14, 16)
 			put(fleet.row, 0, 20, side - below - 14, 12)
+			fit(fleet, width - left - 2)
 		end
 	end
 
@@ -328,10 +365,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		shown = owner
 		armed, cursor = nil, nil
 		seas[them].target(nil)
-		if not wide then
-			arrange(0.3)
-			Motion.wait(0.3)
-		end
+		arrange(0.3)
+		Motion.wait(0.3)
 	end
 
 	local function emphasise()
@@ -497,6 +532,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local hull = seas[seat].ship(held.i, { c = c, v = ship.v }, "afloat")
 		if not ok then
 			Theme.bind(hull, { BackgroundColor3 = "bad" })
+			hull.BackgroundTransparency = 0.3
 		end
 	end
 
@@ -651,7 +687,11 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		sea.drop(cell)
 		Motion.wait(0.22)
 		sea.splash(cell, event.hit)
-		sea.mark(cell, event.hit, false)
+		local mark = sea.mark(cell, event.hit, false)
+		sea.last(cell)
+		if event.hit and not Motion.reduced() then
+			Motion.pop(mark, 0.5)
+		end
 		Sound.play(if not event.hit then "tap" elseif shooter == seat then "good" else "bad")
 		local ship = event.sunk
 		if ship then
@@ -690,6 +730,10 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local function redraw()
 		pending, armed, cursor, drag = nil, nil, nil, nil
 		placing = state.phase == "place"
+		for owner = 1, 2 do
+			seas[owner].last(nil)
+			seas[owner].target(nil)
+		end
 		if placing and not state.mine then
 			unlock()
 		end

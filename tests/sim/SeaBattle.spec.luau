@@ -19,10 +19,16 @@ return function(t)
 	local SMALL = Vector2.new(360, 640)
 	local PC = Vector2.new(1280, 800)
 
-	local function boot(viewport, theme)
+	local function boot(viewport, theme, pictures)
 		local world = t.World.new()
 		local server = world:startServer()
 		local client = server:join({ UserId = 1, Name = "Robin", viewport = viewport })
+		if pictures then
+			client:run(function()
+				local Images = client:require(client.ctx.playerScripts.Client.Ui.Images)
+				Images.sheets["play-sea"] = "rbxasset://harness/play-sea.png"
+			end)
+		end
 		world:advance(3)
 		seenHowTo(client)
 		local s = { world = world, client = client }
@@ -120,8 +126,8 @@ return function(t)
 		return s
 	end
 
-	local function play(name, viewport, theme, level)
-		local s = boot(viewport, theme)
+	local function play(name, viewport, theme, level, pictures)
+		local s = boot(viewport, theme, pictures)
 		local world, a = s.world, s.client
 		s.open(level or "Easy")
 		world:advance(3)
@@ -181,6 +187,17 @@ return function(t)
 			if a:findText("You won!") or a:findText("CPU won") then
 				break
 			end
+			-- (once it is over the server shows the rest)
+			local over = a:findText("Fleet sunk") or a:findText("Your fleet is gone")
+			for _, x in theirs:GetChildren() do
+				if not over and x.Name:match("^Ship%d") then
+					-- a sunk ship: every square under it has been marked as sunk
+					local low = x.AbsolutePosition - theirs.AbsolutePosition
+					local pitch = theirs.AbsoluteSize.X / 8
+					local cell = math.round(low.Y / pitch) * 8 + math.round(low.X / pitch) + 1
+					t.ok(theirs:FindFirstChild("Sunk" .. cell), "an unsunk enemy boat is shown: " .. x.Name)
+				end
+			end
 			local cue = a:find({ Name = "Cue" })
 			local ready = cue and cue.Text == "Your turn" and theirs.AbsoluteSize.X > mine.AbsoluteSize.X - 2
 			if ready and next_ <= #order then
@@ -189,7 +206,7 @@ return function(t)
 				next_ += 1
 				if not marked(cell) then
 					s.press(theirs, column, row)
-					if viewport == SMALL and not marked(cell) then
+					if viewport ~= PHONE and viewport.X < 500 and not marked(cell) then
 						t.ok(theirs:FindFirstChild("Target"), "no aim on a small square")
 						s.press(theirs, column, row)
 					end
@@ -256,6 +273,24 @@ return function(t)
 	t.test("pc, dark", function()
 		play("pc-dark", PC, "dark", "Medium")
 	end)
+	t.test("pictures: phone, dark", function()
+		play("pic-phone-dark", PHONE, "dark", "Medium", true)
+	end)
+	t.test("pictures: phone, light", function()
+		play("pic-phone-light", PHONE, "light", "Easy", true)
+	end)
+	t.test("pictures: narrowest phone", function()
+		play("pic-320-dark", Vector2.new(320, 568), "dark", "Medium", true)
+	end)
+	t.test("narrowest phone", function()
+		play("320-light", Vector2.new(320, 568), "light")
+	end)
+	t.test("pictures: pc, dark", function()
+		play("pic-pc-dark", Vector2.new(1440, 810), "dark", "Medium", true)
+	end)
+	t.test("pictures: pc, light", function()
+		play("pic-pc-light", Vector2.new(1440, 810), "light", "Easy", true)
+	end)
 
 	t.test("doing nothing: the dealt layout goes in, and the clock fires", function()
 		local s = boot(PHONE, "light")
@@ -304,7 +339,7 @@ return function(t)
 		-- Sam never presses Ready: the layout on Sam's screen goes in by itself
 		world:advance(40)
 		t.ok(sea(a, "TheirSea") and sea(b, "TheirSea"), "battle did not start\n" .. b:tree())
-		for _, x in sea(a, "TheirSea"):GetChildren() do
+		for _, x in sea(a, "TheirSea"):GetDescendants() do
 			t.ok(not x.Name:match("^Ship"), "their ship is on my screen")
 		end
 		local theirs = sea(a, "TheirSea")

@@ -1,8 +1,10 @@
 // Draws the picture sheets for Cup Pong, 8 Ball and Mini Golf: play-pool.png,
-// play-cup.png and play-golf.png, 1024 x 1024, transparent. Run: node play.js
+// play-cup.png, play-golf.png and play-sea.png (boats from ../sea.js), 1024 x 1024,
+// transparent. Run: node play.js, or with sheet names: node play.js sea
 // The rectangles must match src/client/Games/Pictures.luau.
 const fs = require('fs');
 const { chromium } = require('playwright');
+const { boat, scorch, miss, smokeMark, HULL } = require('../sea.js');
 
 const n2 = (v) => Math.round(v * 100) / 100;
 const P = (pts) => 'M' + pts.map((p) => p.map(n2).join(' ')).join(' L');
@@ -180,10 +182,35 @@ function golf() {
   return { defs, s };
 }
 
+// ---------- Sea Battle ----------
+function sea() {
+  let s = '';
+  // 120 px a square, bow to the right. A little air round each boat so the sunk halves are not cut.
+  const ship = (kind, side, state, x, y) => {
+    const n = HULL[kind].len;
+    s += cell(x, y, n * 120, 120, boat(kind, side, state), `-6 -2 ${n * 100 + 12} 104`);
+  };
+  [['b', 0], ['r', 384]].forEach(([side, y]) => {
+    ship('carrier', side, 'whole', 0, y); ship('carrier', side, 'sunk', 488, y);
+    ship('destroyer', side, 'whole', 0, y + 128); ship('destroyer', side, 'sunk', 368, y + 128); ship('patrol', side, 'whole', 736, y + 128);
+    ship('submarine', side, 'whole', 0, y + 256); ship('submarine', side, 'sunk', 368, y + 256); ship('patrol', side, 'sunk', 736, y + 256);
+  });
+  [scorch(), miss(), smokeMark()].forEach((m, i) => { s += cell(i * 168, 776, 160, 160, m, '0 0 100 100'); });
+  // faint wave strokes, laid once over a whole sea (the colour under them is the view's)
+  let seed = 7, w = ''; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let y = 12; y < 244; y += 20) for (let x = 6; x < 220; x += 40) {
+    const X = x + rnd() * 18, Y = y + rnd() * 8, l = 8 + rnd() * 9;
+    w += `<path d="M${n2(X)} ${n2(Y)} q${n2(l / 2)} ${n2(-l * 0.25)} ${n2(l)} 0" fill="none" stroke="#DDF3FF" stroke-width="1.2" stroke-linecap="round" opacity="${n2(0.16 + rnd() * 0.18)}"/>`;
+  }
+  s += cell(760, 768, 256, 256, w);
+  return { defs: '', s };
+}
+
 (async () => {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1024, height: 1024 } });
-  for (const [name, draw] of [['pool', pool], ['cup', cups], ['golf', golf]]) {
+  const only = process.argv.slice(2);
+  for (const [name, draw] of [['pool', pool], ['cup', cups], ['golf', golf], ['sea', sea]].filter(([n]) => !only.length || only.includes(n))) {
     const { defs, s } = draw();
     await page.setContent(`<style>@font-face{font-family:N;font-weight:700;src:url(data:font/woff2;base64,${font})}*{margin:0}svg{display:block}</style><svg width="1024" height="1024" viewBox="0 0 1024 1024"><defs>${defs}</defs>${s}</svg>`);
     await page.evaluate(() => document.fonts.ready);

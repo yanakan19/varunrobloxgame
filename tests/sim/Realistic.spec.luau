@@ -1,4 +1,4 @@
--- The picture sheets of Cup Pong, 8 Ball and Mini Golf: drawn when their ids are
+-- The picture sheets of Cup Pong, 8 Ball, Mini Golf and Sea Battle: drawn when their ids are
 -- set, frames when not, and aiming that still agrees with the rules.
 
 local PHONE = { viewport = Vector2.new(390, 844), area = Vector2.new(358, 520) }
@@ -27,7 +27,7 @@ return function(t)
 		local shared = globals.game:GetService("ReplicatedStorage").Shared
 		local scripts = client.ctx.playerScripts.Client
 		local Images = client:require(scripts.Ui.Images)
-		for _, sheet in { "play-cup", "play-golf", "play-pool" } do
+		for _, sheet in { "play-cup", "play-golf", "play-pool", "play-sea" } do
 			t.eq(Images.sheets[sheet], "", sheet .. " is for the owner to upload")
 			if pictures then
 				Images.sheets[sheet] = "rbxasset://harness/" .. sheet .. ".png"
@@ -39,6 +39,7 @@ return function(t)
 
 		local s = { world = world, client = client, Rules = Rules, sent = {} }
 		s.state = Rules.new(1, 1)
+		s.hit = 1
 		if prepare then
 			prepare(s.state, client:require(shared.Games[game_].Rules))
 		end
@@ -93,6 +94,36 @@ return function(t)
 		return s
 	end
 
+	-- A Sea Battle under way: their patrol boat sunk, one more hit, a few misses each.
+	local function fight(state, Rules)
+		local Rng = { n = 0 }
+		function Rng.integer(_, low, high)
+			Rng.n += 7
+			return low + Rng.n % (high - low + 1)
+		end
+		local fleet = {
+			{ c = 1, v = false },
+			{ c = 7, v = true },
+			{ c = 25, v = true },
+			{ c = 36, v = false },
+			{ c = 47, v = true },
+		}
+		state.phase, state.turn = "fire", 1
+		state.ships = { table.clone(fleet), table.clone(fleet) }
+		state.ready = { true, true }
+		for _, cell in Rules.cells(36, false, 2) do
+			state.shots[1][cell] = 2
+		end
+		state.shots[1][1] = 2
+		state.shots[1][64] = 1
+		state.shots[2][1] = 1
+		state.shots[2][7] = 2
+		state.sunk[2] = { { i = 4, c = 36, v = false } }
+		for _, cell in { 27, 28, 29, 30, 35, 38, 43, 44, 45, 46 } do
+			state.shots[1][cell] = 3
+		end
+	end
+
 	local function centre(instance)
 		return instance.AbsolutePosition + instance.AbsoluteSize / 2
 	end
@@ -126,6 +157,59 @@ return function(t)
 					t.eq(s.pictureOf(ball) ~= "", pictures)
 				end
 				s.client:shot("real_pool_" .. tag)
+			end)
+
+			t.test("sea battle " .. tag, function()
+				local s = stage(screen, "SeaBattle", pictures, theme, fight)
+				local mine, theirs = s.find("MySea"), s.find("TheirSea")
+				local hull = mine:FindFirstChild("Ship1")
+				t.eq(hull.Art.ClassName, if pictures then "ImageLabel" else "Frame")
+				t.eq(s.pictureOf(hull.Art) ~= "", pictures)
+				-- a turned boat still covers exactly its squares
+				local pitch = mine.AbsoluteSize.X / 8
+				for i, length in s.Rules.FLEET do
+					local ship, at = s.state.ships[1][i], mine:FindFirstChild("Ship" .. i)
+					local low = at.AbsolutePosition - mine.AbsolutePosition
+					t.near(low.X, (ship.c - 1) % 8 * pitch, 1.5)
+					t.near(low.Y, (ship.c - 1) // 8 * pitch, 1.5)
+					t.near(at.AbsoluteSize.X, (if ship.v then 1 else length) * pitch, 1.5)
+					t.near(at.AbsoluteSize.Y, (if ship.v then length else 1) * pitch, 1.5)
+					t.eq(at.Art.Rotation, if ship.v then 90 else 0)
+					t.near(at.Art.Size.X.Scale, if ship.v then length else 1)
+				end
+				-- only the sunk enemy boat exists; the others are not on this client at all
+				t.eq(s.state.sunk ~= nil, true)
+				local seen = {}
+				for _, x in theirs:GetDescendants() do
+					if x.Name:match("^Ship%d") then
+						table.insert(seen, x.Name)
+					elseif x.ClassName == "ImageLabel" and x.Image:find("play%-sea") then
+						local y, wide = x.ImageRectOffset.Y, x.ImageRectSize.X
+						t.ok(
+							y >= 768 or wide >= 240 and x.Parent.Name == "Ship4",
+							"a hidden boat: " .. x.Name
+						)
+					end
+				end
+				t.eq(seen, { "Ship4" })
+				t.ok(theirs:FindFirstChild("Hit" .. s.hit), "no burst on the hit square")
+				t.ok(mine:FindFirstChild("Miss1") or mine:FindFirstChild("Smoke1"))
+				s.client:shot("real_sea_" .. tag)
+				-- the same instances stay through a redraw
+				local kept, burst = theirs.Ship4, theirs:FindFirstChild("Hit" .. s.hit)
+				s.client:run(function()
+					s.view.update(copy(s.Rules.view(s.state, 1)), { { kind = "resync" } })
+				end)
+				s.world:advance(0.5)
+				t.eq(theirs.Ship4, kept)
+				t.eq(theirs:FindFirstChild("Hit" .. s.hit), burst)
+			end)
+
+			t.test("sea battle placing " .. tag, function()
+				local s = stage(screen, "SeaBattle", pictures, theme)
+				t.eq(#s.all("^Ship%d$"), 5)
+				t.ok(#s.all("^Blocked%d+$") > 0)
+				s.client:shot("real_sea_place_" .. tag)
 			end)
 
 			t.test("golf " .. tag, function()

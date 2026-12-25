@@ -43,6 +43,25 @@ local pieces: { [string]: Piece } = {
 	golfShadow = piece("golf", 832, 810, 128, 128),
 	screw = piece("golf", 700, 946, 32, 32),
 }
+-- Sea Battle: boats bow to the right at 120 px a square, yours then theirs, and the marks.
+for n, side in { "You", "Opp" } do
+	local y = (n - 1) * 384
+	local function boat(name: string, x: number, row: number, squares: number)
+		pieces["sea" .. name .. side] = piece("sea", x, y + row * 128, squares * 120, 120)
+	end
+	boat("CarrierWhole", 0, 0, 4)
+	boat("CarrierSunk", 488, 0, 4)
+	boat("DestroyerWhole", 0, 1, 3)
+	boat("DestroyerSunk", 368, 1, 3)
+	boat("PatrolWhole", 736, 1, 2)
+	boat("SubmarineWhole", 0, 2, 3)
+	boat("SubmarineSunk", 368, 2, 3)
+	boat("PatrolSunk", 736, 2, 2)
+end
+pieces.seaHit = piece("sea", 0, 776, 160, 160)
+pieces.seaMiss = piece("sea", 168, 776, 160, 160)
+pieces.seaSmoke = piece("sea", 336, 776, 160, 160)
+pieces.seaWaves = piece("sea", 760, 768, 256, 256)
 -- pool balls 0 (the cue ball) to 15, four to a row
 for n = 0, 15 do
 	pieces["ball" .. n] = piece("pool", 564 + (n % 4) * 112, 4 + (n // 4) * 112, 104, 104)
