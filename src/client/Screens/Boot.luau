@@ -42,7 +42,7 @@ function Boot.open(layer: Instance): Boot
 		Kit.outline(disc)
 		Motion.pop(disc, 0.2, 0.4)
 	end
-	Common.centered("Pocket Duels", 40, nil, { Position = UDim2.fromOffset(0, 128), Parent = middle })
+	Common.centered("Quick Play Games", 28, nil, { Position = UDim2.fromOffset(0, 128), Parent = middle })
 	Common.centered(
 		"Quick 1v1 minigames",
 		16,

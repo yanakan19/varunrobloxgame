@@ -175,7 +175,7 @@ const shop = (c, wide) => {
   return sub(c, wide, 'Shop', `<div style="height:${844 - 126}px;overflow:hidden">${col(24, supporter + sec('App themes', themes, 2) + sec('Game styles', styles, 2))}</div>`, 358);
 };
 // ---------- 15 loading ----------
-const loading = (c, wide) => dots() + `<div class="col" style="position:absolute;inset:0;align-items:center;justify-content:center">${tile('logo', wide ? 224 : 176)}<div class="t40" style="margin-top:32px">Pocket Duels</div>${q('Quick 1v1 minigames', 't16', 'margin-top:4px')}<div style="width:240px;margin-top:32px">${bar(c, 60)}</div>${q('Loading', 't12', 'margin-top:8px')}</div>`;
+const loading = (c, wide) => dots() + `<div class="col" style="position:absolute;inset:0;align-items:center;justify-content:center">${tile('logo', wide ? 224 : 176)}<div class="t40" style="margin-top:32px">Quick Play Games</div>${q('Quick 1v1 minigames', 't16', 'margin-top:4px')}<div style="width:240px;margin-top:32px">${bar(c, 60)}</div>${q('Loading', 't12', 'margin-top:8px')}</div>`;
 
 const screens = { home, 'all-games': all, 'game-page': game, 'quick-match': quick, 'quick-searching': searching, 'join-code': join, lobby, 'social-friends': socialF, 'social-leaderboard': board, profile, levels, personalise, settings, reset, shop, loading };
 module.exports = { screens };

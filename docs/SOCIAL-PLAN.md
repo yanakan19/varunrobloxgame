@@ -1,11 +1,27 @@
-# TikTok and Instagram plan
+# Quick Play Games: TikTok and Instagram plan
 
 ## Before you start
 
-- **Settle the game's name first**, so the handles match it (for example `quickduelsgame` or `pocketduelsgame`). Check both apps for a free one.
-- One account on each app, same name, same icon. Bio: "Quick 1v1 games on Roblox. No waiting a day for your turn. 16+ for now."
+- **Name:** Quick Play Games. Handle: try `quickplaygames`, then `quickplaygamesrbx`, then `playquickgames`. Use the same one on both apps.
+- One account on each app, same name, same icon. Bio: "Quick Play Games on Roblox. Quick 1v1 games, no waiting a day for your turn. 16+ for now."
 - Post the same video on both. Upload the clean file to Instagram Reels, without a TikTok watermark.
 - Times to try: around 12:30 and 19:30 where your audience is. After two weeks keep the times that do best.
+
+## Set up each account
+
+| | TikTok | Instagram |
+| --- | --- | --- |
+| Name | Quick Play Games | Quick Play Games |
+| Picture | The game's icon | The game's icon |
+| Pinned post | The trailer | The trailer, cut to upright, as a Reel |
+| Also | Two playlists: "Waiting on their turn", "Keeping it small" | Two highlights with the same names |
+
+**First post (both):** "Meet Quick Play Games: 1v1 games on Roblox you can start in seconds. 16+ for now."
+
+**Captions and tags**
+
+- Skits: "Their turn since this morning. #QuickPlayGames #roblox #1v1 #mobilegames"
+- Build diary: "Building my first Roblox game and keeping it small. #QuickPlayGames #robloxdev #indiedev #gamedev"
 
 ## Rules for every post
 

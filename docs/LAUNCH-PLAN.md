@@ -1,4 +1,4 @@
-# Pocket Duels: opening to under-16s, and the video thumbnail
+# Quick Play Games: opening to under-16s, and the video thumbnail
 
 ## Part 1. Opening to under-16s
 
@@ -122,7 +122,7 @@ About 20 seconds, 1920 x 1080. It has to make sense with the sound off.
 | 11 to 13 | Chess: checkmate | |
 | 13 to 16 | Home screen sliding through the rows of games | |
 | 16 to 18 | Result screen: You win, then Play Again | |
-| 18 to 20 | Pocket Duels logo with the blue and coral faces | |
+| 18 to 20 | Quick Play Games logo with the blue and coral faces | |
 
 Best action first, because many people see only the first two seconds.
 

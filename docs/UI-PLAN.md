@@ -1,4 +1,4 @@
-# Pocket Duels: redesign plan
+# Quick Play Games: redesign plan
 
 Direction approved 25 December. Renders come next, and nothing is built until those are approved. The look is in `docs/art/theme-board.png`.
 

@@ -48,7 +48,7 @@ def call(method, path, *args):
 
 def publish(universe, place):
     with tempfile.TemporaryDirectory() as tmp:
-        file = pathlib.Path(tmp) / "PocketDuels.rbxl"
+        file = pathlib.Path(tmp) / "QuickPlayGames.rbxl"
         subprocess.run(["rojo", "build", str(ROOT / "default.project.json"), "-o", str(file)], check=True)
         request = json.dumps({"assetId": int(place), "assetType": "Place", "published": True})
         started = call("PATCH", f"/assets/v1/assets/{int(place)}", "--form-string", "request=" + request,

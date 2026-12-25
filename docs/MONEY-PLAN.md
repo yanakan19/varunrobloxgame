@@ -1,4 +1,4 @@
-# Pocket Duels: money plan
+# Quick Play Games: money plan
 
 **Rule: only sell looks, never winning.** Every game, mode and opponent stays free.
 

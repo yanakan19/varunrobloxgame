@@ -1,11 +1,11 @@
-// The Pocket Duels trailer: 1920x1080, 30 fps, 28 s, no sound.
+// The Quick Play Games trailer: 1920x1080, 30 fps, 28 s, no sound.
 //   node docs/art/video/make.js [work folder]   (delete <work>/shots to capture again)
 // Screens come from the project's simulator, run on a copy of the repo in the work folder
 // so that nothing else in the repo is touched. Needs luau, ffmpeg, playwright and docs/art/node_modules.
 const fs = require("fs"), path = require("path"), os = require("os");
 const cp = require("child_process");
 const REPO = path.resolve(__dirname, "../../..");
-const WORK = path.resolve(process.argv[2] || path.join(os.tmpdir(), "pocket-duels-video"));
+const WORK = path.resolve(process.argv[2] || path.join(os.tmpdir(), "quick-play-games-video"));
 const SHOTS = path.join(WORK, "shots"), KEYS = path.join(WORK, "keys");
 const OUT = path.join(__dirname, "trailer.mp4");
 const { chromium } = require("playwright"); // installed globally (NODE_PATH)
@@ -227,7 +227,7 @@ const phone = (name, label) =>
 
 // [seconds, caption, smaller line, screens]
 const scenes = () => [
-  [3.0, "Pocket Duels", "1v1 minigames on phone and PC",
+  [3.0, "Quick Play Games", "1v1 minigames on phone and PC",
     `<figure class="card"><div class="pc"><img src="${shot("home_pc")}"></div></figure>` + phone("home_phone")],
   [3.6, "Board games", "Against a friend or the CPU", ["chess", "four", "dots", "ttt"].map((n) => phone(n)).join("")],
   [3.6, "Aim, flick and putt", "", ["CupPong", "Pool", "MiniGolf", "SeaBattle"].map((n) => phone(n)).join("")],
@@ -236,7 +236,7 @@ const scenes = () => [
   [3.2, "2. Share the code or invite", "", phone("lobby_alone", "Robin") + phone("join", "Sam")],
   [2.8, "3. Both press Ready", "", phone("ready_a", "Robin") + phone("ready_b", "Sam")],
   [3.0, "Play one game or a mix", "", phone("match_a", "Robin") + phone("match_b", "Sam")],
-  [2.2, "Pocket Duels", "Two players, or you against the CPU",
+  [2.2, "Quick Play Games", "Two players, or you against the CPU",
     ["chess", "CupPong", "wordguess", "Pool"].map((n) => phone(n)).join("")],
 ];
 
