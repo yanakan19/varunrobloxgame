@@ -334,7 +334,7 @@ return function(t)
 			s.push({})
 			s.wait(1)
 			t.ok(s.client:findText("Best you missed"))
-			t.eq(s.client:findText("Them"), nil)
+			t.eq(s.client:find({ Text = "Them" }), nil)
 			s.client:shot(`solo_anagrams_{case.name}_end`)
 		end)
 	end
