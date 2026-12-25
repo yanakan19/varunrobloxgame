@@ -63,6 +63,12 @@ function nodeHtml(n, px, py) {
     if (shadows.length) bg += `box-shadow:${shadows.join(",")};`;
     html += `<div style="${bg}"></div>`;
   }
+  if (n.faces) {
+    // an outline of the face's own colour closes the hairline seams between polygons
+    const polys = n.faces.map((f) => `<polygon points="${f.p.join(" ")}" fill="${rgba(f.c)}"` +
+      (f.c[3] === 1 ? ` stroke="${rgba(f.c)}" stroke-width="0.5"` : "") + "/>").join("");
+    html += `<svg style="position:absolute;left:0;top:0;overflow:hidden" width="${n.w}" height="${n.h}">${polys}</svg>`;
+  }
   if (n.img) html += imageHtml(n);
   if (n.text) html += textHtml(n);
   if (n.k) {

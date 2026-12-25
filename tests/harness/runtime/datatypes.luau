@@ -272,11 +272,15 @@ D.Vector3 = {
 	zAxis = v3(0, 0, 1),
 }
 
----- CFrame (position only plus identity rotation)
+---- CFrame: a position and a rotation, kept as the right, up and back columns
 local CFMT
 local CF = {}
-local function cf(x, y, z)
-	return make(CFMT, { Position = v3(x, y, z) })
+local IDENTITY = { v3(1, 0, 0), v3(0, 1, 0), v3(0, 0, 1) }
+local function cf(p, r)
+	return make(CFMT, { Position = p, R = r or IDENTITY })
+end
+local function turn(r, v)
+	return r[1] * v.X + r[2] * v.Y + r[3] * v.Z
 end
 CFMT = class("CFrame", CF, {
 	X = function(s)
@@ -288,39 +292,61 @@ CFMT = class("CFrame", CF, {
 	Z = function(s)
 		return s.Position.Z
 	end,
-	LookVector = function()
-		return v3(0, 0, -1)
+	RightVector = function(s)
+		return s.R[1]
+	end,
+	UpVector = function(s)
+		return s.R[2]
+	end,
+	LookVector = function(s)
+		return -s.R[3]
 	end,
 })
 CFMT.__mul = function(a, b)
-	local p = a.Position + (rbxtype(b) == "CFrame" and b.Position or b)
-	return rbxtype(b) == "CFrame" and cf(p.X, p.Y, p.Z) or p
+	if rbxtype(b) == "CFrame" then
+		return cf(
+			a.Position + turn(a.R, b.Position),
+			{ turn(a.R, b.R[1]), turn(a.R, b.R[2]), turn(a.R, b.R[3]) }
+		)
+	end
+	return a.Position + turn(a.R, b)
 end
 CFMT.__add = function(a, b)
-	local p = a.Position + b
-	return cf(p.X, p.Y, p.Z)
+	return cf(a.Position + b, a.R)
 end
 CFMT.__eq = function(a, b)
-	return a.Position == b.Position
+	return a.Position == b.Position and a.R[1] == b.R[1] and a.R[2] == b.R[2] and a.R[3] == b.R[3]
 end
+function CF.ToObjectSpace(a, b)
+	local d = b.Position - a.Position
+	return cf(v3(a.R[1]:Dot(d), a.R[2]:Dot(d), a.R[3]:Dot(d)))
+end
+-- position only: the rotation snaps at the far end
 function CF.Lerp(a, b, t)
-	local p = a.Position:Lerp(b.Position, t)
-	return cf(p.X, p.Y, p.Z)
+	return cf(a.Position:Lerp(b.Position, t), t < 1 and a.R or b.R)
+end
+local function lookAt(from, to, up)
+	local back = (from - to).Unit
+	local right = (up or v3(0, 1, 0)):Cross(back).Unit
+	return cf(from, { right, back:Cross(right), back })
+end
+local function angles(x, y, z)
+	local c, s = math.cos, math.sin
+	local rx = cf(v3(), { v3(1, 0, 0), v3(0, c(x), s(x)), v3(0, -s(x), c(x)) })
+	local ry = cf(v3(), { v3(c(y), 0, -s(y)), v3(0, 1, 0), v3(s(y), 0, c(y)) })
+	local rz = cf(v3(), { v3(c(z), s(z), 0), v3(-s(z), c(z), 0), v3(0, 0, 1) })
+	return rx * ry * rz
 end
 D.CFrame = {
 	new = function(x, y, z)
 		if rbxtype(x) == "Vector3" then
-			return cf(x.X, x.Y, x.Z)
+			return cf(x)
 		end
-		return cf(x, y, z)
+		return cf(v3(x, y, z))
 	end,
-	lookAt = function(p)
-		return cf(p.X, p.Y, p.Z)
-	end,
-	Angles = function()
-		return cf()
-	end,
-	identity = cf(),
+	lookAt = lookAt,
+	Angles = angles,
+	identity = cf(v3()),
 }
 
 ---- UDim / UDim2

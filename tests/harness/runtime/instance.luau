@@ -255,6 +255,7 @@ for _, n in
 		"GroupTransparency",
 		"Color",
 		"Transparency",
+		"CFrame",
 		"PlaceholderColor3",
 		"AutoButtonColor",
 		"ScrollBarImageColor3",

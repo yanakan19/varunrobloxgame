@@ -135,6 +135,116 @@ local function imageInfo(inst)
 	}
 end
 
+-- ViewportFrame: Parts become flat-shaded polygons, painted back to front.
+local FACES = {
+	-- axis, sign, the two axes across the face
+	{ "X", 1, "Y", "Z" },
+	{ "X", -1, "Y", "Z" },
+	{ "Y", 1, "X", "Z" },
+	{ "Y", -1, "X", "Z" },
+	{ "Z", 1, "X", "Y" },
+	{ "Z", -1, "X", "Y" },
+}
+local AXES = { X = 1, Y = 2, Z = 3 }
+
+-- Order boxes so that whatever can cover another comes after it: two boxes apart
+-- along an axis are ordered by which side of the gap the eye is on.
+local function paintOrder(boxes, eye)
+	local function before(a, b)
+		for _, axis in { "Y", "X", "Z" } do
+			if a.hi[axis] <= b.lo[axis] + 1e-3 then
+				return eye[axis] >= b.lo[axis]
+			elseif b.hi[axis] <= a.lo[axis] + 1e-3 then
+				return eye[axis] < a.lo[axis]
+			end
+		end
+		return a.depth > b.depth
+	end
+	table.sort(boxes, function(a, b)
+		return a.depth > b.depth
+	end)
+	local order, state = {}, {}
+	local function visit(box)
+		if state[box] then
+			return
+		end
+		state[box] = true
+		for _, other in boxes do
+			if other ~= box and not state[other] and before(other, box) then
+				visit(other)
+			end
+		end
+		table.insert(order, box)
+	end
+	for _, box in boxes do
+		visit(box)
+	end
+	return order
+end
+
+local function faces(view, w, h)
+	local camera = view.CurrentCamera
+	if not camera then
+		return nil
+	end
+	local eye = camera.CFrame.Position
+	local right, up, look = camera.CFrame.RightVector, camera.CFrame.UpVector, camera.CFrame.LookVector
+	local focal = h / 2 / math.tan(math.rad(camera.FieldOfView) / 2)
+	local ambient, light = view.Ambient, view.LightColor
+	local toLight = -view.LightDirection.Unit
+
+	local boxes = {}
+	for _, part in I.descendants(view, {}) do
+		if data(part).info.isa.BasePart and part.Transparency < 1 then
+			local at, size = part.CFrame, part.Size
+			local r = { at.RightVector, at.UpVector, -at.LookVector }
+			local half = { X = r[1] * (size.X / 2), Y = r[2] * (size.Y / 2), Z = r[3] * (size.Z / 2) }
+			local lo, hi = {}, {}
+			for _, k in { "X", "Y", "Z" } do
+				local reach = math.abs(half.X[k]) + math.abs(half.Y[k]) + math.abs(half.Z[k])
+				lo[k], hi[k] = at.Position[k] - reach, at.Position[k] + reach
+			end
+			table.insert(boxes, {
+				part = part,
+				at = at.Position,
+				r = r,
+				half = half,
+				lo = lo,
+				hi = hi,
+				depth = (at.Position - eye):Dot(look),
+			})
+		end
+	end
+
+	local out = {}
+	for _, box in paintOrder(boxes, eye) do
+		local color = box.part.Color
+		for _, face in FACES do
+			local axis, sign, a, b = face[1], face[2], face[3], face[4]
+			local normal = box.r[AXES[axis]] * sign
+			local centre = box.at + box.half[axis] * sign
+			if normal:Dot(eye - centre) > 0 then
+				local points = {}
+				for _, corner in { { 1, 1 }, { 1, -1 }, { -1, -1 }, { -1, 1 } } do
+					local p = centre + box.half[a] * corner[1] + box.half[b] * corner[2] - eye
+					local z = math.max(0.1, p:Dot(look))
+					table.insert(points, round(w / 2 + p:Dot(right) / z * focal))
+					table.insert(points, round(h / 2 - p:Dot(up) / z * focal))
+				end
+				local lit = math.max(0, normal:Dot(toLight))
+				local function shade(k)
+					return math.floor(math.clamp(color[k] * (ambient[k] + light[k] * lit), 0, 1) * 255 + 0.5)
+				end
+				table.insert(out, {
+					p = points,
+					c = { shade("R"), shade("G"), shade("B"), round(1 - box.part.Transparency) },
+				})
+			end
+		end
+	end
+	return out
+end
+
 local function build(ctx, nodes, inst)
 	local n = nodes[inst]
 	local d = data(inst)
@@ -249,6 +359,9 @@ local function build(ctx, nodes, inst)
 		if d.class == "ImageLabel" or d.class == "ImageButton" then
 			out.img = imageInfo(inst)
 		end
+	end
+	if d.class == "ViewportFrame" then
+		out.faces = faces(inst, n.w, n.h)
 	end
 	for _, c in P.childrenInOrder(inst) do
 		if c.Visible then

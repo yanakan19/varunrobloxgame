@@ -10,6 +10,38 @@ return function(t)
 		return { math.round(p.X), math.round(p.Y), math.round(s.X), math.round(s.Y) }
 	end
 
+	t.test("viewport: parts and a turned camera are drawn as shaded faces", function()
+		local _, client = setup()
+		client:run(function()
+			local gui = Instance.new("ScreenGui")
+			local view = Instance.new("ViewportFrame")
+			view.Size = UDim2.fromOffset(200, 200)
+			view.LightDirection = Vector3.new(-0.3, -1, -0.5)
+			view.Ambient = Color3.new(0.5, 0.5, 0.5)
+			local camera = Instance.new("Camera")
+			camera.FieldOfView = 20
+			camera.CFrame = CFrame.lookAt(Vector3.new(20, 20, 20), Vector3.zero)
+			view.CurrentCamera = camera
+			local part = Instance.new("Part")
+			part.Size = Vector3.new(4, 4, 4)
+			part.Color = Color3.new(1, 0, 0)
+			part.Parent = view
+			view.Parent = gui
+			gui.Parent = game:GetService("Players").LocalPlayer.PlayerGui
+		end)
+		local shot = client:shot("selftest_viewport")
+		local faces = shot.roots[1].k[1].faces
+		t.eq(#faces, 3)
+		for _, face in faces do
+			t.ok(face.c[1] > 0 and face.c[2] == 0)
+			for _, v in face.p do
+				t.ok(v > 0 and v < 200)
+			end
+		end
+		local turned = CFrame.new(0, 0, 0)
+		t.ok(turned.LookVector.Z == -1)
+	end)
+
 	t.test("layout: insets, anchors, padding, lists, flex, constraints, scale", function()
 		local _, client = setup()
 		client:run(function()

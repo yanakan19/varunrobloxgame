@@ -80,6 +80,28 @@ function drawings.FourInARow(root)
 	end
 end
 
+function drawings.FiveInARow(root)
+	box(root, 50, 50, 96, 96, "well", 0.14)
+	for i = 0, 4 do
+		box(root, 50, 14 + i * 18, 84, 1.5, "line")
+		box(root, 14 + i * 18, 50, 1.5, 84, "line")
+	end
+	for i = 0, 4 do
+		dot(root, 14 + i * 18, 86 - i * 18, 16, "you")
+	end
+	for _, at in { { 32, 32 }, { 50, 32 }, { 68, 68 }, { 50, 68 } } do
+		dot(root, at[1], at[2], 16, "opp")
+	end
+end
+
+function drawings.StackUp(root)
+	local rows = { { 50, 88 }, { 50, 88 }, { 46, 78 }, { 50, 66 }, { 47, 58 } }
+	for i, row in rows do
+		box(root, row[1], 96 - i * 14, row[2], 12, if i % 2 == 0 then "youSoft" else "you", 0.2)
+	end
+	box(root, 66, 12, 58, 12, "opp", 0.2)
+end
+
 function drawings.TicTacToe(root, s)
 	for _, at in { 35, 65 } do
 		box(root, at, 50, 4, 88, "line", 0.5)

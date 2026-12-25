@@ -62,7 +62,12 @@ Touch is on by default when the viewport's short side is under 700 px (keyboard 
 
 ## Deviations from Roblox
 
-- Signals fire **immediately**, not deferred. No parallel Luau, no characters, parts, physics or 3D.
+- Signals fire **immediately**, not deferred. No parallel Luau, no characters or physics.
+- 3D is only what a ViewportFrame needs: anchored `Part` boxes (`Size`, `CFrame`, `Color`, `Transparency`),
+  `Camera.CFrame`/`FieldOfView` and `Ambient`/`LightColor`/`LightDirection`. Screenshots draw them as flat-shaded
+  polygons, sorted box by box: no shadows, textures, other shapes or meshes; intersecting boxes may overlap
+  wrongly, and nothing is cut at the near plane. `CFrame.Lerp` does not turn. Parts are not GUI, so `tree()`,
+  `find` and `tap` do not see them.
 - Replication: only instances under ReplicatedStorage (folders, remotes, values) and Players (players,
   attributes, child folders/values). Script source is loaded per context from disk.
 - Unknown class members error; real members that are not implemented error `harness: X:Y is not implemented`.
