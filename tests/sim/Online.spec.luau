@@ -22,7 +22,7 @@ return function(t)
 		{ "FourInARow", "TicTacToe", "DotsAndBoxes", "WordGuess", "WordHunt" },
 		{ "MathBattle", "Flags", "CupPong", "CupPongAim", "MiniGolf" },
 		{ "Pool", "SeaBattle", "Anagrams", "Filler" },
-		{ "Chess", "TwentyOne", "StackUp", "FiveInARow" },
+		{ "Chess", "TwentyOne", "StackUp", "FiveInARow", "Game2048" },
 	}
 
 	local function play(IDS)

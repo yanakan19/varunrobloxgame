@@ -384,6 +384,7 @@ return function(t)
 				"MathBattle",
 				"Flags",
 				"CupPong",
+				"Game2048",
 			}
 		do
 			world:advance(1)

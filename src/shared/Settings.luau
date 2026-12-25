@@ -18,6 +18,7 @@ function Settings.defaults(): Types.Settings
 		quickMessages = true,
 		howToSeen = {},
 		whatsNew = "",
+		mix = {},
 	}
 end
 
@@ -29,13 +30,13 @@ local CHOICES: { [string]: { string } } = {
 }
 
 -- Checks a change sent by a client: any of the settings, plus `seen` = a game id
--- whose How to Play has been shown, or `clearSeen` = true. A `howToSeen` echoed
--- back with the rest is ignored. nil if any part of it is wrong.
+-- whose How to Play has been shown, or `clearSeen` = true. A `howToSeen` or `mix`
+-- echoed back with the rest is ignored. nil if any part of it is wrong.
 function Settings.check(payload: any, isGame: (string) -> boolean): { [string]: any }?
 	local clean: { [string]: any } = {}
 	local found = false
 	for key, value in payload do
-		if key == "howToSeen" then
+		if key == "howToSeen" or key == "mix" then -- only the server writes these
 			found = true
 			continue
 		elseif table.find(SWITCHES, key) then
@@ -102,7 +103,7 @@ rounds(3, { 3, 6, 9 }, { "MiniGolf" })
 rounds(1, { 1, 3, 5 }, { "FourInARow", "FiveInARow", "Filler", "DotsAndBoxes" })
 rounds(1, { 1, 3 }, { "WordGuess", "WordHunt", "Anagrams", "WordBits", "WordCross" })
 rounds(5, { 3, 5, 7 }, { "TwentyOne" })
-rounds(1, { 1, 3 }, { "CupPong", "CupPongAim", "Pool", "SeaBattle", "StackUp" })
+rounds(1, { 1, 3 }, { "CupPong", "CupPongAim", "Pool", "SeaBattle", "StackUp", "Game2048" })
 rounds(1, { 1 }, { "Chess" })
 
 -- Games with a choice of length. A game not listed has only one.

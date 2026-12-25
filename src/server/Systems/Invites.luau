@@ -216,6 +216,7 @@ local function send(player: Player, userId: number): (any, string?)
 		from = Profiles.info(player),
 		gameId = room.gameId,
 		code = room.code,
+		lobby = if room.lobby then true else nil,
 	}
 	local item = { id = invite.id, code = room.code, from = me, to = userId }
 	sent[item.id] = item

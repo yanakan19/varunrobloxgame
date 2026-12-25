@@ -32,12 +32,18 @@ function Banner.show(layer: Instance, invite: Types.Invite, onReply: (accept: bo
 		Size = UDim2.new(1, -84, 0, 24),
 		Parent = panel,
 	})
-	Kit.text("Invited you to play " .. Games.name(invite.gameId), 14, {
-		Position = UDim2.fromOffset(70, 40),
-		Size = UDim2.new(1, -84, 0, 18),
-		Theme = { TextColor3 = "quiet" },
-		Parent = panel,
-	})
+	Kit.text(
+		if invite.lobby
+			then "Invited you to their lobby"
+			else "Invited you to play " .. Games.name(invite.gameId),
+		14,
+		{
+			Position = UDim2.fromOffset(70, 40),
+			Size = UDim2.new(1, -84, 0, 18),
+			Theme = { TextColor3 = "quiet" },
+			Parent = panel,
+		}
+	)
 
 	local closed = false
 	local function close()

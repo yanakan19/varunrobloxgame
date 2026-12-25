@@ -96,6 +96,14 @@ function drawings.FiveInARow(root)
 	end
 end
 
+function drawings.Game2048(root, s)
+	box(root, 50, 50, 96, 96, "well", 0.14)
+	letter(root, 28, 28, 40, "card", "text", "2", s)
+	letter(root, 72, 28, 40, "accent", "onAccent", "4", s)
+	letter(root, 28, 72, 40, "opp", "onColor", "8", s)
+	letter(root, 72, 72, 40, "you", "onColor", "16", s)
+end
+
 function drawings.StackUp(root)
 	local rows = { { 50, 88 }, { 50, 88 }, { 46, 78 }, { 50, 66 }, { 47, 58 } }
 	for i, row in rows do

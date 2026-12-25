@@ -15,6 +15,105 @@ local QuickMatch = {}
 -- Games left unticked, remembered while you are here. A new game starts ticked.
 local skipped: { [string]: boolean } = {}
 
+type Rings = { [string]: { UIStroke | Frame } }
+
+-- The tiles, ticked or not; also the lobby's game picker. Sizes itself and `holder`
+-- to the screen, and paints again whenever the tiles are rebuilt.
+function QuickMatch.tiles(
+	maid: Maid.Maid,
+	holder: Frame,
+	grid: Frame,
+	layout: UIGridLayout,
+	games: { any },
+	isOn: (string) -> boolean,
+	onTap: (string) -> (),
+	rings: Rings,
+	paint: () -> (),
+	resized: (width: number, wide: boolean) -> ()
+)
+	local tiles = maid:add(Maid.new())
+	local shownSize = 0
+	maid:add(Layout.watch(function()
+		local wide = Layout.wide()
+		local width = math.min(Layout.size().X - Theme.Gap.l * 2, 1424)
+		holder.Size = UDim2.new(0, width, 1, 0)
+		resized(width, wide)
+		-- Big tiles on wide screens, bigger still on tall ones.
+		local big = if Layout.size().Y > 900 then 176 else 128
+		local cell = if wide then big + 40 else (width - 36) // 4
+		local size = if wide then big else math.min(64, cell - 16)
+		-- The name sits 8 px under the ring round the picture.
+		layout.CellSize = UDim2.fromOffset(cell, size + 52)
+		layout.HorizontalAlignment = if wide
+			then Enum.HorizontalAlignment.Center
+			else Enum.HorizontalAlignment.Left
+		layout.CellPadding = if wide then UDim2.fromOffset(16, 24) else UDim2.fromOffset(12, 12)
+		if size == shownSize then
+			return
+		end
+		shownSize = size
+		tiles:clean()
+		table.clear(rings)
+		for i, info in games do
+			local tile = tiles:add(Kit.new("TextButton", {
+				Name = info.id,
+				LayoutOrder = i,
+				BackgroundTransparency = 1,
+				Parent = grid,
+			}))
+			local ring = Kit.group({
+				AnchorPoint = Vector2.new(0.5, 0),
+				Position = UDim2.new(0.5, 0, 0, 3),
+				Size = UDim2.fromOffset(size + 8, size + 8),
+				Parent = tile,
+			})
+			Kit.new("UICorner", { CornerRadius = UDim.new(0, Theme.Corner.card), Parent = ring })
+			local stroke = Kit.new("UIStroke", { Thickness = 3, Theme = { Color = "accent" }, Parent = ring })
+			Icons.draw(info.id, size, { Position = UDim2.fromOffset(4, 4), Parent = ring })
+			local badge = Kit.new("Frame", {
+				AnchorPoint = Vector2.new(1, 0),
+				Position = UDim2.new(1, 1, 0, 0), -- its outline stays inside the grid
+				Size = UDim2.fromOffset(20, 20),
+				Corner = 1,
+				Theme = { BackgroundColor3 = "accent" },
+				Parent = ring,
+			})
+			Kit.outline(badge)
+			local drawn = Icons.centre(badge, "check", 12, "onAccent")
+			for _, bar in if drawn then {} else { { 7, 12, 6, 45 }, { 12, 10, 11, -50 } } do
+				Kit.new("Frame", {
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.fromOffset(bar[1], bar[2]),
+					Size = UDim2.fromOffset(bar[3], 3),
+					Rotation = bar[4],
+					Corner = 1,
+					Theme = { BackgroundColor3 = "onAccent" },
+					Parent = badge,
+				})
+			end
+			rings[info.id] = { stroke, badge }
+			Kit.text(info.name, if size > 64 then 14 else 12, {
+				Position = UDim2.fromOffset(0, size + 19),
+				Size = UDim2.new(1, 0, 0, 32),
+				TextXAlignment = Enum.TextXAlignment.Center,
+				TextYAlignment = Enum.TextYAlignment.Top,
+				TextWrapped = true,
+				Parent = tile,
+			})
+			Common.tappable(tile, function()
+				onTap(info.id)
+			end)
+		end
+		paint()
+	end))
+	-- A tile already ticked shows it at once.
+	for id, parts in rings do
+		local on = isOn(id);
+		(parts[1] :: UIStroke).Transparency = if on then 0 else 1
+		(parts[2] :: Frame).Visible = on
+	end
+end
+
 function QuickMatch.open(app: any)
 	Router.push("Quick", "side", function(screen)
 		local frame = screen.frame
@@ -25,6 +124,7 @@ function QuickMatch.open(app: any)
 		})
 		local head = Common.titleBar(holder, "Quick Match", screen.close, nil, 126)
 		head.Position = UDim2.fromOffset(0, 8)
+		local title = head:FindFirstChildOfClass("TextLabel") :: TextLabel
 		local toggle: TextButton
 		local find: TextButton
 
@@ -103,86 +203,27 @@ function QuickMatch.open(app: any)
 			Parent = holder,
 		})
 
-		local tiles = screen.maid:add(Maid.new())
-		local shownSize = 0
-		screen.maid:add(Layout.watch(function()
-			local wide = Layout.wide()
-			local width = math.min(Layout.size().X - Theme.Gap.l * 2, 1424)
-			holder.Size = UDim2.new(0, width, 1, 0)
-			local title = head:FindFirstChildWhichIsA("TextLabel") :: TextLabel
-			local tight = width < 350
-			title.TextSize = if tight then Theme.Size.Heading else Theme.Size.Title
-			find.Size = UDim2.fromOffset(if wide then 400 else width - 6, 52)
-			-- Big tiles on wide screens, bigger still on tall ones.
-			local big = if Layout.size().Y > 900 then 176 else 128
-			local cell = if wide then big + 40 else (width - 36) // 4
-			local size = if wide then big else math.min(64, cell - 16)
-			-- The name sits 8 px under the ring round the picture.
-			layout.CellSize = UDim2.fromOffset(cell, size + 52)
-			layout.HorizontalAlignment = if wide
-				then Enum.HorizontalAlignment.Center
-				else Enum.HorizontalAlignment.Left
-			layout.CellPadding = if wide then UDim2.fromOffset(16, 24) else UDim2.fromOffset(12, 12)
-			if size == shownSize then
-				return
+		QuickMatch.tiles(
+			screen.maid,
+			holder,
+			grid,
+			layout,
+			games,
+			function(id)
+				return not skipped[id]
+			end,
+			function(id)
+				skipped[id] = if skipped[id] then nil else true
+				paint()
+			end,
+			rings,
+			paint,
+			function(width, wide)
+				local tight = width < 350
+				title.TextSize = if tight then Theme.Size.Heading else Theme.Size.Title
+				find.Size = UDim2.fromOffset(if wide then 400 else width - 6, 52)
 			end
-			shownSize = size
-			tiles:clean()
-			table.clear(rings)
-			for i, info in games do
-				local tile = tiles:add(Kit.new("TextButton", {
-					Name = info.id,
-					LayoutOrder = i,
-					BackgroundTransparency = 1,
-					Parent = grid,
-				}))
-				local ring = Kit.group({
-					AnchorPoint = Vector2.new(0.5, 0),
-					Position = UDim2.new(0.5, 0, 0, 3),
-					Size = UDim2.fromOffset(size + 8, size + 8),
-					Parent = tile,
-				})
-				Kit.new("UICorner", { CornerRadius = UDim.new(0, Theme.Corner.card), Parent = ring })
-				local stroke =
-					Kit.new("UIStroke", { Thickness = 3, Theme = { Color = "accent" }, Parent = ring })
-				Icons.draw(info.id, size, { Position = UDim2.fromOffset(4, 4), Parent = ring })
-				local badge = Kit.new("Frame", {
-					AnchorPoint = Vector2.new(1, 0),
-					Position = UDim2.new(1, 1, 0, 0), -- its outline stays inside the grid
-					Size = UDim2.fromOffset(20, 20),
-					Corner = 1,
-					Theme = { BackgroundColor3 = "accent" },
-					Parent = ring,
-				})
-				Kit.outline(badge)
-				local drawn = Icons.centre(badge, "check", 12, "onAccent")
-				for _, bar in if drawn then {} else { { 7, 12, 6, 45 }, { 12, 10, 11, -50 } } do
-					Kit.new("Frame", {
-						AnchorPoint = Vector2.new(0.5, 0.5),
-						Position = UDim2.fromOffset(bar[1], bar[2]),
-						Size = UDim2.fromOffset(bar[3], 3),
-						Rotation = bar[4],
-						Corner = 1,
-						Theme = { BackgroundColor3 = "onAccent" },
-						Parent = badge,
-					})
-				end
-				rings[info.id] = { stroke, badge }
-				Kit.text(info.name, if size > 64 then 14 else 12, {
-					Position = UDim2.fromOffset(0, size + 19),
-					Size = UDim2.new(1, 0, 0, 32),
-					TextXAlignment = Enum.TextXAlignment.Center,
-					TextYAlignment = Enum.TextYAlignment.Top,
-					TextWrapped = true,
-					Parent = tile,
-				})
-				Common.tappable(tile, function()
-					skipped[info.id] = if skipped[info.id] then nil else true
-					paint()
-				end)
-			end
-			paint()
-		end))
+		)
 		paint()
 	end)
 end

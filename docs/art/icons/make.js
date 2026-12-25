@@ -2,7 +2,7 @@
 // The order must match src/client/Ui/Images.luau. Needs docs/art/node_modules.
 const { chromium } = require('playwright');
 const { tile } = require('../store-art.js');
-const names = ['chess', 'cup', 'pool', 'four', 'stack', 'golf', 'hunt', 'ttt', 'sea', 'math', 'five', 'race', 'dots', 'flags', 'filler', 'guess', 'anag'];
+const names = ['chess', 'cup', 'pool', 'four', 'stack', 'golf', 'hunt', 'ttt', 'sea', 'math', 'five', 'race', 'dots', 'flags', 'filler', 'guess', 'anag', 't2048'];
 const lilita = require('fs').readFileSync(require.resolve(__dirname + '/../node_modules/@fontsource/lilita-one/files/lilita-one-latin-400-normal.woff2')).toString('base64');
 // Plain white interface icons, drawn on a 24 grid and tinted in the game. They take
 // cells 5 to 16 of the second sheet, in this order (Images.luau, "ui:<name>").

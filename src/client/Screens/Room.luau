@@ -24,7 +24,7 @@ local Room = {}
 export type RoomScreen = { screen: Router.Screen, update: (Types.Room) -> () }
 
 -- One of the two seats. `state` is the line under it: "Ready", "Not ready" or nothing.
-local function playerCard(
+function Room.playerCard(
 	parent: Instance,
 	player: Types.PlayerInfo?,
 	mine: boolean,
@@ -75,6 +75,106 @@ local function playerCard(
 		line(state, 14, 176, if state == "Ready" then "good" else "quiet", { Name = "State" })
 	end
 	return card
+end
+
+-- The friends who can be asked into this room, kept in `list`. Returns a redraw.
+function Room.friends(app: any, screen: Router.Screen, list: Frame, current: () -> Types.Room): () -> ()
+	local friends: { Friends.Friend }? = nil
+	local loaded = false
+	local prompted: { [number]: boolean } = {} -- invited through Roblox; the server cannot see these
+	local rowMaid = screen.maid:add(Maid.new())
+
+	local function drawInvites()
+		local room = current()
+		rowMaid:clean()
+		local function message(text: string)
+			rowMaid:add(Common.centered(text, 16, "quiet", { Parent = list }))
+		end
+		if not loaded then
+			message("Finding your friends...")
+			return
+		end
+		if not friends then
+			message("Could not load your friends. Share the code instead.")
+			return
+		end
+		if #friends == 0 then
+			message("No friends online. Share the code, or tap Invite.")
+			return
+		end
+		local status: { [number]: Types.InviteStatus } = {}
+		for _, invite in room.invites do
+			status[invite.userId] = invite.status
+		end
+		for i, friend in friends do
+			if i > 30 then
+				break
+			end
+			local row = rowMaid:add(Kit.group({
+				Name = "Friend",
+				Size = UDim2.new(1, 0, 0, 52),
+				LayoutOrder = i,
+				Parent = list,
+			}))
+			Kit.avatar(friend.userId, 40, { Position = UDim2.fromOffset(0, 6), Parent = row })
+			Kit.text(friend.name, 16, {
+				Position = UDim2.fromOffset(52, 6),
+				Size = UDim2.new(1, -176, 0, 22),
+				Parent = row,
+			})
+			local state = status[friend.userId]
+			local detail = if state
+				then STATUS[state]
+				elseif prompted[friend.userId] then "Invited"
+				elseif friend.inGame then "In this game"
+				else "Online"
+			Kit.text(detail, 14, {
+				Name = "Status",
+				Position = UDim2.fromOffset(52, 28),
+				Size = UDim2.new(1, -176, 0, 18),
+				Theme = {
+					TextColor3 = if state == "joining"
+						then "good"
+						elseif state == "declined" or state == "noanswer" then "opp"
+						else "quiet",
+				},
+				Parent = row,
+			})
+			if state ~= "invited" and state ~= "joining" then
+				Common.button(
+					if state or prompted[friend.userId] then "Again" else "Invite",
+					"soft",
+					function()
+						if friend.inGame then
+							app.roomInvite(friend.userId)
+						elseif Friends.prompt(room.code, friend.userId) then
+							prompted[friend.userId] = true
+							drawInvites()
+						else
+							app.toast("Roblox invites are not available here. Share the code instead.")
+						end
+					end,
+					{
+						Name = "Invite",
+						AnchorPoint = Vector2.new(1, 0.5),
+						Position = UDim2.fromScale(1, 0.5),
+						Size = UDim2.fromOffset(92, 44),
+						TextSize = 16,
+						Parent = row,
+					}
+				)
+			end
+		end
+	end
+
+	task.spawn(function()
+		local found = Friends.online()
+		if screen.alive then
+			friends, loaded = found, true
+			drawInvites()
+		end
+	end)
+	return drawInvites
 end
 
 function Room.open(app: any, first: Types.Room): RoomScreen
@@ -178,92 +278,9 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 			end
 		end))
 
-		local friends: { Friends.Friend }? = nil
-		local loaded = false
-		local prompted: { [number]: boolean } = {} -- invited through Roblox; the server cannot see these
-		local rowMaid = screen.maid:add(Maid.new())
-
-		local function drawInvites()
-			rowMaid:clean()
-			local function message(text: string)
-				rowMaid:add(Common.centered(text, 16, "quiet", { Parent = list }))
-			end
-			if not loaded then
-				message("Finding your friends...")
-				return
-			end
-			if not friends then
-				message("Could not load your friends. Share the code instead.")
-				return
-			end
-			if #friends == 0 then
-				message("No friends online. Share the code, or tap Invite.")
-				return
-			end
-			local status: { [number]: Types.InviteStatus } = {}
-			for _, invite in room.invites do
-				status[invite.userId] = invite.status
-			end
-			for i, friend in friends do
-				if i > 30 then
-					break
-				end
-				local row = rowMaid:add(Kit.group({
-					Name = "Friend",
-					Size = UDim2.new(1, 0, 0, 52),
-					LayoutOrder = i,
-					Parent = list,
-				}))
-				Kit.avatar(friend.userId, 40, { Position = UDim2.fromOffset(0, 6), Parent = row })
-				Kit.text(friend.name, 16, {
-					Position = UDim2.fromOffset(52, 6),
-					Size = UDim2.new(1, -176, 0, 22),
-					Parent = row,
-				})
-				local state = status[friend.userId]
-				local detail = if state
-					then STATUS[state]
-					elseif prompted[friend.userId] then "Invited"
-					elseif friend.inGame then "In this game"
-					else "Online"
-				Kit.text(detail, 14, {
-					Name = "Status",
-					Position = UDim2.fromOffset(52, 28),
-					Size = UDim2.new(1, -176, 0, 18),
-					Theme = {
-						TextColor3 = if state == "joining"
-							then "good"
-							elseif state == "declined" or state == "noanswer" then "opp"
-							else "quiet",
-					},
-					Parent = row,
-				})
-				if state ~= "invited" and state ~= "joining" then
-					Common.button(
-						if state or prompted[friend.userId] then "Again" else "Invite",
-						"soft",
-						function()
-							if friend.inGame then
-								app.roomInvite(friend.userId)
-							elseif Friends.prompt(room.code, friend.userId) then
-								prompted[friend.userId] = true
-								drawInvites()
-							else
-								app.toast("Roblox invites are not available here. Share the code instead.")
-							end
-						end,
-						{
-							Name = "Invite",
-							AnchorPoint = Vector2.new(1, 0.5),
-							Position = UDim2.fromScale(1, 0.5),
-							Size = UDim2.fromOffset(92, 44),
-							TextSize = 16,
-							Parent = row,
-						}
-					)
-				end
-			end
-		end
+		local drawInvites = Room.friends(app, screen, list, function()
+			return room
+		end)
 
 		local gameMaid = screen.maid:add(Maid.new())
 		local playerMaid = screen.maid:add(Maid.new())
@@ -342,7 +359,7 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 			end
 			for i, player in { mine, theirs } do
 				local side = if i == 1 then -1 else 1
-				local card = playerCard(overlay, player, i == 1, nil, {
+				local card = Room.playerCard(overlay, player, i == 1, nil, {
 					AnchorPoint = Vector2.new(0.5, 0.5),
 					Position = UDim2.new(0.5, side * 700, 0.5, 0),
 					Size = UDim2.fromOffset(148, 176),
@@ -393,8 +410,10 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 				end
 				return "Ready"
 			end
-			playerMaid:add(playerCard(players, mine, true, state(mine), { Size = UDim2.new(0.5, -8, 1, 0) }))
-			playerMaid:add(playerCard(players, theirs, false, state(theirs), {
+			playerMaid:add(
+				Room.playerCard(players, mine, true, state(mine), { Size = UDim2.new(0.5, -8, 1, 0) })
+			)
+			playerMaid:add(Room.playerCard(players, theirs, false, state(theirs), {
 				Position = UDim2.new(0.5, 8, 0, 0),
 				Size = UDim2.new(0.5, -8, 1, 0),
 			}))
@@ -428,14 +447,6 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 			drawInvites()
 		end
 		render()
-
-		task.spawn(function()
-			local found = Friends.online()
-			if screen.alive then
-				friends, loaded = found, true
-				drawInvites()
-			end
-		end)
 	end)
 
 	return {

@@ -57,12 +57,13 @@ export type Spots = {
 	pill: number, -- width of the status card when `side`
 }
 
-function Match.frame(size: Vector2): Spots
+-- `extra`: room kept under the top bar, for the lobby's line.
+function Match.frame(size: Vector2, extra: number?): Spots
 	local landscape = size.X >= Layout.WIDE and size.X >= size.Y
 	local short = size.Y < 600
 	local margin = if short then 8 else 16
 	local bar = if short then 56 else 64
-	local top, bottom = bar, size.Y - margin - bar
+	local top, bottom = bar + (extra or 0), size.Y - margin - bar
 	-- Room for the pill above the board, clear of the bar and the board, and the
 	-- same below so the board stays in the middle.
 	local keep = if landscape then 8 elseif short then 50 else 60
@@ -126,6 +127,10 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 	local controller = {} :: Controller
 	local solo: boolean = session.solo
 	local view: Types.GameView? = nil
+
+	local joined: Types.Room? = if session.online then Store.get("room") else nil
+	local party: Types.Lobby? = if joined then joined.lobby else nil
+	local paintLobby: ((Types.Lobby) -> ())? = nil
 
 	local screen = Router.push("Match", "up", function(screen)
 		local maid = screen.maid
@@ -212,10 +217,79 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			Parent = page,
 		})
 
+		-- Which game of the lobby this is, the score in games, and asking to skip.
+		local lobbyBar: Frame? = nil
+		if party then
+			local bar = Kit.group({ Name = "LobbyBar", ZIndex = 3, Parent = page })
+			lobbyBar = bar
+			local label = Kit.text("", 16, {
+				Name = "LobbyLine",
+				Size = UDim2.new(1, -132, 1, 0),
+				FontFace = Theme.Bold,
+				Parent = bar,
+			})
+			local asked = false
+			local skip = Common.button("Skip Game", "soft", function()
+				task.spawn(app.lobbyCall, "LobbySkip", { on = not asked })
+			end, {
+				Name = "Skip",
+				AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, -3, 0.5, 0),
+				Size = UDim2.fromOffset(124, 44),
+				TextSize = 14,
+				Parent = bar,
+			})
+			local function paint(value: Types.Lobby)
+				if value.stage ~= "game" then
+					skip.Visible = false
+					return
+				end
+				local mine, theirs = 0, 0
+				for _, game in value.results do
+					if game.winner == me.userId then
+						mine += 1
+					elseif game.winner ~= 0 then
+						theirs += 1
+					end
+				end
+				label.Text = `Game {value.at} of {#value.queue} · {mine} : {theirs}`
+				asked = table.find(value.skip, me.userId) ~= nil
+				skip.Text = if asked
+					then "Skip asked"
+					elseif table.find(value.skip, them.userId) then "Skip too?"
+					else "Skip Game"
+			end
+			paint(party)
+			paintLobby = paint
+		end
+
 		-- Leaving.
 		local function leave()
 			-- A warm-up goes back to the wait it was filling; anything else goes home.
 			local back = if warmup and not session.online then app.closeMatch else app.mainMenu
+			if party then
+				if ending then
+					return -- the lobby is back in a moment
+				end
+				Sheets.choose("Leave the game?", `The clock keeps running: {them.name} is waiting.`, {
+					{ name = "Stay", label = "Keep Playing" },
+					{
+						name = "LeaveGame",
+						label = "Leave Game",
+						run = function()
+							task.spawn(app.lobbyCall, "LobbyForfeit", {})
+						end,
+					},
+					{
+						name = "LeaveLobby",
+						label = "Leave Lobby",
+						run = function()
+							app.leaveLobby()
+						end,
+					},
+				})
+				return
+			end
 			if ending then
 				back()
 				return
@@ -227,6 +301,7 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 					else "This game will not be saved.",
 				if warmup == "room"
 					then "Back to Room"
+					elseif warmup == "lobby" then "Back to Lobby"
 					elseif warmup == "queue" then "Back to Search"
 					else "Leave Match",
 				"Keep Playing",
@@ -358,7 +433,8 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 		end
 
 		-- Layout: the bars at the ends, the board in the middle of what is left.
-		local spots = Match.frame(Layout.size())
+		local extra = if party then 52 else 0
+		local spots = Match.frame(Layout.size(), extra)
 		local card: Frame? = nil -- the round card, while one is up
 
 		-- The status keeps just off whatever the game has drawn.
@@ -399,7 +475,7 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 
 		local function layout()
 			local size = Layout.size()
-			spots = Match.frame(size)
+			spots = Match.frame(size, extra)
 			local x = (size.X - spots.width) // 2
 			local bar = spots.bar
 			local button = (bar - 44) // 2
@@ -407,6 +483,10 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			helpButton.Position = UDim2.fromOffset(x + spots.width - 44, button)
 			topBar.frame.Position = UDim2.fromOffset(x + 52, 0)
 			topBar.frame.Size = UDim2.fromOffset(spots.width - 104, bar)
+			if lobbyBar then
+				lobbyBar.Position = UDim2.fromOffset(x, bar + extra - 44)
+				lobbyBar.Size = UDim2.fromOffset(spots.width, 44)
+			end
 			myBar.frame.Position = UDim2.fromOffset(x, spots.bottom)
 			myBar.frame.Size = UDim2.fromOffset(spots.width - (if react then 60 else 0), bar)
 			if react then
@@ -605,8 +685,22 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				away:Destroy()
 				away = nil
 			end
+			local line = if lobbyBar then lobbyBar:FindFirstChild("LobbyLine") :: TextLabel else nil
+			if line then
+				line.Visible = not (gone and not ending)
+			end
 			if gone and not ending then
 				awayUntil = untilTime or workspace:GetServerTimeNow() + 30
+				if lobbyBar then
+					away = Common.lines("", 14, "opp", {
+						Name = "Away",
+						Size = UDim2.new(1, -132, 1, 0),
+						AutomaticSize = Enum.AutomaticSize.None,
+						FontFace = Theme.Bold,
+						Parent = lobbyBar,
+					})
+					return
+				end
 				away = Common.chip("", {
 					Name = "Away",
 					AnchorPoint = Vector2.new(0.5, 0),
@@ -678,20 +772,22 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				pill.Visible = true
 				pill.Text = if warmup == "queue"
 					then "Searching " .. Common.clock(math.floor(os.clock() - app.searchSince()))
-					else "Room " .. (app.roomCode() or "")
+					else (if warmup == "lobby" then "Lobby " else "Room ") .. (app.roomCode() or "")
 			else
 				pill.Visible = false
 			end
 
 			if away then
 				local seconds = Common.clock(awayUntil - workspace:GetServerTimeNow())
-				away.Text = `{them.name} dropped. Holding their seat {seconds}`
+				away.Text = if party
+					then `{them.name} lost connection. {seconds}`
+					else `{them.name} dropped. Holding their seat {seconds}`
 			end
 		end))
 
 		-- The result button shows whenever the result sheet has been put away.
 		maid:add(RunService.Heartbeat:Connect(function()
-			resultButton.Visible = ending ~= nil and Router.sheetName() == nil
+			resultButton.Visible = ending ~= nil and not party and Router.sheetName() == nil
 		end))
 
 		turnChanged()
@@ -750,7 +846,17 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 					if value.outcome == "win" or (solo and fresh) then
 						Confetti.burst(app.overlay)
 					end
-					refreshResult = Result.show(resultContext)
+					if not party then
+						refreshResult = Result.show(resultContext)
+						return
+					end
+					-- A lobby shows its own result; only the level needs keeping.
+					local profile = Store.get("profile")
+					if profile then
+						local updated = table.clone(profile)
+						updated.xp, updated.level = value.xp.xp, value.xp.level
+						Store.set("profile", updated)
+					end
 				end)
 			end,
 		})
@@ -782,6 +888,9 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 		return ending ~= nil
 	end
 	function controller.roomChanged(room: Types.Room?)
+		if paintLobby and room and room.lobby then
+			paintLobby(room.lobby)
+		end
 		if refreshResult and Router.sheetName() == "Result" then
 			refreshResult(room)
 		end

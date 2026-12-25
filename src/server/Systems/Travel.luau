@@ -78,6 +78,8 @@ local function reserve(player: Player, trip: Trip)
 			gameId = current.gameId,
 			reserved = true,
 			access = HttpService:GenerateGUID(false),
+			lobby = current.lobby,
+			members = current.members,
 		}
 		Rooms.publish(code, moved)
 		Cloud.send(current.jobId, { t = "move", code = code, access = moved.access })
@@ -154,6 +156,13 @@ function Travel.join(player: Player, code: string, hint: Rooms.Entry?, arrival: 
 		entry = entry or hint
 		if not entry then
 			return nil, if reachable then "No room with that code" else "Can't reach other servers right now"
+		end
+		if entry.closed then
+			return nil, "That lobby has closed"
+		end
+		local inside = entry.members
+		if entry.lobby and inside and #inside >= 2 and not table.find(inside, userId) then
+			return nil, "That lobby is full"
 		end
 		if not Net.player(userId) then
 			return nil, CLOSED
@@ -268,6 +277,8 @@ function Travel.init()
 			gameId = room.gameId,
 			reserved = true,
 			access = message.access,
+			lobby = room.entry.lobby,
+			members = room.entry.members,
 		}
 		go(host, room.code, entry, 0, function()
 			room.moved = false

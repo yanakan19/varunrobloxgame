@@ -20,6 +20,16 @@ export type Op =
 	| "RoomInvite" -- {userId} -> nil. For someone already in the game, on any server
 	| "InviteReply" -- {id, accept} -> {room: Room?, moving: boolean}
 	| "Rematch" -- {} -> nil
+	| "LobbyCreate" -- {} -> Room with a lobby. RoomLeave leaves it, forfeiting a game in play
+	| "LobbySet" -- host: {play?, gameId?, rounds?, picks? (0..10), order?, length?} -> nil
+	| "LobbySurprise" -- host: {} -> nil, six games at random
+	| "LobbyReady" -- {on: boolean, rev: number?} -> nil. In "final" it asks to play again
+	| "LobbyPause" -- {} -> nil, between games
+	| "LobbyEnd" -- host: {} -> nil, ends the mix between games
+	| "LobbyChoose" -- {} -> nil, from the final score back to choosing
+	| "LobbyKick" -- host: {} -> nil, between games. The code changes
+	| "LobbyForfeit" -- {} -> nil. Loses this game, stays in the lobby
+	| "LobbySkip" -- {on: boolean} -> nil. Both ask: the game is dropped, nothing recorded
 	| "QueueJoin" -- {gameIds: {string}} -> nil
 	| "QueueLeave" -- {} -> nil
 	| "React" -- {emoji: number 1..6} -> nil

@@ -36,6 +36,7 @@ Images.map = {
 	Filler = { sheet = "games-1", cell = 15 },
 	WordGuess = { sheet = "games-1", cell = 16 },
 	Anagrams = { sheet = "games-2", cell = 1 },
+	Game2048 = { sheet = "games-2", cell = 2 },
 	-- Plain white interface icons, tinted with ImageColor3.
 	["ui:play"] = { sheet = "games-2", cell = 5 },
 	["ui:social"] = { sheet = "games-2", cell = 6 },

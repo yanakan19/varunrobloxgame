@@ -17,6 +17,7 @@ local Boot = require(Screens.Boot)
 local Common = require(Screens.Common)
 local GamePage = require(Screens.GamePage)
 local JoinCode = require(Screens.JoinCode)
+local Lobby = require(Screens.Lobby)
 local Match = require(Screens.Match)
 local Profile = require(Screens.Profile)
 local QuickMatch = require(Screens.QuickMatch)
@@ -43,6 +44,7 @@ local app: any = { versus = {} }
 local shell: Shell.Shell
 local match: Match.Controller? = nil
 local room: Room.RoomScreen? = nil
+local lobby: Lobby.LobbyScreen? = nil
 local search: Search.Search? = nil
 local searchSince = 0
 local metAt = 0
@@ -68,6 +70,11 @@ local function closePicker()
 	if picker then
 		picker.close()
 	end
+end
+
+local function inLobby(): boolean
+	local current: Types.Room? = Store.get("room")
+	return current ~= nil and current.lobby ~= nil
 end
 
 -- Invites -------------------------------------------------------------------
@@ -100,13 +107,20 @@ function showInvite()
 	local shown: Banner.Banner
 	shown = Banner.show(app.overlay, entry.invite, function(accept: boolean)
 		banner = nil
-		task.spawn(function()
-			local reply = call("InviteReply", { id = entry.invite.id, accept = accept })
-			if reply.ok and accept then
-				joined(reply.data)
-			end
-			showInvite()
-		end)
+		local function answer()
+			task.spawn(function()
+				local reply = call("InviteReply", { id = entry.invite.id, accept = accept })
+				if reply.ok and accept then
+					joined(reply.data)
+				end
+				showInvite()
+			end)
+		end
+		if accept and inLobby() then
+			app.confirmLeaveRoom(answer)
+		else
+			answer()
+		end
 	end)
 	banner = shown
 	task.delay(Banner.LIFE + 0.5, function()
@@ -214,9 +228,30 @@ local function closeRoom()
 	if open then
 		open.screen.close()
 	end
+	local party = lobby
+	lobby = nil
+	if party then
+		local picking = Router.find("LobbyPicker")
+		if picking then
+			picking.close()
+		end
+		party.screen.close()
+	end
 end
 
 local function showRoom(value: Types.Room)
+	if value.lobby then
+		if lobby and lobby.screen.alive then
+			lobby.update(value)
+		else
+			closeRoom()
+			lobby = Lobby.open(app, value)
+		end
+		return
+	end
+	if lobby then
+		closeRoom()
+	end
 	if room and room.screen.alive then
 		room.update(value)
 	else
@@ -235,12 +270,40 @@ function app.onRoom(value: Types.Room?)
 		end
 		return
 	end
-	if value.phase == "starting" and (not before or before.phase ~= "starting") then
+	local party = value.lobby
+	if not party and value.phase == "starting" and (not before or before.phase ~= "starting") then
 		metAt = os.clock()
 	end
 	app.endSearch()
 	closePicker()
 	Router.dismissJoin()
+	if party and current and current.screen.alive then
+		if not current.session.online then
+			-- A warm-up goes on while you are still alone.
+			if #value.members > 1 or party.stage ~= "setup" then
+				app.closeMatch()
+			end
+			showRoom(value)
+			return
+		end
+		current.roomChanged(value)
+		if lobby and lobby.screen.alive then
+			lobby.update(value)
+		end
+		if party.stage ~= "game" then
+			local last = party.results[#party.results]
+			-- A moment to see the finished board first.
+			local wait = if party.stage == "setup" or (last and last.how == "skipped") then 0 else 2
+			task.delay(wait, function()
+				local now: Types.Room? = Store.get("room")
+				if match == current and now and now.lobby and now.lobby.stage ~= "game" then
+					app.closeMatch()
+					showRoom(now)
+				end
+			end)
+		end
+		return
+	end
 	if current and current.screen.alive then
 		if not current.session.online then
 			if value.phase ~= "starting" and current.warmup == "room" then
@@ -263,6 +326,12 @@ end
 
 -- `after` runs once the room for it exists.
 function app.playFriend(gameId: string, after: (() -> ())?)
+	if inLobby() then
+		app.confirmLeaveRoom(function()
+			app.playFriend(gameId, after)
+		end)
+		return
+	end
 	if busy then
 		return
 	end
@@ -321,7 +390,19 @@ end
 
 function app.confirmLeaveRoom(after: (() -> ())?)
 	local current: Types.Room? = Store.get("room")
-	if current and (#current.members > 1 or #current.invites > 0) then
+	if current and current.lobby then
+		Sheets.confirm(
+			"Leave the lobby?",
+			if current.lobby.stage == "game"
+				then "This game counts as a loss."
+				else "Its code will stop working for you.",
+			"Leave Lobby",
+			"Stay",
+			function()
+				app.leaveLobby(after)
+			end
+		)
+	elseif current and (#current.members > 1 or #current.invites > 0) then
 		Sheets.confirm("Leave this room?", "Its code will stop working for you.", "Leave", "Stay", function()
 			app.leaveRoom()
 			if after then
@@ -334,6 +415,39 @@ function app.confirmLeaveRoom(after: (() -> ())?)
 			after()
 		end
 	end
+end
+
+-- Leaves, and only then does what comes next, so the server sees it in that order.
+function app.leaveLobby(after: (() -> ())?)
+	Router.dismiss()
+	app.closeMatch()
+	closeRoom()
+	Store.set("room", nil)
+	task.spawn(function()
+		call("RoomLeave", {})
+		if after then
+			after()
+		end
+	end)
+end
+
+function app.createLobby()
+	if busy then
+		return
+	end
+	busy = true
+	Router.dismiss()
+	task.spawn(function()
+		local reply = call("LobbyCreate", {})
+		if reply.ok and reply.data then
+			app.onRoom(reply.data)
+		end
+		busy = false
+	end)
+end
+
+function app.lobbyCall(op: any, payload: any?)
+	call(op, payload)
 end
 
 local function home()
@@ -367,6 +481,12 @@ function app.play(
 )
 	local warmup = app.warmupKind()
 	local online = match ~= nil and match.session.online
+	if inLobby() and (how == "friend" or how == "find") then
+		app.confirmLeaveRoom(function()
+			app.play(how, gameId, level, after)
+		end)
+		return
+	end
 	if how == "cpu" or how == "practice" then
 		if online then
 			app.leaveRoom()
@@ -483,6 +603,12 @@ end
 
 function app.quickMatch(gameIds: { string })
 	if search then
+		return
+	end
+	if inLobby() then
+		app.confirmLeaveRoom(function()
+			app.quickMatch(gameIds)
+		end)
 		return
 	end
 	Router.dismiss()
@@ -611,6 +737,8 @@ local function listen()
 	Net.on("react", function(data)
 		if match and match.session.online then
 			match.react(data.userId, data.emoji)
+		elseif lobby and lobby.screen.alive then
+			lobby.react(data.userId, data.emoji)
 		end
 	end)
 	Net.on("opponentAway", function(data)

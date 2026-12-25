@@ -104,9 +104,9 @@ local games: { Types.GameInfo } = {
 		best = "high",
 		unit = "points",
 		howTo = {
-			"Swipe to slide every tile at once.",
+			"Swipe, or use arrows or WASD, to slide every tile.",
 			"Two tiles with the same number join and double.",
-			"Highest score when time runs out wins.",
+			"Highest score after two minutes wins.",
 		},
 	},
 	{

@@ -21,6 +21,15 @@ local CODE_REFRESH = 5 * 60
 local WAIT_LIMIT = 10 * 60
 local HOLD = 40
 
+-- What a lobby is set to; published with the code so it survives a move of server.
+export type LobbyConfig = {
+	play: "one" | "mix",
+	gameId: string,
+	rounds: number?,
+	picks: { string },
+	order: "shuffled" | "picked",
+	length: "usual" | "short",
+}
 export type Entry = {
 	jobId: string,
 	hostId: number,
@@ -28,6 +37,9 @@ export type Entry = {
 	private: boolean?, -- cannot be joined by server id
 	reserved: boolean?, -- a reserved server made for this room
 	access: string?, -- its ReservedServerId
+	lobby: LobbyConfig?,
+	members: { number }?, -- lobbies only, so another server can say it is full
+	closed: boolean?, -- lobbies only: the code has been given up
 }
 export type InviteState = { userId: number, name: string, status: Types.InviteStatus }
 export type Hold = { name: string, expires: number }
@@ -51,9 +63,24 @@ export type Room = {
 	entry: Entry, -- what is published under the code
 	moved: boolean, -- now lives elsewhere: leave the published code alone
 	closed: boolean,
+	lobby: any?, -- Lobby's own state, when the room is one
+	published: string?, -- Lobby's: what the registry was last told
+}
+
+-- What a room asks of the lobby system.
+export type LobbyHooks = {
+	new: (room: Room, config: LobbyConfig) -> (),
+	snapshot: (room: Room) -> Types.Lobby,
+	entered: (room: Room, userId: number) -> (),
+	leave: (room: Room, userId: number) -> (),
+	disconnect: (room: Room, userId: number) -> (),
+	reconnect: (room: Room, userId: number) -> (),
+	holdExpired: (room: Room, userId: number) -> (),
+	sweep: (room: Room) -> (),
 }
 
 local Rooms = {}
+Rooms.lobby = nil :: LobbyHooks?
 
 local rooms: { [string]: Room } = {}
 local byUser: { [number]: Room } = {}
@@ -89,6 +116,8 @@ local function changed()
 		task.spawn(listener)
 	end
 end
+
+Rooms.changed = changed
 
 -- The code registry ---------------------------------------------------------
 
@@ -147,6 +176,22 @@ local function register(room: Room)
 	end)
 end
 
+Rooms.register = register
+
+-- A lobby's code that is no longer good says so, rather than that there is none.
+local function retire(code: string, entry: Entry)
+	task.spawn(function()
+		local registry = map()
+		if registry then
+			local gone = table.clone(entry)
+			gone.closed, gone.members, gone.lobby = true, nil, nil
+			Cloud.try("code retire", function()
+				registry:SetAsync(code, gone, CODE_TTL)
+			end)
+		end
+	end)
+end
+
 function Rooms.newCode(): string
 	while true do
 		local code = ""
@@ -197,6 +242,7 @@ function Rooms.snapshot(room: Room): Types.Room
 		rematch = rematch,
 		random = room.random,
 		rounds = room.rounds,
+		lobby = if room.lobby and Rooms.lobby then Rooms.lobby.snapshot(room) else nil,
 	}
 end
 
@@ -267,6 +313,9 @@ function Rooms.hold(room: Room, userId: number, name: string): boolean
 		if room.holds[userId] == hold and not room.closed then
 			room.holds[userId] = nil
 			Rooms.setInvite(room, userId, nil, nil)
+			if room.lobby and Rooms.lobby then
+				Rooms.lobby.holdExpired(room, userId)
+			end
 			for _, member in room.members do
 				Net.toast(member.userId, `{hold.name} didn't make it`)
 			end
@@ -294,7 +343,9 @@ local function close(room: Room)
 	for _, listener in listeners.closed do
 		task.spawn(listener, room)
 	end
-	if not room.moved then
+	if room.lobby and not room.moved then
+		retire(room.code, room.entry)
+	elseif not room.moved then
 		task.spawn(function()
 			local registry = map()
 			if registry then
@@ -371,9 +422,35 @@ local function startMatch(room: Room)
 	end)
 end
 
+-- Takes a lobby member out; what happens next is the lobby's business.
+function Rooms.remove(room: Room, userId: number)
+	byUser[userId] = nil
+	for index, member in room.members do
+		if member.userId == userId then
+			table.remove(room.members, index)
+			break
+		end
+	end
+	Net.push(userId, "room", {})
+end
+
+-- A new code, so someone who was removed cannot walk back in.
+function Rooms.recode(room: Room)
+	local old = room.code
+	rooms[old] = nil
+	room.code = Rooms.newCode()
+	rooms[room.code] = room
+	retire(old, room.entry)
+	register(room)
+end
+
 function Rooms.leave(userId: number)
 	local room = byUser[userId]
 	if not room then
+		return
+	end
+	if room.lobby and Rooms.lobby then
+		Rooms.lobby.leave(room, userId)
 		return
 	end
 	byUser[userId] = nil
@@ -428,8 +505,9 @@ function Rooms.add(room: Room, player: Player): (boolean, string?)
 	if room.closed then
 		return false, "That room has closed"
 	end
+	local noun = if room.lobby then "lobby" else "room"
 	if #room.members + held(room, userId) >= 2 then
-		return false, "That room is full"
+		return false, `That {noun} is full`
 	end
 	Rooms.leave(userId)
 	room.holds[userId] = nil
@@ -441,7 +519,9 @@ function Rooms.add(room: Room, player: Player): (boolean, string?)
 	for _, listener in listeners.entered do
 		listener(userId)
 	end
-	if #room.members == 2 then
+	if room.lobby and Rooms.lobby then
+		Rooms.lobby.entered(room, userId)
+	elseif #room.members == 2 then
 		startMatch(room)
 	else
 		Rooms.push(room)
@@ -450,7 +530,7 @@ function Rooms.add(room: Room, player: Player): (boolean, string?)
 	return true, nil
 end
 
-export type Options = { code: string?, random: boolean?, entry: Entry? }
+export type Options = { code: string?, random: boolean?, entry: Entry?, lobby: LobbyConfig? }
 
 -- An empty room, ready for Rooms.add.
 function Rooms.open(gameId: string, hostId: number, options: Options?): Room
@@ -477,24 +557,35 @@ function Rooms.open(gameId: string, hostId: number, options: Options?): Room
 			private = Cloud.private,
 			reserved = previous and previous.reserved,
 			access = previous and previous.access,
+			lobby = settings.lobby or (previous and previous.lobby),
 		},
 		moved = false,
 		closed = false,
 	}
 	rooms[code] = room
+	if room.entry.lobby and Rooms.lobby then
+		Rooms.lobby.new(room, room.entry.lobby)
+	end
 	register(room)
 	return room
 end
 
 -- The client reconnected while its seat was held.
 function Rooms.reconnect(userId: number)
-	if byUser[userId] then
+	local room = byUser[userId]
+	if room then
 		Matches.reconnect(userId)
+		if room.lobby and Rooms.lobby then
+			Rooms.lobby.reconnect(room, userId)
+		end
 	end
 end
 
 function Rooms.disconnect(userId: number)
-	if Matches.busy(userId) then
+	local room = byUser[userId]
+	if room and room.lobby and Rooms.lobby then
+		Rooms.lobby.disconnect(room, userId)
+	elseif Matches.busy(userId) then
 		Matches.disconnect(userId)
 	else
 		Rooms.leave(userId)
@@ -505,7 +596,13 @@ local function sweep()
 	while true do
 		task.wait(5)
 		for _, room in table.clone(rooms) do
-			if room.phase == "waiting" and os.clock() - room.waitingSince >= WAIT_LIMIT then
+			local hooks = Rooms.lobby
+			if room.lobby and hooks then
+				hooks.sweep(room)
+				if not room.closed and os.clock() - room.refreshedAt >= CODE_REFRESH then
+					register(room)
+				end
+			elseif room.phase == "waiting" and os.clock() - room.waitingSince >= WAIT_LIMIT then
 				for _, member in room.members do
 					Net.toast(member.userId, "Your room closed after waiting too long")
 				end
@@ -565,6 +662,9 @@ function Rooms.init()
 			return nil, err
 		end
 		local gameId: any = payload.gameId
+		if room.lobby then
+			return nil, "Choose games in the lobby"
+		end
 		if not Games.rules(gameId) then
 			return nil, "That game isn't ready yet"
 		end
@@ -604,7 +704,7 @@ function Rooms.init()
 		if not room then
 			return nil, err
 		end
-		if room.phase ~= "after" then
+		if room.lobby or room.phase ~= "after" then
 			return nil, "There's nothing to rematch"
 		end
 		room.rematch[player.UserId] = true

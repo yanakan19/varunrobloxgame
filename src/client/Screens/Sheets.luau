@@ -288,6 +288,34 @@ function Sheets.pick(title: string, onPick: (string) -> ())
 	end)
 end
 
+export type Choice = { name: string, label: string, run: (() -> ())? }
+
+-- A question with a few answers; the first, which does nothing, is the safe one.
+function Sheets.choose(title: string, line: string, choices: { Choice })
+	Router.sheet("Confirm", function(content, sheet)
+		local head = Kit.group({
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			LayoutOrder = 1,
+			Parent = content,
+		}, { Kit.stack("y", 4) })
+		Common.lines(title, 28, nil, { LayoutOrder = 1, Parent = head })
+		Common.lines(line, 16, "quiet", { LayoutOrder = 2, Parent = head })
+		sheet.primary = sheet.close
+		for i, choice in choices do
+			local button = Common.button(choice.label, if i == 1 then "primary" else "soft", function()
+				sheet.close()
+				if choice.run then
+					choice.run()
+				end
+			end, { Name = choice.name, LayoutOrder = 2 + i, Parent = content })
+			if i > 1 then
+				Theme.bind(button, { TextColor3 = "opp" })
+			end
+		end
+	end, nil, true)
+end
+
 -- "Are you sure?": `no` keeps things as they are, `yes` goes ahead.
 function Sheets.confirm(title: string, line: string, yes: string, no: string, onYes: () -> ())
 	Router.sheet("Confirm", function(content, sheet)

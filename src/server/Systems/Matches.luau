@@ -436,6 +436,22 @@ function Matches.forfeit(userId: number)
 	end
 end
 
+-- Ends a match as if it had not been played: nothing is recorded.
+function Matches.cancel(userId: number)
+	local match = byUser[userId]
+	if not match then
+		return
+	end
+	match.done = true
+	active[match] = nil
+	for _, player in match.players do
+		if byUser[player.userId] == match then
+			byUser[player.userId] = nil
+		end
+		Profiles.unhold(player.userId)
+	end
+end
+
 -- Dropped: the seat is held for a while.
 function Matches.disconnect(userId: number)
 	local match = byUser[userId]

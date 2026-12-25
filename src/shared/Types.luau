@@ -98,6 +98,7 @@ export type Settings = {
 	quickMessages: boolean, -- from opponents
 	howToSeen: { [string]: boolean }, -- by game id
 	whatsNew: string, -- last version of What's New seen
+	mix: { string }?, -- the last Game Mix, kept by the server
 }
 export type FlairStatus = { unlocked: boolean, have: number, need: number }
 -- Win rates are whole percentages, nil before the first match. `cpu` parts are
@@ -145,6 +146,34 @@ export type Room = {
 	rematch: { number }, -- userIds who asked for another game
 	random: boolean, -- made by matchmaking
 	rounds: number?, -- nil = the usual number
+	lobby: Lobby?, -- this room is a party lobby
+}
+-- One game of a lobby's run. winner: a userId, or 0 for nobody.
+export type LobbyGame = {
+	gameId: string,
+	winner: number,
+	how: "played" | "forfeit" | "timeout" | "lost" | "skipped",
+}
+export type LobbyNote = { kind: "left" | "lost", name: string, midGame: boolean }
+export type Lobby = {
+	hostId: number,
+	play: "one" | "mix",
+	gameId: string, -- the game, when playing one
+	rounds: number?,
+	picks: { string },
+	order: "shuffled" | "picked",
+	length: "usual" | "short",
+	rev: number, -- changes with the choice of games
+	stage: "setup" | "game" | "between" | "final",
+	ready: { number },
+	skip: { number },
+	queue: { string }, -- this run's games, in order
+	at: number, -- the one being played, or next
+	results: { LobbyGame },
+	nextAt: number?, -- server time the next game starts by itself
+	paused: boolean,
+	away: { { userId: number, ["until"]: number } },
+	note: LobbyNote?, -- someone has just gone
 }
 export type MatchStart = {
 	matchId: string,
@@ -173,7 +202,7 @@ export type MatchEnd = {
 	versus: HeadToHead?,
 	best: Best?,
 }
-export type Invite = { id: string, from: PlayerInfo, gameId: string, code: string }
+export type Invite = { id: string, from: PlayerInfo, gameId: string, code: string, lobby: boolean? }
 export type Bootstrap = {
 	profile: Profile,
 	settings: Settings,
