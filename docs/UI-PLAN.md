@@ -213,19 +213,71 @@ One file, `src/shared/Versions.json`, feeds the What's New screen, `CHANGELOG.md
 | --- | --- |
 | 1.0 | First release, 17 games (live now) |
 | 1.1 | New look, Social, flairs, rounds, realistic games, new rules (built, being tested) |
-| Next | Party Lobby, 2048, Ultimate Tic-Tac-Toe, Colour Connect, Penalty Shootout: each its own update, numbered as they are finished |
+| Next | Party Lobby, realistic Sea Battle boats, 2048, Ultimate Tic-Tac-Toe, Colour Connect, Penalty Shootout: each its own update, numbered as they are finished |
 | After that | Shop, ready for under-16s, then the rest of the games in section 10 |
 
 ## 13. Party Lobby
 
-Set up one lobby with a friend and play many games from it, instead of inviting them to each game. Two players, private.
+Set up one lobby with a friend and play many games from it, instead of inviting them to each game. Two players, private. The present way to invite a friend to one game stays. Build it so that more players could be added later.
 
-1. **Create Lobby** on Home. The friend joins by invite or code.
-2. **Waiting:** both players are shown with their flairs, and both press Ready.
-3. **Choosing games:** the host picks **One Game**, or **Game Mix** with 2 to 10 games. A mix plays every game picked once, in a shuffled order. Rounds are the usual number.
-4. **Between games:** the score in games won, what is next, and a short countdown.
-5. **At the end:** final score, then Play Again, Choose Games or Leave Lobby.
+### Creating and waiting
 
-**Leaving:** Leave Game forfeits that match and goes back to the lobby, still in for the next game. Leave Lobby forfeits any match being played and leaves for good; the friend stays in the lobby as host and can invite someone else. Someone who loses connection has a short time to come back.
+- **Create Lobby** on Home opens the lobby at once, with no form to fill in. The code and Invite Friends are on top.
+- The friend joins by invite or code, from any server. A wrong, full or closed code says which it is. "Who can invite me" is respected.
+- While alone: Warm up against the CPU. The lobby closes after 10 minutes alone, with a warning a minute before.
+- Both players are shown with flairs, and quick messages work here too. Both press **Ready**, and can take it back. Changing the games takes both Readys back.
+- The host can remove the other player between games. The code then changes, so they can't walk back in.
+- Going back asks: Stay or Leave Lobby. Accepting another invite or using Quick Match asks first too.
 
-Results count for records and XP like other matches against people. The present way to invite a friend to one game stays. Build it so that more players could be added later.
+### Choosing games
+
+The host picks and the friend sees every change live.
+
+| Option | Choices | Usual |
+| --- | --- | --- |
+| Play | One Game, Game Mix | Game Mix |
+| Games in a mix | 2 to 10, picked by tapping, or Surprise Me for 6 at random | the last mix |
+| Order | Shuffled, As picked | Shuffled |
+| Length | Usual, Short (fewest rounds) | Usual |
+
+One Game also has the normal rounds choice for that game.
+
+### During a game
+
+- The bar at the top shows "Game 2 of 6" and the lobby score.
+- The back button opens three choices: **Keep Playing**, **Leave Game** (you lose this game and stay in the lobby), **Leave Lobby** (you lose this game and leave for good). The clock keeps running, because the friend is waiting.
+- **Skip Game:** if both ask for it, the game ends with no winner and nothing is recorded.
+- Lost connection: 30 seconds to come back, then the game is lost. The place in the lobby is kept a little longer.
+- Missing two turns in a row loses the game, as it does now.
+
+### Between games
+
+- A short result, the score in games won, what is next and a 10 second countdown. **Ready** by both starts it sooner. **Pause** stops the countdown until both are Ready.
+- After someone leaves a game, runs out of time or loses connection, there is no countdown: the next game waits until they press Ready. That way nobody loses a whole mix by putting the phone down.
+- The host can end the mix early here. The score so far becomes the final score.
+- A draw or a skipped game counts for nobody.
+
+### At the end
+
+Final score with each game's result, then **Play Again** (same games, new order), **Choose Games** or **Leave Lobby**. A level score is a draw.
+
+### When someone leaves
+
+- The other player stays, becomes host, and can invite someone else. The mix ends and the score starts again.
+- Leaving between games costs nothing. Leaving during a game loses that game only, never the ones still to come.
+- If Roblox closes the server, nobody loses a game for it. Finished games keep their results and XP.
+
+Each game counts for records, XP, head-to-head and leaderboards like any match against a person.
+
+### Tests
+
+Every line above gets an automatic test, with the friend on the same server and on another one, plus: both leave at once, both press Ready at the last second, the host leaves during a game, a player rejoins during the countdown, and a full mix of 10 games.
+
+## 14. Sea Battle with realistic boats
+
+- Boats seen from above, drawn as pictures like the Cup Pong cups: an aircraft carrier (4 squares), a destroyer and a submarine (3), and two patrol boats (2). Each has a deck, a shaded hull and a soft shadow, and turns with the ship.
+- Calm sea in place of the flat board, with thin grid lines so squares stay easy to tap.
+- A hit leaves a scorch mark and a little smoke, a miss a ring of ripples. A sunk boat turns dark and broken, with the smoke around it as now.
+- Yours and theirs are told apart by a blue or coral edge, never by colour alone.
+- Rules, sizes and controls stay the same. One extra picture sheet, nothing moving while you think, and simple drawings until it is uploaded.
+- A picture is approved first, then it is built.
