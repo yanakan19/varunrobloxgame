@@ -19,7 +19,8 @@ export type Op =
 	| "QueueJoin" -- {gameIds: {string}} -> nil
 	| "QueueLeave" -- {} -> nil
 	| "React" -- {emoji: number 1..6} -> nil
-	| "CpuResult" -- {gameId, level, outcome, seconds, score?} -> XpGain
+	| "CpuResult" -- {gameId, level, outcome, seconds, score?} -> {xp: XpGain, best: Best?}
+	| "PracticeResult" -- {gameId, seconds, value: number?} -> {xp: XpGain, best: Best?}
 
 export type PushKind =
 	"room" -- {room: Room?}  nil = you are no longer in a room

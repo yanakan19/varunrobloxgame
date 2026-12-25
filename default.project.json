@@ -5,7 +5,11 @@
     "ReplicatedStorage": { "Shared": { "$path": "src/shared" } },
     "ServerScriptService": { "Server": { "$path": "src/server" } },
     "StarterPlayer": {
-      "StarterPlayerScripts": { "Client": { "$path": "src/client" } }
+      "StarterPlayerScripts": {
+        "Client": { "$path": "src/client" },
+        "PlayerModule": { "$path": "src/stubs/PlayerModule.luau" },
+        "PlayerScriptsLoader": { "$path": "src/stubs/PlayerScriptsLoader.client.luau" }
+      }
     },
     "StarterGui": { "$properties": { "ScreenOrientation": "Portrait", "ResetPlayerGuiOnSpawn": false } },
     "Players": { "$properties": { "CharacterAutoLoads": false } },

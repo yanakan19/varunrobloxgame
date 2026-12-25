@@ -193,6 +193,19 @@ return function(t)
 		end
 		s.client:key(Enum.KeyCode.Backspace)
 		s.client:key(Enum.KeyCode.Y)
+		for _ = 1, 5 do
+			s.client:key(Enum.KeyCode.Backspace)
+		end
+		for _, letter in { "A", "E", "I", "O", "U" } do
+			s.client:key(Enum.KeyCode[letter])
+		end
+		t.eq(rowText(s, 2), "AEIOU", "every vowel can be typed")
+		for _ = 1, 5 do
+			s.client:key(Enum.KeyCode.Backspace)
+		end
+		for _, letter in { "P", "U", "P", "P", "Y" } do
+			s.client:key(Enum.KeyCode[letter])
+		end
 		s.client:key(Enum.KeyCode.Return)
 		s.wait(2)
 		t.eq(rowText(s, 2), "PUPPY")

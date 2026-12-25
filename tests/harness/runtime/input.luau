@@ -370,13 +370,19 @@ end
 local function keyEvent(ctx, code)
 	local input = inputObject(Enum.UserInputType.Keyboard, nil, code)
 	setType(ctx, Enum.UserInputType.Keyboard)
-	local processed = ctx.input.focused ~= nil
+	local cas = data(ctx.services.ContextActionService).state
+	local typing = ctx.input.focused ~= nil
+	-- Roblox's own camera script takes these four, and bound actions take theirs.
+	local processed = typing
+		or table.find({ "I", "O", "Left", "Right" }, code.Name) ~= nil
+	for _, a in cas and cas.actions or {} do
+		processed = processed or table.find(a.inputs, code) ~= nil
+	end
 	ctx.input.keys[code] = true
 	uis(ctx, "InputBegan", input, processed)
-	local cas = data(ctx.services.ContextActionService).state
 	local function actions(state)
 		for _, a in cas and cas.actions or {} do
-			if not processed and table.find(a.inputs, code) then
+			if not typing and table.find(a.inputs, code) then
 				ctx.world.sched:spawn(ctx, a.fn, a.name, state, input)
 				break
 			end

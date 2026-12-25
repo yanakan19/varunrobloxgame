@@ -1,8 +1,8 @@
 --!strict
 -- Word Guess: your six rows, the opponent's colours beside them, and a keyboard.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local UserInputService = game:GetService("UserInputService")
 
+local Keys = require(script.Parent.Parent.Ui.Keys)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
@@ -299,23 +299,19 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 	end
 
-	maid:add(UserInputService.InputBegan:Connect(function(input: InputObject, taken: boolean)
-		if
-			taken
-			or input.UserInputType ~= Enum.UserInputType.Keyboard
-			or UserInputService:GetFocusedTextBox()
-		then
-			return
-		end
-		local code = input.KeyCode
-		if code == Enum.KeyCode.Return or code == Enum.KeyCode.KeypadEnter then
-			press("+")
-		elseif code == Enum.KeyCode.Backspace then
+	local typing = Keys.letters()
+	table.insert(typing, Enum.KeyCode.Backspace)
+	table.insert(typing, Enum.KeyCode.Return)
+	table.insert(typing, Enum.KeyCode.KeypadEnter)
+	Keys.bind(maid, typing, function(code)
+		if code == Enum.KeyCode.Backspace then
 			press("-")
-		elseif string.match(code.Name, "^%a$") then
+		elseif #code.Name > 1 then
+			press("+")
+		else
 			press(string.lower(code.Name))
 		end
-	end))
+	end)
 
 	-- Layout --------------------------------------------------------------
 	local function layout()

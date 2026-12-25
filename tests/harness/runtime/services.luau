@@ -738,6 +738,7 @@ function CAS.BindAction(self, name, fn, _, ...)
 	st.actions = st.actions or {}
 	table.insert(st.actions, 1, { name = name, fn = fn, inputs = { ... } })
 end
+-- Priorities are not modelled: the newest binding goes first.
 function CAS.BindActionAtPriority(self, name, fn, button, _, ...)
 	CAS.BindAction(self, name, fn, button, ...)
 end

@@ -16,12 +16,16 @@ export type Event = { kind: string, seat: number?, only: number?, pause: number?
 -- winner: 1, 2, or 0 for a draw. score: what to print, if the game has scores.
 export type Result = { winner: number, reason: string, score: { number }? }
 
+-- solo: one person practising, always seat 1. Seat 2 never acts, so the match must
+-- be able to end without it, and `view` includes `solo = true`.
+export type Options = { solo: boolean? }
+
 -- `now` is always seconds since the match started. States are plain tables:
 -- string keys or gapless arrays only, no functions, no Instances.
 export type Rules = {
 	turnSeconds: number?, -- turn games: time per turn
 	duration: number?, -- race games: length of the whole match
-	new: (seed: number, first: Seat) -> any,
+	new: (seed: number, first: Seat, options: Options?) -> any,
 	turn: (state: any) -> number, -- 1 or 2; 0 = both may act
 	validate: (state: any, seat: Seat, action: unknown, now: number) -> boolean,
 	apply: (state: any, seat: Seat, action: any, now: number) -> { Event },
@@ -29,6 +33,7 @@ export type Rules = {
 	timeout: ((state: any, seat: Seat) -> any)?, -- turn games: the move made for a player who ran out of time
 	finish: ((state: any, now: number) -> { Event })?, -- race games: duration ran out
 	result: (state: any) -> Result?,
+	best: ((state: any, seat: Seat) -> number?)?, -- finished games with GameInfo.best: the number to keep, nil if none was earned
 	view: (state: any, seat: Seat) -> any, -- what this seat may see. Set `score = {a, b}` if there is one
 }
 
@@ -44,6 +49,12 @@ export type GameInfo = {
 	category: Category,
 	blurb: string, -- one short line for the card
 	howTo: { string }, -- 2 to 4 short lines
+	solo: boolean?, -- offers Practice instead of a CPU
+	best: ("high" | "low")?, -- keeps Rules.best, and which way is better. Without it a win streak is kept
+	unit: string?, -- what `best` counts, e.g. "guesses"
+	variantOf: string?, -- the same game played another way: shown inside that game, not on its own
+	variant: string?, -- what this way of playing is called there
+	daily: boolean?, -- Practice uses the same seed for everyone all day
 }
 
 -- People --------------------------------------------------------------------
@@ -62,6 +73,14 @@ export type HistoryEntry = {
 	level: Level?, -- CPU matches
 }
 export type HeadToHead = { total: Tally, games: { [string]: Tally } } -- from the asker's side
+-- What a result sheet says about how good that was. `fresh` = just beaten.
+export type Best = {
+	kind: "score" | "streak",
+	value: number?, -- this game's score, or the streak after it
+	today: number?,
+	all: number?,
+	fresh: ("today" | "all")?,
+}
 export type Settings = { theme: "light" | "dark", sound: boolean, haptics: boolean }
 export type Profile = {
 	userId: number,
@@ -115,6 +134,7 @@ export type MatchEnd = {
 	outcome: "win" | "loss" | "draw",
 	xp: XpGain,
 	versus: HeadToHead?,
+	best: Best?,
 }
 export type Invite = { id: string, from: PlayerInfo, gameId: string, code: string }
 export type Bootstrap = {
@@ -137,7 +157,8 @@ export type ViewContext = {
 	now: () -> number, -- match seconds
 }
 export type GameView = {
-	-- May yield to animate (keep it under 2.5 s). Never called again until it returns.
+	-- May yield to animate. Keep it under 2.5 s, or under 8 s for a shot whose event
+	-- carries that time as `pause`. Never called again until it returns.
 	-- An event of kind "resync" means: drop any prediction and redraw from `state`.
 	update: (state: any, events: { Event }) -> (),
 	setTurn: (mine: boolean) -> (), -- enable or disable input. Race games: true while the match runs

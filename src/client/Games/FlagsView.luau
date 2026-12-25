@@ -2,9 +2,9 @@
 -- Flags: the flag, four names, a round timer. Everything is drawn from state.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
 
 local Flag = require(script.Parent.Parent.Ui.Flag)
+local Keys = require(script.Parent.Parent.Ui.Keys)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
@@ -339,15 +339,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 	end))
 
-	maid:add(UserInputService.InputBegan:Connect(function(input, taken)
-		if taken or UserInputService:GetFocusedTextBox() then
-			return
-		end
-		local i = table.find(KEYS, input.KeyCode)
-		if i then
-			choose(i)
-		end
-	end))
+	Keys.bind(maid, KEYS, function(code)
+		choose(table.find(KEYS, code) :: number)
+	end)
 
 	return {
 		update = function(newState: any, events: { Types.Event })

@@ -359,7 +359,11 @@ function Session.cpu(gameId: string, level: Types.Level): Session
 		end
 		elapsed = 0
 		if rules.tick then
+			local before = rules.turn(state)
 			local events = (rules.tick :: any)(state, now)
+			if rules.turn(state) ~= before then
+				setDeadline(now, 0)
+			end
 			if #events > 0 or rules.result(state) then
 				send(events)
 			end

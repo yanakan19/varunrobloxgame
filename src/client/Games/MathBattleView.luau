@@ -3,8 +3,8 @@
 -- An entry that equals the answer goes in by itself (so a right answer needs no
 -- extra tap and typos can be deleted); anything else is sent with the tick or Enter.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local UserInputService = game:GetService("UserInputService")
 
+local Keys = require(script.Parent.Parent.Ui.Keys)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
@@ -344,19 +344,14 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	arrange()
 	reset(state)
 
-	maid:add(UserInputService.InputBegan:Connect(function(input, taken)
-		if taken or UserInputService:GetFocusedTextBox() then
-			return
-		end
-		local digit = DIGIT_KEYS[input.KeyCode]
-		if digit then
-			press(digit)
-		elseif input.KeyCode == Enum.KeyCode.Backspace then
-			press("delete")
-		elseif input.KeyCode == Enum.KeyCode.Return or input.KeyCode == Enum.KeyCode.KeypadEnter then
-			press("enter")
-		end
-	end))
+	local typing = { Enum.KeyCode.Backspace, Enum.KeyCode.Return, Enum.KeyCode.KeypadEnter }
+	for code in DIGIT_KEYS do
+		table.insert(typing, code)
+	end
+	Keys.bind(maid, typing, function(code)
+		local digit = DIGIT_KEYS[code]
+		press(if digit then digit elseif code == Enum.KeyCode.Backspace then "delete" else "enter")
+	end)
 	maid:add(function()
 		generation += 1
 	end)

@@ -67,6 +67,8 @@ Touch is on by default when the viewport's short side is under 700 px (keyboard 
   attributes, child folders/values). Script source is loaded per context from disk.
 - Unknown class members error; real members that are not implemented error `harness: X:Y is not implemented`.
   Only the classes listed in `gen_api.py` exist. `EnumItem.Value` numbers are not Roblox's.
+- Keys: I, O, Left and Right always arrive as already processed, because Roblox's camera script takes them.
+  Bind keys with `Ui/Keys`, not `UserInputService`.
 - Layout: no UIPageLayout/UITableLayout, `ZIndexBehavior.Global`, or safe-area notches. Rotation is paint and
   hit-test only. Scrollbars take no space; touch drags do not scroll a ScrollingFrame.
 - Text is measured and drawn with Inter at `TextSize * 0.92`, so wrap points differ slightly from Gotham etc.
