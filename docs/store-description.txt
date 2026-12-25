@@ -11,10 +11,10 @@ Simple 1v1 minigames. Pick a game, pick an opponent, play!
 🎯 Arcade: Cup Pong, 8 Ball Pool, Mini Golf, Stack Up
 
 ✨ SIMPLE BY DESIGN
-- Clean, flat screens made to run light, even on older phones
+- Clean screens made to run light, even on older phones
 - Short, calm animations with no flashing effects
 - Light and dark themes that are easy on the eyes
 
-🏆 Earn XP, beat your best scores and see who's ahead between you and your friends.
+🏆 Earn XP, unlock flairs and climb the leaderboards with your friends.
 
 More games on the way!

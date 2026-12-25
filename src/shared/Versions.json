@@ -1,5 +1,18 @@
 [
 	{
+		"version": "1.1",
+		"date": "25 December 2026",
+		"title": "The big new look",
+		"notes": [
+			"New look, with a new Home, Social, Profile and Settings",
+			"Leaderboards for friends and everyone",
+			"Flairs to unlock and show by your name",
+			"Choose how many rounds you play",
+			"Realistic Cup Pong, 8 Ball Pool and Mini Golf",
+			"New rules in 21 Race, Sea Battle and Five in a Row"
+		]
+	},
+	{
 		"version": "1.0",
 		"date": "25 December 2026",
 		"title": "First release",

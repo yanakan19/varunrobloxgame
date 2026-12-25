@@ -2,6 +2,17 @@
 
 Written by `tools/release.py` from `src/shared/Versions.json`.
 
+## 1.1: The big new look
+
+25 December 2026
+
+- New look, with a new Home, Social, Profile and Settings
+- Leaderboards for friends and everyone
+- Flairs to unlock and show by your name
+- Choose how many rounds you play
+- Realistic Cup Pong, 8 Ball Pool and Mini Golf
+- New rules in 21 Race, Sea Battle and Five in a Row
+
 ## 1.0: First release
 
 25 December 2026
