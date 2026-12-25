@@ -1,4 +1,4 @@
-# Minigames
+# Pocket Duels
 
 Quick 1v1 minigames on Roblox, played on flat screens on phone and PC. No characters and no map.
 

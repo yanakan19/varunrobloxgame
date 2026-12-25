@@ -40,7 +40,7 @@ function Boot.open(layer: Instance): Boot
 		})
 		Motion.pop(discs[i], 0.2, 0.4)
 	end
-	Common.centered("Minigames", 44, nil, { Position = UDim2.fromOffset(0, 92), Parent = middle })
+	Common.centered("Pocket Duels", 44, nil, { Position = UDim2.fromOffset(0, 92), Parent = middle })
 	local note =
 		Common.centered("Loading", 16, "quiet", { Position = UDim2.fromOffset(0, 152), Parent = middle })
 	local button: TextButton? = nil
