@@ -132,7 +132,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	-- Placement controls -------------------------------------------------------
 	local controls = Kit.group({ Name = "Controls", Parent = root })
-	local hint = Kit.text("Drag to move, tap to turn. No touching.", 13, {
+	local hintFor = "Drag to move, tap to turn. No touching."
+	local hint = Kit.text(hintFor, 13, {
 		Size = UDim2.new(1, 0, 0, 18),
 		TextXAlignment = Enum.TextXAlignment.Center,
 		Theme = { TextColor3 = "quiet" },
@@ -260,11 +261,20 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 		if placing then
 			local side = math.min(width - 4, height - HEADER - GAP - 82)
+			side -= (width - side) % 2 -- the same room on both sides
 			local x = (width - side) // 2
+			-- a narrow line says less rather than ending in dots
+			hintFor = if width < 340
+				then "Drag to move, tap to turn."
+				else "Drag to move, tap to turn. No touching."
+			if not sent then
+				hint.Text = hintFor
+			end
 			local y = math.max(0, (height - HEADER - GAP - side - 82) // 2)
 			header(seat, y, side)
 			put(seas[seat].frame, x, y + HEADER, side, side)
-			put(controls, x, y + HEADER + side + 6, side, 76)
+			local under = math.max(side, math.min(width - 4, 260))
+			put(controls, (width - under) // 2, y + HEADER + side + 6, under, 76)
 			titles[seat].Text = "Your fleet"
 			seas[seat].frame.ZIndex = 1
 			return
@@ -291,6 +301,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 
 		local side = math.min(width - 4, height - HEADER - GAP - 72)
+		side -= (width - side) % 2
 		local x = (width - side) // 2
 		local below = math.min(150, height - HEADER - GAP - side, math.floor(width * 0.42))
 		local y = math.max(0, (height - HEADER - side - GAP - below) // 2)
@@ -352,7 +363,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		sent = false
 		shuffleButton.Visible = true
 		readyButton.Visible = true
-		hint.Text = "Drag to move, tap to turn. No touching."
+		hint.Text = hintFor
 		shade()
 	end
 

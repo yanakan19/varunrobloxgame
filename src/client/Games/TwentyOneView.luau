@@ -1,8 +1,8 @@
 --!strict
--- 21 Race: two rows of cards, each a rank and one of four shapes, with a track between them that races to 21.
--- Yours are solid; theirs are pale with a border, the first one face down.
+-- 21 Race: their hand on top, the round in the middle, yours below, then Draw and
+-- Stop. Cards are white, a rank and one of four shapes; their first is face down.
+-- Points are shown by the player bars, the clock by the match's pill.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 
 local Keys = require(script.Parent.Parent.Ui.Keys)
 local Kit = require(script.Parent.Parent.Ui.Kit)
@@ -13,22 +13,25 @@ local Theme = require(script.Parent.Parent.Ui.Theme)
 local Rules = require(ReplicatedStorage.Shared.Games.TwentyOne.Rules)
 local Types = require(ReplicatedStorage.Shared.Types)
 
-local HEAD, MID, BUTTONS, GAP = 36, 78, 60, 8
-local SCALE = 24 -- the end of the track; 21 sits a little short of it
+local SIDE_BUTTONS = 200 -- Draw and Stop beside the table on a wide screen
+
+-- A playing card is white in both themes, like the real thing.
+local PAPER = Color3.fromHex("FFFDF6")
+local INK = { circle = "1D5CC0", square = "1D5CC0", triangle = "C9382C", hexagon = "C9382C" }
+local FILL = { circle = "2F7BEA", square = "2F7BEA", triangle = "F0574A", hexagon = "F0574A" }
+local BACK = Color3.fromHex("6D45D8")
+local BACK_LINE = Color3.fromHex("CDBBFF")
 
 local View = {}
 
-type Card = { holder: Frame, face: Frame, label: TextLabel, value: number }
+type Card = { holder: Frame, face: Frame, value: number }
 type Side = {
 	mine: boolean,
 	head: Frame,
 	total: TextLabel,
 	note: TextLabel,
-	pips: { Frame },
 	row: Frame,
 	cards: { Card },
-	lane: Frame,
-	fill: Frame,
 }
 
 function View.mount(ctx: Types.ViewContext): Types.GameView
@@ -38,146 +41,74 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local active = false
 	local pending: number? = nil -- cards held when a move was sent, until it shows
 	local cardW, cardH = 60, 86
+	local against: string = (ctx :: any).opponent or "Them"
+	local cpu: boolean = (ctx :: any).cpu == true
 
 	local root = maid:add(Kit.group({ Name = "TwentyOne", ClipsDescendants = true, Parent = ctx.parent }))
-	local column = Kit.group({
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
+	local board = Kit.new("Frame", {
+		Name = "Table",
+		Corner = 20,
+		Theme = { BackgroundColor3 = "well" },
 		Parent = root,
 	})
-
-	local middle = Kit.new("Frame", {
-		Name = "Middle",
-		Corner = 16,
-		Theme = { BackgroundColor3 = "card" },
-		Parent = column,
-	})
+	Kit.outline(board)
 
 	local function side(mine: boolean): Side
-		local token: Theme.Token = if mine then "you" else "opp"
-		local head = Kit.group({ Name = if mine then "MyHead" else "TheirHead", Parent = column })
-		Kit.text(if mine then "You" else "Them", 16, {
-			Position = UDim2.fromOffset(4, 0),
-			Size = UDim2.new(0, 48, 0, 18),
-			FontFace = Theme.Bold,
-			Theme = { TextColor3 = token },
-			Parent = head,
+		local head = Kit.group({ Name = if mine then "MyHead" else "TheirHead", Parent = board }, {
+			Kit.stack("x", 12, Enum.HorizontalAlignment.Center),
 		})
-		local note = Kit.text("", 13, {
-			Name = "Note",
-			Position = UDim2.fromOffset(52, 1),
-			Size = UDim2.new(1, -180, 0, 18),
-			Theme = { TextColor3 = "quiet" },
-			Parent = head,
-		})
-		-- Rounds won: round pips for you, square ones for them.
-		local pips: { Frame } = {}
-		for i = 1, ctx.state.target do
-			pips[i] = Kit.new("Frame", {
-				Name = "Pip" .. i,
-				Position = UDim2.fromOffset(4 + (i - 1) * 18, 21),
-				Size = UDim2.fromOffset(13, 13),
-				Corner = if mine then 1 else 3,
-				Theme = { BackgroundColor3 = "line" },
+		local function word(name: string, text: string, size: number, order: number, token: Theme.Token)
+			return Kit.text(text, size, {
+				Name = name,
+				Size = UDim2.new(0, 0, 1, 0),
+				AutomaticSize = Enum.AutomaticSize.X,
+				TextTruncate = Enum.TextTruncate.None,
+				FontFace = Theme.Title,
+				LayoutOrder = order,
+				Theme = { TextColor3 = token },
 				Parent = head,
 			})
 		end
-		local total = Kit.text("", 36, {
-			Name = "Total",
-			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -4, 0.5, 0),
-			Size = UDim2.new(0, 170, 0, HEAD),
-			TextXAlignment = Enum.TextXAlignment.Right,
-			Parent = head,
-		})
-		local row = Kit.group({ Name = if mine then "MyCards" else "TheirCards", Parent = column })
-		local lane = Kit.new("Frame", {
-			Position = UDim2.new(0, 12, 0, if mine then 56 else 40),
-			Size = UDim2.new(1, -44, 0, 10),
-			Corner = 1,
-			Theme = { BackgroundColor3 = "well" },
-			Parent = middle,
-		})
-		local fill = Kit.new("Frame", {
-			Size = UDim2.fromScale(0, 1),
-			Corner = 1,
-			Theme = { BackgroundColor3 = token },
-			Parent = lane,
-		})
-		return {
-			mine = mine,
-			head = head,
-			total = total,
-			note = note,
-			pips = pips,
-			row = row,
-			cards = {},
-			lane = lane,
-			fill = fill,
-		}
+		word("Who", if mine then "You" else against, 20, 1, if mine then "you" else "opp")
+		local total = word("Total", "", 28, 2, "text")
+		local note = word("Note", "", 14, 3, "quiet")
+		local row = Kit.group({ Name = if mine then "MyCards" else "TheirCards", Parent = board })
+		return { mine = mine, head = head, total = total, note = note, row = row, cards = {} }
 	end
 	local theirs, mine = side(false), side(true)
 
-	local status = Kit.text("", 17, {
-		Name = "Status",
-		Position = UDim2.fromOffset(8, 6),
-		Size = UDim2.new(1, -16, 0, 22),
-		TextXAlignment = Enum.TextXAlignment.Center,
-		FontFace = Theme.Bold,
+	local middle = Kit.group({ Name = "Middle", Parent = board })
+	local function line(name: string, size: number): TextLabel
+		return Kit.text("", size, {
+			Name = name,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			Parent = middle,
+		})
+	end
+	local banner = Kit.new("Frame", {
+		Name = "Banner",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Corner = 16,
+		Visible = false,
+		Theme = { BackgroundColor3 = "accent" },
 		Parent = middle,
 	})
-	local clock = Kit.new("Frame", {
-		Name = "Clock",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 30),
-		Size = UDim2.new(1, -24, 0, 3),
-		Corner = 1,
-		Theme = { BackgroundColor3 = "well" },
-		Parent = middle,
-	})
-	local clockFill = Kit.new("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(0.5, 0),
-		Corner = 1,
-		Theme = { BackgroundColor3 = "quiet" },
-		Parent = clock,
-	})
-	-- The finishing line across both lanes.
-	local finish =
-		Kit.group({ Position = UDim2.fromOffset(12, 36), Size = UDim2.new(1, -44, 0, 34), Parent = middle })
-	Kit.new("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(Rules.TARGET / SCALE, 0),
-		Size = UDim2.new(0, 3, 1, 0),
-		ZIndex = 3,
-		Theme = { BackgroundColor3 = "text" },
-		Parent = finish,
-	})
-	Kit.text("21", 13, {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(Rules.TARGET / SCALE, 0, 1, -2),
-		Size = UDim2.fromOffset(24, 14),
-		TextXAlignment = Enum.TextXAlignment.Center,
-		FontFace = Theme.Bold,
-		Parent = finish,
-	})
+	local status = line("Status", 20)
+	status.ZIndex = 2
+	status.FontFace = Theme.Title
+	local rule = line("Rule", 14)
+	rule.ZIndex = 2
 
-	local controls = Kit.group({ Name = "Controls", Parent = column })
+	local controls = Kit.group({ Name = "Controls", Parent = root })
 	local draw: () -> ()
 	local stop: () -> ()
-	local drawButton = Kit.button("Draw", "primary", function()
+	local drawButton = Kit.button("Draw", "main", function()
 		draw()
-	end, { Name = "Draw", Size = UDim2.new(0.6, -5, 1, 0), TextSize = 22, Parent = controls })
-	local stopButton = Kit.button("Stop", "soft", function()
+	end, { Name = "Draw", Parent = controls })
+	local stopButton = Kit.button("Stop", "plain", function()
 		stop()
-	end, {
-		Name = "Stop",
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.fromScale(1, 0),
-		Size = UDim2.new(0.4, -5, 1, 0),
-		TextSize = 22,
-		Parent = controls,
-	})
+	end, { Name = "Stop", Parent = controls })
 
 	local function open(): boolean
 		return active and pending == nil and state.phase == "play" and not state.stopped and not state.done
@@ -208,70 +139,127 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		send("stop")
 	end
 
-	-- Cards. A shape is drawn with frames: there are no pictures to load.
-	local function mark(kind: string, size: number, token: Theme.Token, parent: Instance)
-		local box = Kit.group({
+	-- Cards. The shapes are smooth: a round frame, a rounded square, a triangle
+	-- from the font, and three turned bars that make a hexagon.
+	local function mark(kind: string, size: number, at: Vector2, turn: number, parent: Instance)
+		local colour = Color3.fromHex(FILL[kind])
+		local props: Kit.Props = {
 			Name = "Shape",
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.5, 0.72),
+			Position = UDim2.fromScale(at.X, at.Y),
 			Size = UDim2.fromOffset(size, size),
+			BackgroundColor3 = colour,
 			ZIndex = 2,
 			Parent = parent,
-		})
-		local rows = if kind == "triangle" or kind == "hexagon" then 8 else 1
-		for i = 1, rows do
-			local at = (i - 0.5) / rows
-			local wide = if kind == "triangle"
-				then at
-				elseif kind == "hexagon" then 1 - math.abs(at - 0.5)
-				else 1
-			Kit.new("Frame", {
-				AnchorPoint = Vector2.new(0.5, 0),
-				Position = UDim2.new(0.5, 0, (i - 1) / rows, 0),
-				Size = UDim2.new(wide, 0, 1 / rows, if rows > 1 then 1 else 0),
-				Corner = if kind == "circle" then 1 else 0,
-				Theme = { BackgroundColor3 = token },
-				Parent = box,
-			})
+		}
+		if kind == "circle" then
+			props.Corner = 1
+			Kit.new("Frame", props)
+		elseif kind == "square" then
+			props.Corner = math.max(1, math.floor(size * 0.18))
+			props.Size = UDim2.fromOffset(size * 0.9, size * 0.9)
+			Kit.new("Frame", props)
+		elseif kind == "triangle" then
+			props.BackgroundColor3 = nil
+			props.Size = UDim2.fromOffset(size * 1.4, size * 1.4)
+			props.Text = "▲"
+			props.TextSize = math.floor(size * 1.25)
+			props.TextColor3 = colour
+			props.Rotation = turn
+			Kit.new("TextLabel", props)
+		else
+			for _, angle in { 0, 60, 120 } do
+				local bar = table.clone(props)
+				bar.Size = UDim2.fromOffset(math.round(size * 0.55), math.round(size * 0.95))
+				bar.Rotation = angle
+				Kit.new("Frame", bar)
+			end
 		end
 	end
 
-	local function paintFace(card: Card, own: boolean, value: number)
-		card.value = value
-		card.face:ClearAllChildren()
-		Kit.new("UICorner", { CornerRadius = UDim.new(0, 12), Parent = card.face })
-		-- A page-coloured edge keeps overlapping cards apart.
-		Kit.new("UIStroke", { Thickness = 2, Theme = { Color = "bg" }, Parent = card.face })
-		local hidden = value == 0
-		local solid = own or hidden
-		Theme.bind(
-			card.face,
-			{ BackgroundColor3 = if own then "you" elseif hidden then "opp" else "oppSoft" }
-		)
-		local inset = Kit.group({
+	local function crown(parent: Instance)
+		local box = Kit.group({
+			Name = "Crown",
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.5, 0.5),
-			Size = if solid then UDim2.new(1, -12, 1, -12) else UDim2.new(1, -4, 1, -4),
-			Parent = card.face,
-		}, { Kit.new("UICorner", { CornerRadius = UDim.new(0, 8) }) })
-		Kit.new("UIStroke", {
-			Thickness = if solid then 1.5 else 3,
-			Transparency = if solid then 0.45 else 0,
-			Theme = { Color = if solid then "onColor" else "opp" },
-			Parent = inset,
+			Position = UDim2.fromScale(0.5, 0.3),
+			Size = UDim2.fromOffset(cardW * 0.36, cardW * 0.26),
+			ZIndex = 2,
+			Parent = parent,
 		})
-		card.label =
-			Kit.text(if hidden then "?" else Rules.RANKS[Rules.rank(value)], math.floor(cardH * 0.4), {
-				Size = UDim2.fromScale(1, if hidden then 1 else 0.6),
-				TextXAlignment = Enum.TextXAlignment.Center,
-				FontFace = Theme.Bold,
-				TextTruncate = Enum.TextTruncate.None, -- the card is edge on halfway through a turn
+		local gold = Color3.fromHex("F2B418")
+		for i, x in { 0.14, 0.5, 0.86 } do
+			Kit.new("TextLabel", {
+				AnchorPoint = Vector2.new(0.5, 1),
+				Position = UDim2.fromScale(x, 0.9),
+				Size = UDim2.fromScale(0.5, 1),
+				Text = "▲",
+				TextSize = math.floor(cardW * (if i == 2 then 0.26 else 0.2)),
+				TextColor3 = gold,
+				TextYAlignment = Enum.TextYAlignment.Bottom,
+				BackgroundTransparency = 1,
 				ZIndex = 2,
-				Theme = { TextColor3 = if solid then "onColor" else "text" },
-				Parent = card.face,
+				Parent = box,
 			})
-		if not hidden then
-			mark(Rules.shape(value), math.floor(cardH * 0.2), if solid then "onColor" else "text", card.face)
+		end
+		Kit.new("Frame", {
+			Position = UDim2.fromScale(0, 0.72),
+			Size = UDim2.fromScale(1, 0.28),
+			BackgroundColor3 = gold,
+			Corner = 2,
+			ZIndex = 3,
+			Parent = box,
+		})
+	end
+
+	local function paintFace(card: Card, value: number)
+		card.value = value
+		local face = card.face
+		face:ClearAllChildren()
+		Kit.new("UICorner", { CornerRadius = UDim.new(0, math.max(6, cardW // 7)), Parent = face })
+		Kit.new("UIStroke", { Thickness = 2, Theme = { Color = "edge" }, Parent = face })
+		if value == 0 then
+			face.BackgroundColor3 = BACK
+			local inset = Kit.group({
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromScale(0.5, 0.5),
+				Size = UDim2.new(1, -cardW // 4, 1, -cardW // 4),
+				Parent = face,
+			}, { Kit.new("UICorner", { CornerRadius = UDim.new(0, cardW // 12) }) })
+			Kit.new("UIStroke", { Thickness = 2, Color = BACK_LINE, Parent = inset })
+			mark("circle", cardW // 4, Vector2.new(0.36, 0.5), 0, face)
+			mark("triangle", cardW // 4, Vector2.new(0.66, 0.5), 0, face)
+			return
+		end
+		face.BackgroundColor3 = PAPER
+		local kind = Rules.shape(value)
+		local rank = Rules.RANKS[Rules.rank(value)]
+		local ink = Color3.fromHex(INK[kind])
+		local function number(size: number, x: number, y: number, turn: number)
+			Kit.new("TextLabel", {
+				Name = "Rank",
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromScale(x, y),
+				Size = UDim2.fromOffset(size * 1.6, size),
+				FontFace = Theme.Title,
+				Text = rank,
+				TextSize = size,
+				TextColor3 = ink,
+				BackgroundTransparency = 1,
+				Rotation = turn,
+				ZIndex = 2,
+				Parent = face,
+			})
+		end
+		local corner, small = math.max(11, math.floor(cardW * 0.25)), math.max(7, math.floor(cardW * 0.16))
+		number(corner, 0.19, 0.14, 0)
+		mark(kind, small, Vector2.new(0.19, 0.29), 0, face)
+		number(corner, 0.81, 0.86, 180)
+		mark(kind, small, Vector2.new(0.81, 0.71), 180, face)
+		if Rules.rank(value) > 10 then
+			crown(face)
+			number(math.floor(cardW * 0.46), 0.5, 0.58, 0)
+		else
+			number(math.floor(cardW * 0.5), 0.5, 0.5, 0)
 		end
 	end
 
@@ -282,9 +270,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		local width = who.row.AbsoluteSize.X
 		if width <= 0 then
-			width = column.Size.X.Offset
+			width = board.Size.X.Offset - 16
 		end
-		local step = if n > 1 then math.min(cardW + 8, (width - cardW) / (n - 1)) else 0
+		local step = if n > 1 then math.min(cardW + 12, (width - cardW) / (n - 1)) else 0
 		local start = (width - (cardW + step * (n - 1))) / 2
 		for i, card in who.cards do
 			card.holder.Size = UDim2.fromOffset(cardW, cardH)
@@ -299,11 +287,11 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	end
 
 	-- Turn a card over: close it edge on, repaint, open it again.
-	local function flip(card: Card, own: boolean, value: number)
+	local function flip(card: Card, value: number)
 		Motion.to(card.face, 0.14, { Size = UDim2.fromScale(0.04, 1) }, Enum.EasingStyle.Sine)
 		Motion.wait(0.14)
 		if card.face.Parent then
-			paintFace(card, own, value)
+			paintFace(card, value)
 			Motion.to(card.face, 0.18, { Size = UDim2.fromScale(1, 1) }, Enum.EasingStyle.Sine)
 		end
 	end
@@ -328,8 +316,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				Size = UDim2.fromScale(1, 1),
 				Parent = holder,
 			})
-			local card = { holder = holder, face = face, label = nil :: any, value = values[i] }
-			paintFace(card, who.mine, values[i])
+			local card = { holder = holder, face = face, value = values[i] }
+			paintFace(card, values[i])
 			who.cards[i] = card
 			table.insert(added, card)
 		end
@@ -355,34 +343,18 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if not hidden and sum > Rules.TARGET then
 			token, note = "bad", "Too many"
 		elseif not hidden and sum == Rules.TARGET then
-			token, note = "good", if Rules.perfect(values) then "Perfect 21" else "Right on 21"
+			token = "good"
 		elseif state.phase == "play" then
-			if who.mine then
-				note = if state.stopped then "Stopped" else ""
-			else
-				note = if state.theyStopped then "Stopped" else ""
-			end
+			local stopped = if who.mine then state.stopped else state.theyStopped
+			note = if stopped then "Stopped" else ""
 		end
 		if animate and who.total.Text ~= text then
 			Motion.pop(who.total, 0.8)
 		end
 		who.total.Text = text
 		who.note.Text = note
+		who.note.Visible = note ~= ""
 		Theme.bind(who.total, { TextColor3 = token })
-		local goal = UDim2.fromScale(math.min(sum, SCALE) / SCALE, 1)
-		if animate then
-			Motion.to(who.fill, 0.35, { Size = goal })
-		else
-			who.fill.Size = goal
-		end
-		local seat = if who.mine then me else 3 - me
-		for i, pip in who.pips do
-			local won = i <= state.score[seat]
-			Theme.bind(
-				pip,
-				{ BackgroundColor3 = if won then (if who.mine then "you" else "opp") else "line" }
-			)
-		end
 	end
 
 	local function verdict(): (string, Theme.Token)
@@ -395,21 +367,31 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		local won = state.winner == me
 		local high, low = if won then a else b, if won then b else a
-		local why = if low > Rules.TARGET then "" else high .. " beats " .. low .. ". "
-		if Rules.perfect(if won then state.mine else state.theirs) then
-			why = "Perfect 21, 2 points. "
+		local who = if won then "You win the round" else against .. " wins the round"
+		if low <= Rules.TARGET then
+			who = high .. " beats " .. low
 		end
-		return why .. (if won then "Your round" else "Their round"), if won then "you" else "opp"
+		return who, if won then "you" else "opp"
 	end
 
 	local function words()
-		local text, token = "Round " .. state.round .. ": first to " .. state.target, "text" :: Theme.Token
+		local text = "Round " .. state.round .. " · first to " .. state.target .. " points"
+		local token: Theme.Token = "text"
+		local perfect = false
 		if state.phase == "reveal" then
 			text, token = verdict()
+			local hand = if state.winner == me then state.mine else state.theirs
+			perfect = state.winner ~= 0 and Rules.perfect(hand)
+			if perfect then
+				text, token = "Perfect 21, +2", "onAccent"
+			end
 		end
+		banner.Visible = perfect
 		status.Text = text
 		Theme.bind(status, { TextColor3 = token })
-		clock.Visible = state.phase == "play"
+		Theme.bind(rule, { TextColor3 = if perfect then "onAccent" else "quiet" })
+		rule.Text = if cpu then "CPU draws to 16 and stops on 17" else ""
+		rule.Visible = cpu
 	end
 
 	local function render(animate: boolean)
@@ -431,9 +413,10 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		deal(theirs, state.theirs, true)
 		totals(mine, true)
 		status.Text = "Turning over"
+		Theme.bind(status, { TextColor3 = "text" })
 		buttons()
 		if hidden and hidden.value == 0 then
-			flip(hidden, false, state.theirs[1])
+			flip(hidden, state.theirs[1])
 		end
 		Motion.wait(0.25)
 		totals(theirs, true)
@@ -442,10 +425,6 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			local won = if state.winner == me then mine else theirs
 			for _, card in won.cards do
 				Motion.pulse(card.holder, 1, 1.08)
-			end
-			local pip = won.pips[math.min(state.score[state.winner], state.target)]
-			if pip then
-				Motion.pulse(pip, 2, 1.8)
 			end
 			Sound.play(if state.winner == me then "good" else "bad")
 		end
@@ -457,30 +436,69 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if size.X <= 0 then
 			return
 		end
-		local width = math.min(size.X, 460)
-		local fixed = HEAD * 2 + MID + BUTTONS + GAP * 5
-		cardH = math.floor(math.clamp((size.Y - fixed) / 2, 56, 132))
-		cardW = math.floor(cardH * 0.7)
-		column.Size = UDim2.fromOffset(width, fixed + cardH * 2)
-		local y = 0
-		for _, item in
-			{
-				{ theirs.head, HEAD },
-				{ theirs.row, cardH },
-				{ middle, MID },
-				{ mine.row, cardH },
-				{ mine.head, HEAD },
-				{ controls, BUTTONS },
-			} :: { { any } }
-		do
-			local frame: GuiObject, height: number = item[1], item[2]
-			frame.Position = UDim2.fromOffset(0, y)
-			frame.Size = UDim2.new(1, 0, 0, height)
-			y += height + GAP
+		local wide = size.X >= 720 and size.X > size.Y * 1.2
+		local short = size.Y < 400
+		local tight = size.Y < 300 -- the smallest phones
+		local BUTTON = if tight then 48 else 56
+		local HEAD = if tight then 22 else 28
+		local width = if wide
+			then math.min(size.X - 2 * (SIDE_BUTTONS + 24), size.Y - 6, 560)
+			else math.min(size.X - 6, 440)
+		local room = if wide then size.Y - 6 else size.Y - BUTTON - 12 - Theme.Edge
+		local pad = if tight then 6 elseif short then 8 else 16
+		local gap = if tight then 2 elseif short then 4 else 12
+		local mid = if tight then 36 elseif short then 40 else 64
+		local fixed = 2 * (pad + HEAD + gap) + mid + if tight then 4 else 8
+		local most = if wide then 184 else 116
+		cardH = math.floor(math.clamp((room - fixed) / 2, 40, most))
+		cardW = math.floor(cardH / 1.44)
+		local height = math.min(room, fixed + cardH * 2 + if wide then 160 else 96)
+		local used = if wide then height else height + 12 + BUTTON
+		local top = math.max(3, (size.Y - used) // 2)
+		local x = (size.X - width) // 2
+		-- Beside its buttons the table alone is the board in the middle; with the
+		-- buttons underneath, the two together are.
+		board.Name = if wide then "Board" else "Table"
+		board.Position = UDim2.fromOffset(x, top)
+		board.Size = UDim2.fromOffset(width, height)
+		local function put(object: GuiObject, y: number, h: number)
+			object.Position = UDim2.fromOffset(8, y)
+			object.Size = UDim2.new(1, -16, 0, h)
+		end
+		put(theirs.head, pad, HEAD)
+		put(theirs.row, pad + HEAD + gap, cardH)
+		local above = pad + HEAD + gap + cardH
+		local below = height - pad - cardH - gap - HEAD
+		put(middle, above, below - above)
+		put(mine.head, below, HEAD)
+		put(mine.row, height - pad - cardH, cardH)
+		local lines = if cpu then (if short then 36 else 50) else 26
+		local y = math.max(0, (below - above - lines) // 2)
+		status.TextSize = if short then 16 elseif wide or width >= 320 then 20 else 16
+		rule.TextSize = if short then 12 else 14
+		status.Position = UDim2.fromOffset(0, y)
+		status.Size = UDim2.new(1, 0, 0, if short then 20 else 28)
+		rule.Position = UDim2.fromOffset(0, y + (if short then 20 else 30))
+		rule.Size = UDim2.new(1, 0, 0, 16)
+		banner.Size = UDim2.new(1, -24, 0, math.min(below - above, lines + 12))
+		if wide then
+			controls.Position = UDim2.fromOffset(x + width + 16, top + (height - 2 * BUTTON - 16) // 2)
+			controls.Size = UDim2.fromOffset(SIDE_BUTTONS, 2 * BUTTON + 16)
+			drawButton.Position = UDim2.fromOffset(0, 0)
+			drawButton.Size = UDim2.new(1, 0, 0, BUTTON)
+			stopButton.Position = UDim2.fromOffset(0, BUTTON + 16)
+			stopButton.Size = UDim2.new(1, 0, 0, BUTTON)
+		else
+			controls.Position = UDim2.fromOffset(x, top + height + 12)
+			controls.Size = UDim2.fromOffset(width, BUTTON)
+			drawButton.Position = UDim2.fromOffset(0, 0)
+			drawButton.Size = UDim2.new(0.5, -6, 1, 0)
+			stopButton.Position = UDim2.new(0.5, 6, 0, 0)
+			stopButton.Size = UDim2.new(0.5, -6, 1, 0)
 		end
 		for _, who in { mine, theirs } do
 			for _, card in who.cards do
-				paintFace(card, who.mine, card.value)
+				paintFace(card, card.value)
 			end
 			placeCards(who, false)
 		end
@@ -488,19 +506,6 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	maid:add(root:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout))
 	layout()
 	render(false)
-
-	local low = false
-	maid:add(RunService.Heartbeat:Connect(function()
-		local left = 0
-		if state.phase == "play" then
-			left = math.clamp((state.endsAt - ctx.now()) / Rules.PLAY, 0, 1)
-		end
-		clockFill.Size = UDim2.fromScale(left, 1)
-		if (left < 0.25) ~= low then
-			low = left < 0.25
-			Theme.glide(clockFill, { BackgroundColor3 = if low then "near" else "quiet" })
-		end
-	end))
 
 	Keys.bind(maid, { Enum.KeyCode.D, Enum.KeyCode.S, Enum.KeyCode.Space }, function(key)
 		if key == Enum.KeyCode.S then

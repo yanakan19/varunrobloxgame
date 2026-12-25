@@ -89,7 +89,7 @@ local Theme = {
 	-- The only text sizes, gaps and corners outside the game boards.
 	Size = { Display = 40, Title = 28, Heading = 20, Body = 16, Label = 14, Tag = 12 },
 	Gap = { xs = 4, s = 8, m = 12, l = 16, xl = 24, xxl = 32 },
-	Corner = { button = 16, card = 20 },
+	Corner = { button = 16, card = 20, key = 12 }, -- key: keys and tiles in games
 	Outline = 3,
 	Edge = 5, -- the thick bottom edge of cards and buttons
 }

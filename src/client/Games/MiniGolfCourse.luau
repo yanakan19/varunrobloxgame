@@ -130,6 +130,49 @@ local function patch(layer: Instance, name: string, r: Holes.Rect)
 	})
 end
 
+local GRAINS = {
+	{ 0.24, 0.31 },
+	{ 0.41, 0.18 },
+	{ 0.67, 0.26 },
+	{ 0.55, 0.47 },
+	{ 0.19, 0.62 },
+	{ 0.36, 0.74 },
+	{ 0.78, 0.55 },
+	{ 0.62, 0.79 },
+	{ 0.46, 0.63 },
+}
+
+-- Sand on the pictured course: a soft rounded bed with a darker lip and a few
+-- grains. Drawn, because a picture stretched to the patch came out pinched.
+local function bunker(layer: Instance, r: Holes.Rect)
+	local bed = Kit.new("Frame", {
+		Name = "sand",
+		Position = place(r.x, r.y),
+		Size = place(r.w, r.h),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		ZIndex = 4,
+		Parent = layer,
+	}, { Kit.new("UICorner", { CornerRadius = UDim.new(0.42, 0) }) })
+	Kit.new("UIGradient", {
+		Rotation = 100,
+		Color = ColorSequence.new(Color3.fromHex("D2AC65"), Color3.fromHex("F5E0A9")),
+		Parent = bed,
+	})
+	Kit.new("UIStroke", { Thickness = 2, Color = Color3.fromHex("5C7A2A"), Parent = bed })
+	-- scattered the same way every time
+	for _, at in GRAINS do
+		local x, y = at[1], at[2]
+		Kit.new("Frame", {
+			Position = UDim2.fromScale(x, y),
+			Size = UDim2.fromScale(1.4 / r.w, 1.4 / r.h),
+			BackgroundColor3 = Color3.fromHex("B08A45"),
+			Corner = 1,
+			ZIndex = 4,
+			Parent = bed,
+		})
+	end
+end
+
 -- The wooden border round the course, `wood` units thick, on rough grass that
 -- reaches `margin` units out. Drawn once: every hole shares it.
 function Course.frame(field: Instance, wood: number, margin: number)
@@ -254,7 +297,7 @@ function Course.draw(layer: Instance, hole: Holes.Hole, paint: Painter): Drawn
 
 	for _, r in hole.sand do
 		if pictures then
-			patch(layer, "sand", r)
+			bunker(layer, r)
 			continue
 		end
 		box(r.x, r.y, r.w, r.h, "sand", 4, 10)

@@ -34,7 +34,7 @@ local function marks(parent: Instance): (Frame, Frame)
 	local bar = Kit.new("Frame", {
 		Name = "Bar",
 		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 1, -4),
+		Position = UDim2.new(0.5, 0, 1, -7), -- above a key's bottom edge
 		Size = UDim2.new(0.5, 0, 0, 3),
 		Corner = 1,
 		Visible = false,
@@ -60,7 +60,7 @@ local function makeTile(parent: Instance, name: string): Tile
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromScale(1, 1),
-		Corner = 8,
+		Corner = Theme.Corner.key,
 		ClipsDescendants = true,
 		Theme = { BackgroundColor3 = "card" },
 		Parent = holder,
@@ -70,7 +70,7 @@ local function makeTile(parent: Instance, name: string): Tile
 		Name = "Letter",
 		Size = UDim2.fromScale(1, 1),
 		TextXAlignment = Enum.TextXAlignment.Center,
-		FontFace = Theme.Bold,
+		FontFace = Theme.Title,
 		Parent = face,
 	})
 	local bar, dot = marks(face)
@@ -240,7 +240,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				continue
 			end
 			key.rank = result or ""
-			local background: Theme.Token = if result then TOKENS[result] else "well"
+			local background: Theme.Token = if result then TOKENS[result] else "card"
 			local ink: Theme.Token = if result then "onColor" else "text"
 			Theme.glide(key.button, { BackgroundColor3 = background, TextColor3 = ink })
 			key.bar.Visible = result == "2"
@@ -325,11 +325,12 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				Name = "Key" .. (if key == "+" then "Enter" elseif key == "-" then "Delete" else text),
 				Text = text,
 				TextSize = if #text > 1 then 13 else 18,
-				FontFace = Theme.Bold,
-				Corner = 8,
-				Theme = { BackgroundColor3 = "well", TextColor3 = "text" },
+				FontFace = Theme.Title,
+				Corner = Theme.Corner.key,
+				Theme = { BackgroundColor3 = "card", TextColor3 = "text" },
 				Parent = keyboard,
 			})
+			Kit.key(button)
 			Motion.press(button)
 			local bar, dot = marks(button)
 			keys[key] = { button = button, bar = bar, dot = dot, rank = "" }
@@ -359,21 +360,25 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if width < 1 or height < 1 then
 			return
 		end
-		local keyHeight = math.clamp(math.floor(height * 0.095), 44, 58)
-		local keyboardHeight = keyHeight * 3 + 12
-		local boardHeight = height - keyboardHeight - NOTE_HEIGHT - 8
+		-- the smallest phones give the rows a little of the keys' height
+		local tight = height < 330
+		local keyHeight = if tight then 40 else math.clamp(math.floor(height * 0.095), 44, 64)
+		local rowGap = if tight then 3 else 6
+		local noteHeight = if tight then 14 else NOTE_HEIGHT
+		local keyboardHeight = keyHeight * 3 + 2 * rowGap
+		local boardHeight = height - keyboardHeight - noteHeight - 8
 		local cell = math.clamp(math.floor(width * 0.028), 9, 16)
 		local miniWidth = cell * 5 + 8
 		-- Alone, the rows stay centred with nothing to keep clear of.
 		local beside = if solo then 0 else miniWidth + 8
 
-		local gap = 5
-		local tile = math.floor(math.min((boardHeight - gap * 5) / 6, (width - beside * 2 - gap * 4) / 5, 62))
+		local gap = if tight then 3 else 5
+		local tile = math.floor(math.min((boardHeight - gap * 5) / 6, (width - beside * 2 - gap * 4) / 5, 96))
 		local boardWidth = tile * 5 + gap * 4
 		local used = tile * 6 + gap * 5
 		-- The keys stay close under the rows, and the two together sit in the middle.
-		local top = math.max(0, math.floor((height - used - 8 - NOTE_HEIGHT - keyboardHeight) / 2))
-		local keysTop = top + used + 8 + NOTE_HEIGHT
+		local top = math.max(0, math.floor((height - used - 8 - noteHeight - keyboardHeight) / 2))
+		local keysTop = top + used + 8 + noteHeight
 		board.Position = UDim2.fromOffset((width - boardWidth) // 2, top)
 		board.Size = UDim2.fromOffset(boardWidth, used)
 		for r = 1, 6 do
@@ -384,6 +389,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				t.holder.Position = UDim2.fromOffset((c - 1) * (tile + gap), 0)
 				t.holder.Size = UDim2.fromOffset(tile, tile)
 				t.letter.TextSize = math.floor(tile * 0.55)
+				-- small tiles get small corners, or they turn into circles
+				local corner = t.face:FindFirstChildOfClass("UICorner") :: UICorner
+				corner.CornerRadius = UDim.new(0, math.min(Theme.Corner.key, tile // 5))
 			end
 		end
 
@@ -399,10 +407,10 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 		reveal.Position = UDim2.fromOffset(0, keysTop + 8)
 		reveal.Size = UDim2.new(1, 0, 0, keyboardHeight - 8)
-		note.Position = UDim2.fromOffset(0, keysTop - NOTE_HEIGHT - 4)
-		note.Size = UDim2.new(1, 0, 0, NOTE_HEIGHT)
+		note.Position = UDim2.fromOffset(0, keysTop - noteHeight - 4)
+		note.Size = UDim2.new(1, 0, 0, noteHeight)
 
-		local keysWidth = math.min(width, 540)
+		local keysWidth = math.min(width, if height > 500 and width >= 640 then 640 else 540)
 		local unit = (keysWidth - 4 * 9) / 10
 		keyboard.Position = UDim2.fromOffset((width - keysWidth) // 2, keysTop)
 		keyboard.Size = UDim2.fromOffset(keysWidth, keyboardHeight)
@@ -414,7 +422,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			for key in string.gmatch(row, ".") do
 				local keyWidth = if key == "+" or key == "-" then side else unit
 				local button = keys[key].button
-				button.Position = UDim2.fromOffset(math.round(x), (i - 1) * (keyHeight + 6))
+				button.Position = UDim2.fromOffset(math.round(x), (i - 1) * (keyHeight + rowGap))
 				button.Size = UDim2.fromOffset(math.floor(keyWidth), keyHeight)
 				x += keyWidth + 4
 			end

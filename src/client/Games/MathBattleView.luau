@@ -172,7 +172,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		return Kit.text(text, 44, {
 			Name = "Question",
 			Size = UDim2.fromScale(1, 1),
-			TextSize = math.clamp(math.floor(card.Size.Y.Offset * 0.42), 40, 68),
+			TextSize = if card.Size.Y.Offset < 60
+				then 28
+				else math.clamp(math.floor(card.Size.Y.Offset * 0.42), 40, 68),
 			TextXAlignment = Enum.TextXAlignment.Center,
 			Parent = card,
 		})
@@ -326,11 +328,11 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Size = UDim2.new(1 / 3, -8, 1 / 4, -8),
 			Text = if type(value) == "number" then tostring(value) elseif value == "delete" then "←" else "",
 			TextSize = 26,
-			FontFace = Theme.Bold,
-			Corner = 14,
+			FontFace = Theme.Title,
+			Corner = Theme.Corner.key,
 			Theme = if value == "enter"
 				then { BackgroundColor3 = "ink", TextColor3 = "onInk" }
-				else { BackgroundColor3 = "well", TextColor3 = "text" },
+				else { BackgroundColor3 = "card", TextColor3 = "text" },
 			Parent = pad,
 		})
 		if value == "enter" then
@@ -346,6 +348,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				})
 			end
 		end
+		Kit.key(key)
 		Motion.press(key)
 		key.Activated:Connect(function()
 			press(value)
@@ -359,17 +362,37 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if width <= 0 or height <= 0 then
 			return
 		end
-		local padHeight = math.clamp(math.floor(height * 0.6), 200, 288)
+		-- on a tall wide screen the sum and the pad grow with it
+		local roomy = width >= 560 and height > 500
+		local padHeight = math.clamp(math.floor(height * 0.6), 200, if roomy then 360 else 288)
+		if height < 330 then
+			-- the smallest phones: the sum and the answer share a row
+			local half = (width - 8) // 2
+			local padTop = 34 + 48 + 6
+			card.Position = UDim2.fromOffset(2, 34)
+			card.Size = UDim2.fromOffset(half, 48)
+			box.Position = UDim2.fromOffset(width - 2 - half // 2, 34)
+			box.Size = UDim2.fromOffset(half, 48)
+			pad.Position = UDim2.new(0.5, 0, 1, 0)
+			pad.Size = UDim2.fromOffset(math.min(width, 384), height - padTop)
+			for _, child in card:GetChildren() do
+				if child:IsA("TextLabel") then
+					child.TextSize = 28
+				end
+			end
+			return
+		end
 		local top = 34
 		local boxHeight = 48
-		local cardHeight = math.clamp(height - padHeight - boxHeight - top - 14, 60, 220)
+		local cardHeight =
+			math.clamp(height - padHeight - boxHeight - top - 14, 60, if roomy then 280 else 220)
 		local spare = math.max(0, height - (top + cardHeight + 8 + boxHeight + 6 + padHeight))
 		card.Position = UDim2.fromOffset(2, top + spare // 2)
 		card.Size = UDim2.new(1, -4, 0, cardHeight)
 		box.Position = UDim2.new(0.5, 0, 0, top + spare // 2 + cardHeight + 8)
 		box.Size = UDim2.fromOffset(math.min(width - 8, 260), boxHeight)
 		pad.Position = UDim2.new(0.5, 0, 1, 0)
-		pad.Size = UDim2.fromOffset(math.min(width, 384), padHeight)
+		pad.Size = UDim2.fromOffset(math.min(width, if roomy then 480 else 384), padHeight)
 		for _, child in card:GetChildren() do
 			if child:IsA("TextLabel") then
 				child.TextSize = math.clamp(math.floor(cardHeight * 0.42), 40, 68)

@@ -53,6 +53,11 @@ local function icon(parent: Instance, kind: "tick" | "cross")
 	end
 end
 
+-- The outline of the answer you chose takes your colour.
+local function markChoice(stroke: UIStroke, mine: boolean)
+	Theme.bind(stroke, { Color = if mine then "you" else "edge" })
+end
+
 function View.mount(ctx: Types.ViewContext): Types.GameView
 	local maid = Maid.new()
 	local state: any = ctx.state
@@ -153,7 +158,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		Sound.play("tap")
 		local chosen = choices[i]
 		Theme.glide(chosen.button, { BackgroundColor3 = "youSoft" }, 0.1)
-		chosen.stroke.Enabled = true
+		markChoice(chosen.stroke, true)
 		Motion.pop(chosen.button, 0.94, 0.2)
 		for j, other in choices do
 			if j ~= i then
@@ -176,24 +181,18 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.fromScale(0.5, 0.5),
 			Size = UDim2.fromScale(1, 1),
-			Corner = 14,
-			Theme = { BackgroundColor3 = "well" },
+			Corner = Theme.Corner.key,
+			Theme = { BackgroundColor3 = "card" },
 			Parent = slot,
 		})
+		local stroke = Kit.key(button)
 		Motion.press(button)
 		local label = Kit.text("", 17, {
-			Position = UDim2.fromOffset(30, 0),
-			Size = UDim2.new(1, -60, 1, 0), -- clear of the tick, and still centred
+			Position = UDim2.fromOffset(22, 0),
+			Size = UDim2.new(1, -44, 1, 0), -- clear of the tick, and still centred
 			TextWrapped = true,
-			FontFace = Theme.Bold,
+			FontFace = Theme.Title,
 			TextXAlignment = Enum.TextXAlignment.Center,
-			Parent = button,
-		})
-		local stroke = Kit.new("UIStroke", {
-			Thickness = 2,
-			Enabled = false,
-			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-			Theme = { Color = "you" },
 			Parent = button,
 		})
 		local mark = Kit.group({
@@ -264,11 +263,11 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		for i, choice in choices do
 			choice.label.Text = state.choices[i]
 			choice.label.TextTransparency = 0
-			choice.stroke.Enabled = false
+			markChoice(choice.stroke, false)
 			choice.dot.Visible = false
 			choice.icon:ClearAllChildren()
 			Theme.bind(choice.label, { TextColor3 = "text" })
-			Theme.bind(choice.button, { BackgroundColor3 = "well" })
+			Theme.bind(choice.button, { BackgroundColor3 = "card" })
 		end
 		-- With nobody to wait for, the line under the flag keeps count instead.
 		note.Text = if solo then `Flag {state.round} of {state.rounds}` else ""
@@ -280,7 +279,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local mine, theirs = picks[ctx.seat], picks[3 - ctx.seat]
 		for i, choice in choices do
 			choice.icon:ClearAllChildren()
-			choice.stroke.Enabled = i == mine
+			markChoice(choice.stroke, i == mine)
 			choice.dot.Visible = i == theirs
 			local token: Theme.Token? = if i == answer then "good" elseif i == mine then "bad" else nil
 			-- Tweened, not set, to replace the fade that a just-made pick may still be running.
@@ -323,7 +322,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		if picked == 0 and state.pick ~= 0 then
 			picked = state.pick
-			choices[picked].stroke.Enabled = true
+			markChoice(choices[picked].stroke, true)
 			Theme.bind(choices[picked].button, { BackgroundColor3 = "youSoft" })
 		end
 		marker.Visible = state.opponentPicked and state.phase == "ask"

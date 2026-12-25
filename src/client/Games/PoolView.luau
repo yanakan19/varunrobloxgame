@@ -53,12 +53,13 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	local root = maid:add(Kit.group({ Name = "Pool", ClipsDescendants = true, Parent = ctx.parent }))
 	local board = Kit.group({ Name = "Board", Parent = root })
-	-- With the picture sheet the table is one image, and on a wide screen it can
-	-- be turned on its side.
+	-- With the picture sheet the table is one image. On a wide screen the table,
+	-- pictured or drawn, is turned on its side.
 	local pictures = Pictures.has("play-pool")
 	local turned = false
 	local cloth: ImageLabel? = nil
 	local repaint: () -> () = function() end
+	local turnTable: (boolean) -> () = function() end
 	if pictures then
 		cloth = Pictures.new("poolTable", {
 			Name = "Table",
@@ -68,7 +69,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Parent = board,
 		})
 	else
-		repaint = Art.table(board)
+		repaint, turnTable = Art.table(board)
 	end
 
 	local function at(x: number, y: number): UDim2
@@ -417,14 +418,18 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			local ux, uy = Physics.unit(target.x - gx, target.y - gy)
 			if legal then
 				local reach = Physics.RADIUS + 16 * math.max(0.25, ux * aimX + uy * aimY)
-				stroke(
-					deflect,
-					target.x + ux * Physics.RADIUS,
-					target.y + uy * Physics.RADIUS,
-					target.x + ux * reach,
-					target.y + uy * reach,
-					2
-				)
+				-- the line ends where the ball it shows would meet another
+				reach = math.min(reach, (Physics.cast(balls, target.x, target.y, ux, uy)))
+				if reach > Physics.RADIUS + 0.5 then
+					stroke(
+						deflect,
+						target.x + ux * Physics.RADIUS,
+						target.y + uy * Physics.RADIUS,
+						target.x + ux * reach,
+						target.y + uy * reach,
+						2
+					)
+				end
 			end
 		end
 		cross.Visible = not legal
@@ -732,7 +737,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		-- on its side only if that gives a clearly bigger table
 		local across =
 			math.min((size.X - 2 * (SLIDER_W + GAP)) / Art.BOARD_H, (size.Y - 2 * ROW) / Art.BOARD_W)
-		turned = pictures and across > unit * 1.05
+		turned = across > unit * 1.05
 		if turned then
 			unit = across
 		end
@@ -744,6 +749,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local top = (size.Y - h) // 2
 		board.Position = UDim2.fromOffset(x, top)
 		board.Size = UDim2.fromOffset(w, h)
+		turnTable(turned)
 		if cloth then
 			cloth.Size = UDim2.fromOffset(short, long)
 			cloth.Rotation = if turned then -90 else 0

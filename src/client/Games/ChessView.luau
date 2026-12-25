@@ -14,6 +14,7 @@ local Board = require(ReplicatedStorage.Shared.Games.Chess.Board)
 local Types = require(ReplicatedStorage.Shared.Types)
 
 local STRIP, GAP = 24, 4
+local BESIDE = 136 -- room for the taken pieces next to the board on a wide screen
 local GLIDE = 0.22
 local DRAG_START = 8 -- pixels before a press becomes a drag
 local PROMOS = { { "q", 5 }, { "r", 4 }, { "b", 3 }, { "n", 2 } }
@@ -47,6 +48,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local squarePixels = 44
 
 	local root = maid:add(Kit.group({ Name = "Chess", Parent = ctx.parent }))
+	local beside = false
 	local stack = Kit.group({
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
@@ -338,6 +340,10 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local side = base.AbsoluteSize.Y
 		local y = if by == seat then side + GAP + STRIP / 2 else -(GAP + STRIP / 2)
 		local x = math.min(side - STRIP, #shownTaken[by] * 17 + STRIP / 2)
+		if beside then
+			x = side + 8 + math.min(BESIDE - 8 - STRIP, #shownTaken[by] * 17 + STRIP / 2)
+			y = if by == seat then side - STRIP / 2 else STRIP / 2
+		end
 		piece.frame.ZIndex = 3
 		Motion.to(piece.scale, 0.35, { Scale = 0.35 })
 		Motion.to(piece.frame, 0.35, { Position = UDim2.fromScale(x / side, y / side) })
@@ -640,12 +646,27 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	local function layout()
 		local size = root.AbsoluteSize
-		local side = math.floor(math.min(size.X, size.Y - 2 * (STRIP + GAP)) / 8) * 8
+		-- With room at the sides the taken pieces stand there, and the board takes
+		-- the whole height.
+		beside = size.X >= size.Y + 2 * BESIDE
+		local keep = if beside then 0 else 2 * (STRIP + GAP)
+		local side = math.floor(math.min(size.X, size.Y - keep) / 8) * 8
 		if side <= 0 then
 			return
 		end
 		squarePixels = side / 8
-		stack.Size = UDim2.fromOffset(side, side + 2 * (STRIP + GAP))
+		stack.Size = UDim2.fromOffset(side, side + keep)
+		base.Position = UDim2.fromOffset(0, keep / 2)
+		for by, frame in strips do
+			local mine = by == seat
+			if beside then
+				frame.Position = UDim2.new(1, 8, if mine then 1 else 0, if mine then -STRIP else 0)
+				frame.Size = UDim2.fromOffset(BESIDE - 8, STRIP)
+			else
+				frame.Position = UDim2.new(0, 0, if mine then 1 else 0, if mine then -STRIP else 0)
+				frame.Size = UDim2.new(1, 0, 0, STRIP)
+			end
+		end
 		base.Size = UDim2.fromOffset(side, side)
 		for _, piece in pieces do
 			piece.resize(squarePixels)

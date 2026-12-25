@@ -358,7 +358,7 @@ local DRAW: { [string]: Draw } = {
 	gold = function(root, s)
 		ringed(shape(root, s, 10, 10, 13, 13, "accent", 2))
 		ringed(shape(root, s, 10, 10, 13, 13, "accent", 2, 45))
-		shape(root, s, 10, 10, 7, 7, "accent", 10)
+		shape(root, s, 10, 10, 6, 6, "near", 1, 45)
 	end,
 	platinum = function(root, s)
 		shape(root, s, 4, 8, 7, 5, "good", 2, 20)

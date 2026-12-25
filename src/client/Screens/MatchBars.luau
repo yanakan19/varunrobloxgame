@@ -1,22 +1,12 @@
 --!strict
 -- A player's bar in a match: their mark, name, flairs, level, dots and score.
-local Icons = require(script.Parent.Icons)
-local Images = require(script.Parent.Parent.Ui.Images)
+local Common = require(script.Parent.Common)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Theme = require(script.Parent.Parent.Ui.Theme)
+local Flairs = require(game:GetService("ReplicatedStorage").Shared.Flairs)
 
 local FLAIR = 16
 local NAME_ROOM = 72 -- kept for the name before any flair
-local MEDALS: { [string]: Theme.Token } = {
-	bronze = "near",
-	silver = "line",
-	gold = "accent",
-	platinum = "quiet",
-	diamond = "you",
-	ruby = "opp",
-	legend = "brand",
-}
-
 local MatchBars = {}
 
 export type Bar = {
@@ -64,26 +54,6 @@ function MatchBars.mark(mine: boolean, size: number, parent: Instance): Frame
 	return mark
 end
 
-local function flair(id: string, parent: Instance): GuiObject
-	local game = string.match(id, "^fan:(.+)$")
-	local picture, offset, cell = Images.icon("flair:" .. id)
-	if picture then
-		return Kit.new("ImageLabel", {
-			Size = UDim2.fromOffset(FLAIR, FLAIR),
-			Image = picture,
-			ImageRectOffset = offset,
-			ImageRectSize = cell,
-			Parent = parent,
-		})
-	elseif game then
-		return Icons.draw(game, FLAIR, { Parent = parent })
-	end
-	local holder = Kit.group({ Size = UDim2.fromOffset(FLAIR, FLAIR), Parent = parent })
-	local medal = circle(12, MEDALS[id] or "accent", holder)
-	Kit.outline(medal).Thickness = 1
-	return holder
-end
-
 function MatchBars.new(
 	parent: Instance,
 	name: string,
@@ -109,7 +79,14 @@ function MatchBars.new(
 		left = 56
 	end
 
-	local shown = math.min(flairs and #flairs or 0, 3)
+	-- An id this version does not know is left out, not drawn as a blank.
+	local known: { string } = {}
+	for _, id in flairs or {} do
+		if Flairs.byId[id] then
+			table.insert(known, id)
+		end
+	end
+	local shown = math.min(#known, 3)
 	local row = Kit.group({
 		Name = "NameTag",
 		Position = UDim2.new(0, left, 0.5, -22),
@@ -125,7 +102,7 @@ function MatchBars.new(
 		}, { Kit.stack("x", 4) })
 		local drawn: { GuiObject } = {}
 		for i = 1, shown do
-			drawn[i] = flair((flairs :: { string })[i], pictures)
+			drawn[i] = Common.flair(known[i], FLAIR, { Parent = pictures })
 			drawn[i].LayoutOrder = i
 		end
 		-- The name comes first: on a narrow bar there are fewer flairs.
@@ -179,23 +156,47 @@ function MatchBars.new(
 	score:GetPropertyChangedSignal("Text"):Connect(reserve)
 	reserve()
 
+	-- 12 px dots, 4 apart. Where they would reach the score they shrink, and the
+	-- word before them goes first.
 	local pips: { Frame } = {}
+	local function fitDots()
+		local of = #pips
+		local width = card.AbsoluteSize.X
+		if of == 0 or width <= 0 then
+			sub.Visible = true
+			return
+		end
+		local right = if score.Text == "" then 12 else 12 + math.max(score.TextBounds.X, 20) + 8
+		local room = width - left - right
+		local word = sub.TextBounds.X + 8
+		sub.Visible = word + of * 16 - 4 <= room
+		if sub.Visible then
+			room -= word
+		end
+		local size = math.clamp((room + 4) // of - 4, 6, 12)
+		holder.Size = UDim2.fromOffset(of * (size + 4) - 4, 12)
+		for i, pip in pips do
+			pip.Position = UDim2.fromOffset((i - 1) * (size + 4), (12 - size) // 2)
+			pip.Size = UDim2.fromOffset(size, size)
+		end
+	end
+	card:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitDots)
+	score:GetPropertyChangedSignal("Text"):Connect(fitDots)
+	sub:GetPropertyChangedSignal("TextBounds"):Connect(fitDots)
 	local function dots(of: number, won: number)
 		if #pips ~= of then
 			holder:ClearAllChildren()
 			pips = {}
-			holder.Size = UDim2.fromOffset(math.max(0, of * 16 - 4), 12)
+			holder.Size = UDim2.fromOffset(0, 12)
 			for i = 1, of do
 				pips[i] = Kit.new("Frame", {
 					Name = "Dot" .. i,
-					Position = UDim2.fromOffset((i - 1) * 16, 0),
-					Size = UDim2.fromOffset(12, 12),
 					Corner = 1,
 					Theme = { BackgroundColor3 = "line" },
 					Parent = holder,
 				})
-				Kit.outline(pips[i]).Thickness = 2
 			end
+			fitDots()
 		end
 		for i, pip in pips do
 			Theme.bind(pip, { BackgroundColor3 = if i <= won then token else "line" })

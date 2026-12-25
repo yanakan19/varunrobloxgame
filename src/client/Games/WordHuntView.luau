@@ -48,7 +48,7 @@ function View.endLists(
 		Kit.text(`{title} · {count(#words)}`, 16, {
 			Position = UDim2.new(x, 8, 0, 0),
 			Size = UDim2.new(wide, -16, 0, 24),
-			FontFace = Theme.Bold,
+			FontFace = Theme.Title,
 			Theme = { TextColor3 = tone },
 			Parent = both,
 		})
@@ -142,7 +142,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local root = maid:add(Kit.group({ Name = "WordHunt", Parent = ctx.parent }))
 	local tally = Kit.text("", 16, {
 		Name = "Tally",
-		FontFace = Theme.Bold,
+		FontFace = Theme.Title,
 		Parent = root,
 	})
 	-- The right of the header: how they are doing, or in practice my points.
@@ -178,10 +178,11 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.fromScale((column + 0.5) / 4, (row + 0.5) / 4),
 			Size = UDim2.new(1 / 4, -8, 1 / 4, -8),
-			Corner = 16,
-			Theme = { BackgroundColor3 = "well" },
+			Corner = Theme.Corner.key,
+			Theme = { BackgroundColor3 = "card" },
 			Parent = board,
 		})
+		Kit.key(tiles[cell])
 	end
 
 	-- Letters sit in their own layer so the trail passes under them.
@@ -192,7 +193,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Position = tiles[cell].Position,
 			Size = UDim2.fromScale(1 / 4, 1 / 4),
 			TextXAlignment = Enum.TextXAlignment.Center,
-			FontFace = Theme.Bold,
+			FontFace = Theme.Title,
 			Parent = glyphs,
 		})
 	end
@@ -258,7 +259,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		Theme.bind(spelled, { TextColor3 = if tone then "onColor" else "text" })
 		for cell = 1, 16 do
 			local on = table.find(path, cell) ~= nil
-			Theme.bind(tiles[cell], { BackgroundColor3 = if not on then "well" else tone or "youSoft" })
+			Theme.bind(tiles[cell], { BackgroundColor3 = if not on then "card" else tone or "youSoft" })
 			Theme.bind(faces[cell], { TextColor3 = if on and tone then "onColor" else "text" })
 		end
 		for i, frame in links do

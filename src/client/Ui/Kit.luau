@@ -104,6 +104,15 @@ function Kit.raise(object: GuiObject)
 	Kit.lip(object)
 end
 
+-- A key or tile in a game: a light outline and the bottom edge. The outline is
+-- returned, for games that colour it to mark a choice.
+function Kit.key(object: GuiObject): UIStroke
+	local stroke = Kit.outline(object)
+	stroke.Thickness = 2
+	Kit.lip(object)
+	return stroke
+end
+
 -- While held, the button drops onto its bottom edge. Instant, so reduced motion
 -- needs nothing extra. A button placed by a layout cannot move, so it only flattens.
 function Kit.sink(button: GuiButton, lip: UIGradient)

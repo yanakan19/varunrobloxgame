@@ -148,8 +148,9 @@ function Art.stroke(
 end
 
 -- Builds the table into `board`. Returns a function that colours it for the
--- current theme: every colour is a mix of Theme tokens.
-function Art.table(board: Frame): () -> ()
+-- current theme (every colour is a mix of Theme tokens), and one that lays it
+-- on its side or back again.
+function Art.table(board: Frame): (() -> (), (boolean) -> ())
 	local painted: { { object: any, property: string, colour: () -> Color3 } } = {}
 	local function paint(object: any, property: string, colour: () -> Color3)
 		table.insert(painted, { object = object, property = property, colour = colour })
@@ -159,6 +160,7 @@ function Art.table(board: Frame): () -> ()
 			return Theme.color(a):Lerp(Theme.color(b), t)
 		end
 	end
+	local parts: { { object: GuiObject, x: number, y: number, w: number, h: number } } = {}
 	local function dark(): Color3
 		return Theme.color(if Theme.name == "dark" then "bg" else "ink")
 	end
@@ -180,7 +182,9 @@ function Art.table(board: Frame): () -> ()
 		for key, value in props or {} do
 			all[key] = value
 		end
-		return Kit.new("Frame", all)
+		local made = Kit.new("Frame", all)
+		table.insert(parts, { object = made, x = x, y = y, w = w, h = h })
+		return made
 	end
 
 	local rail = block(-RAIL, -RAIL, BOARD_W, BOARD_H, 1, { Name = "Rail", Corner = 14 })
@@ -189,7 +193,7 @@ function Art.table(board: Frame): () -> ()
 	paint(cloth, "BackgroundColor3", felt)
 	-- shaded towards the ends, as under a lamp over the middle
 	local shade = Color3.new(0.87, 0.87, 0.87)
-	Kit.new("UIGradient", {
+	local lamp: UIGradient = Kit.new("UIGradient", {
 		Rotation = 90,
 		Color = ColorSequence.new({
 			ColorSequenceKeypoint.new(0, shade),
@@ -236,6 +240,13 @@ function Art.table(board: Frame): () -> ()
 	local head =
 		block(0, 149.6, Physics.WIDTH, 0.8, 3, { Name = "HeadString", BackgroundTransparency = 0.55 })
 	paint(head, "BackgroundColor3", mix("text", "good", 0.3))
+	-- Round things are placed by their middle.
+	local rounds: { { object: GuiObject, x: number, y: number, r: number } } = {}
+	for i, pocket in Physics.POCKETS do
+		local hole = board:FindFirstChild("Pocket" .. i) :: GuiObject
+		local radius = pocket.r - (if pocket.y == Physics.LENGTH / 2 then 0.7 else 0.8)
+		table.insert(rounds, { object = hole, x = pocket.x, y = pocket.y, r = radius })
+	end
 	local spot = Kit.new("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = Art.at(50, 55),
@@ -246,6 +257,7 @@ function Art.table(board: Frame): () -> ()
 		Parent = board,
 	})
 	paint(spot, "BackgroundColor3", mix("text", "good", 0.3))
+	table.insert(rounds, { object = spot, x = 50, y = 55, r = 1 })
 
 	local function repaint()
 		for _, entry in painted do
@@ -253,7 +265,20 @@ function Art.table(board: Frame): () -> ()
 		end
 	end
 	repaint()
-	return repaint
+
+	local function turn(turned: boolean)
+		for _, part in parts do
+			-- on its side, the far corner along x is the top one
+			part.object.Position = Art.at(if turned then part.x + part.w else part.x, part.y, turned)
+			part.object.Size = Art.span(part.w, part.h, turned)
+		end
+		for _, round in rounds do
+			round.object.Position = Art.at(round.x, round.y, turned)
+			round.object.Size = Art.span(round.r * 2, round.r * 2, turned)
+		end
+		lamp.Rotation = if turned then 0 else 90
+	end
+	return repaint, turn
 end
 
 return Art

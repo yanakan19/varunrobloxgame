@@ -45,7 +45,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	local root = maid:add(Kit.group({ Name = "Anagrams", Parent = ctx.parent }))
 	local play = Kit.group({ Name = "Play", Parent = root })
-	local tally = Kit.text("", 16, { Name = "Tally", FontFace = Theme.Bold, Parent = play })
+	local tally = Kit.text("", 16, { Name = "Tally", FontFace = Theme.Title, Parent = play })
 	local side = Kit.text("", if solo then 16 else 13, {
 		Name = if solo then "Points" else "Rival",
 		TextXAlignment = Enum.TextXAlignment.Right,
@@ -76,7 +76,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local verdict = Kit.text("", 17, {
 		Size = UDim2.fromScale(1, 1),
 		TextXAlignment = Enum.TextXAlignment.Center,
-		FontFace = Theme.Bold,
+		FontFace = Theme.Title,
 		Parent = chip,
 	})
 
@@ -99,23 +99,17 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	end
 
 	local tiles: { TextButton } = {}
-	local strokes: { UIStroke } = {}
 	for i = 1, COUNT do
 		tiles[i] = Kit.new("TextButton", {
 			Name = "Tile" .. i,
 			Text = string.upper(string.sub(letters, i, i)),
-			FontFace = Theme.Bold,
-			Corner = 12,
+			FontFace = Theme.Title,
+			Corner = Theme.Corner.key,
 			ZIndex = 3,
 			Theme = { BackgroundColor3 = "card", TextColor3 = "text" },
 			Parent = play,
 		})
-		strokes[i] = Kit.new("UIStroke", {
-			Thickness = 2,
-			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-			Theme = { Color = "quiet" },
-			Parent = tiles[i],
-		})
+		Kit.key(tiles[i])
 		Motion.press(tiles[i])
 	end
 
@@ -134,7 +128,6 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local up = table.find(answer, tile) ~= nil
 		local fill: Theme.Token = tone or if up then "youSoft" else "card"
 		Theme.bind(tiles[tile], { BackgroundColor3 = fill, TextColor3 = if tone then "onColor" else "text" })
-		Theme.bind(strokes[tile], { Color = tone or if up then "you" else "quiet" })
 	end
 
 	local function arrange(animate: boolean)

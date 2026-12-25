@@ -101,10 +101,11 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Name = "Cell" .. cell,
 			Position = UDim2.new(column / 3, 4, row / 3, 4),
 			Size = UDim2.new(1 / 3, -8, 1 / 3, -8),
-			Corner = 16,
-			Theme = { BackgroundColor3 = "well" },
+			Corner = Theme.Corner.key,
+			Theme = { BackgroundColor3 = "card" },
 			Parent = board,
 		})
+		Kit.key(button)
 		buttons[cell] = button
 		button.Activated:Connect(function()
 			if not mine or cells[cell] ~= 0 then
@@ -144,7 +145,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				Motion.wait(0.9)
 				if not event.last then
 					for _, button in buttons do
-						Theme.glide(button, { BackgroundColor3 = "well" })
+						Theme.glide(button, { BackgroundColor3 = "card" })
 					end
 					redraw(state.cells)
 				end

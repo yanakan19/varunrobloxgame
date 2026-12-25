@@ -21,7 +21,9 @@ local Kit = require(script.Parent.Parent.Ui.Kit)
 local Motion = require(script.Parent.Parent.Ui.Motion)
 local Sound = require(script.Parent.Parent.Ui.Sound)
 local Theme = require(script.Parent.Parent.Ui.Theme)
-local Types = require(game:GetService("ReplicatedStorage").Shared.Types)
+local Shared = game:GetService("ReplicatedStorage").Shared
+local TwentyOne = require(Shared.Games.TwentyOne.Rules)
+local Types = require(Shared.Types)
 
 local EMOJI = { "👍", "😂", "😮", "😅", "🔥", "👏" }
 local ROUND_CARD = 1.5 -- seconds
@@ -61,8 +63,9 @@ function Match.frame(size: Vector2): Spots
 	local margin = if short then 8 else 16
 	local bar = if short then 56 else 64
 	local top, bottom = bar, size.Y - margin - bar
-	-- Room kept above and below the board alike, so it stays in the middle.
-	local keep = if landscape then 16 elseif short then 44 else 48
+	-- Room for the pill above the board, clear of the bar and the board, and the
+	-- same below so the board stays in the middle.
+	local keep = if landscape then 8 elseif short then 50 else 60
 	local pill = if size.X >= 1280 then 240 else 160
 	local width = if landscape
 		then math.min(size.X - 2 * (pill + 48), 1400)
@@ -159,7 +162,7 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			Theme = { BackgroundColor3 = "card" },
 			Parent = page,
 		})
-		Kit.outline(status)
+		Kit.outline(status).Thickness = 2
 		local statusList = Kit.stack("x", 12, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center)
 		statusList.Parent = status
 		local statusPad = Kit.pad(16, 0)
@@ -375,7 +378,9 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			else
 				local centre = Layout.size().X // 2
 				status.AnchorPoint = Vector2.new(0.5, 0)
-				status.Position = UDim2.fromOffset(centre, math.max(spots.top + 4, top - 48))
+				local high = status.Size.Y.Offset
+				local least = spots.top + (spots.area.Min.Y - spots.top - high) // 2
+				status.Position = UDim2.fromOffset(centre, math.max(least, top - high - 14))
 				pill.Position = UDim2.fromOffset(centre, spots.bottom - 8)
 				resultButton.Position = UDim2.fromOffset(centre, spots.bottom - 2)
 				resultButton.Size = UDim2.fromOffset(180, 44)
@@ -417,7 +422,8 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			statusList.Padding = UDim.new(0, if tall then 8 else 12)
 			local pad = UDim.new(0, if tall then 16 else 0)
 			statusPad.PaddingTop, statusPad.PaddingBottom = pad, pad
-			status.Size = if tall then UDim2.fromOffset(spots.pill, 0) else UDim2.fromOffset(0, 36)
+			local high = if size.Y < 600 then 30 else 34
+			status.Size = if tall then UDim2.fromOffset(spots.pill, 0) else UDim2.fromOffset(0, high)
 			status.AutomaticSize = if tall then Enum.AutomaticSize.Y else Enum.AutomaticSize.X
 			track.Size = UDim2.fromOffset(if tall then spots.pill - 48 else 64, 8)
 			clock.TextSize = if tall then 40 else 20
@@ -495,6 +501,11 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 		end
 
 		local wasMine = false
+		-- 21 Race has its own clock in the view's state: both act at once.
+		local function race(): any
+			local state = session.state
+			return if session.gameId == "TwentyOne" and not ending then state else nil
+		end
 		local function says(text: string, token: Theme.Token)
 			cue.Text = text
 			cue.Visible = text ~= ""
@@ -524,7 +535,7 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				if mine and not wasMine then
 					Sound.play("turn")
 					Haptics.buzz()
-					Motion.pulse(cue, 1, 1.15)
+					Motion.pulse(cue, 1, 1.06)
 				end
 			elseif session.turn ~= 0 then
 				says(oppName .. "'s turn", "opp")
@@ -543,7 +554,9 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			act = session.act,
 			now = session.now,
 			colourBlind = settings ~= nil and settings.colourBlind == true,
-		} :: Types.ViewContext)
+			cpu = not session.online,
+			opponent = oppName,
+		} :: any)
 		local mounted = view :: Types.GameView
 		maid:add(function()
 			mounted.destroy()
@@ -627,9 +640,29 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			end
 
 			local deadline = session.deadline
+			local hand = race()
+			if hand then
+				local playing = hand.phase == "play"
+				if playing then
+					deadline = workspace:GetServerTimeNow() + hand.endsAt - now
+					says(if hand.stopped then "You stopped" else "Draw or stop", "you")
+				elseif hand.winner == 0 then
+					says("No point", "text")
+				elseif hand.winner == seat then
+					says("You win the round", "you")
+				else
+					says(oppName .. " wins the round", "opp")
+				end
+				if not playing then
+					deadline = nil
+				end
+			end
 			local running = not ending and now >= 0 and deadline ~= nil
 			local left = if deadline then math.max(0, deadline - workspace:GetServerTimeNow()) else 0
-			local whole = if session.turn ~= 0 then session.turnSeconds else rules.duration
+			local whole = if hand
+				then TwentyOne.PLAY
+				elseif session.turn ~= 0 then session.turnSeconds
+				else rules.duration
 			local time = if running then Common.clock(left) else ""
 			if clock.Text ~= time then
 				clock.Text = time
