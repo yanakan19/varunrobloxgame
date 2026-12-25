@@ -29,7 +29,16 @@ return function(t)
 		local scripts = client.ctx.playerScripts.Client
 		local Images = client:require(scripts.Ui.Images)
 		for _, sheet in
-			{ "play-cup", "play-golf", "play-pool", "play-sea", "play-goal", "play-map", "play-darts" }
+			{
+				"play-cup",
+				"play-golf",
+				"play-pool",
+				"play-sea",
+				"play-goal",
+				"play-map",
+				"play-darts",
+				"play-tanks",
+			}
 		do
 			t.eq(Images.sheets[sheet], "", sheet .. " is for the owner to upload")
 			if pictures then
@@ -236,6 +245,13 @@ return function(t)
 				t.eq(s.pictureOf(s.find("Held")) ~= "", pictures)
 				t.eq(s.find("Dartboard"):FindFirstChild("Art") ~= nil, pictures)
 				s.client:shot("real_darts_" .. tag)
+			end)
+
+			t.test("tanks " .. tag, function()
+				local s = stage(screen, "TankDuel", pictures, theme)
+				t.eq(s.find("Sky") ~= nil, pictures)
+				t.eq(s.find("Tank1"):FindFirstChild("Art") ~= nil, pictures)
+				s.client:shot("real_tanks_" .. tag)
 			end)
 
 			t.test("golf " .. tag, function()

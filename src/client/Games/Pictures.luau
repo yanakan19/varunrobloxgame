@@ -55,6 +55,12 @@ pieces.dartBoard = piece("darts", 0, 0, 800, 800)
 pieces.dartYou = piece("darts", 812, 0, 200, 200)
 pieces.dartOpp = piece("darts", 812, 204, 200, 200)
 pieces.heldYou = piece("darts", 812, 408, 100, 300)
+pieces.tankSky = piece("tanks", 0, 0, 1000, 800) -- Tank Duel (play-tanks.js)
+pieces.tankYou = piece("tanks", 0, 820, 240, 160)
+pieces.tankOpp = piece("tanks", 250, 820, 240, 160)
+pieces.tankBarrel = piece("tanks", 500, 820, 224, 48)
+pieces.tankShell = piece("tanks", 740, 820, 64, 64)
+pieces.tankPuff = piece("tanks", 820, 820, 160, 160)
 -- Sea Battle: boats bow to the right at 120 px a square, yours then theirs, and the marks.
 for n, side in { "You", "Opp" } do
 	local y = (n - 1) * 384

@@ -15,6 +15,7 @@ Images.sheets = {
 	["play-map"] = "",
 	["play-pool"] = "rbxassetid://102577867477063",
 	["play-sea"] = "",
+	["play-tanks"] = "",
 	["shapes-1"] = "", -- Country Shapes' outlines: 8 x 8 cells of 128 px (shapes.js)
 	["shapes-2"] = "",
 	["flairs-1"] = "rbxassetid://139346256787720",
@@ -51,6 +52,7 @@ Images.map = {
 	CountryShapes = { sheet = "games-3", cell = 4 },
 	Darts = { sheet = "games-3", cell = 3 },
 	HigherLower = { sheet = "games-3", cell = 5 },
+	TankDuel = { sheet = "games-3", cell = 6 },
 	Capitals = { sheet = "games-3", cell = 7 },
 	-- Plain white interface icons, tinted with ImageColor3.
 	["ui:play"] = { sheet = "games-2", cell = 5 },

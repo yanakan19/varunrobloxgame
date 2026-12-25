@@ -100,6 +100,7 @@ local GAMES = {
 	MiniGolf = { 3, 6, 9 },
 	TwentyOne = { 3, 5, 7 },
 	Darts = { 1, 3 },
+	TankDuel = { 1, 3 },
 }
 local COUNTED = {
 	Flags = true,

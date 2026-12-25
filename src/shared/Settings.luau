@@ -104,6 +104,7 @@ rounds(
 )
 rounds(5, { 3, 5, 10 }, { "MapPin", "Bowling", "Archery", "PenaltyShootout" })
 rounds(1, { 1, 3 }, { "Darts" })
+rounds(1, { 1, 3 }, { "TankDuel" })
 rounds(3, { 3, 6, 9 }, { "MiniGolf" })
 rounds(1, { 1, 3, 5 }, { "FourInARow", "FiveInARow", "Filler", "DotsAndBoxes" })
 rounds(1, { 1, 3 }, { "WordGuess", "WordHunt", "Anagrams", "WordBits", "WordCross", "ColourConnect" })

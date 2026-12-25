@@ -416,6 +416,23 @@ function drawings.Darts(root, s)
 	ring(root, 50, 50, 88, "quiet", 2 * s)
 end
 
+function drawings.TankDuel(root, s)
+	-- two tanks on their hills and a shell on its way over
+	dot(root, 22, 90, 46, "good")
+	dot(root, 78, 90, 46, "good")
+	for side, x in { 22, 78 } do
+		local token: Theme.Token = if side == 1 then "you" else "opp"
+		box(root, x + (if side == 1 then 10 else -10), 52, 20, 6, "text", 0.5, if side == 1 then -40 else 40)
+		box(root, x, 58, 18, 16, token, if side == 1 then 0.5 else 0.15)
+		box(root, x, 66, 30, 12, token, 0.4)
+		ring(root, x, 66, 8, "text", s)
+	end
+	for _, at in { { 37, 34 }, { 46, 26 }, { 56, 24 } } do
+		dot(root, at[1], at[2], 5, "quiet")
+	end
+	dot(root, 67, 28, 13, "text")
+end
+
 function drawings.Filler(root)
 	local rows: { { Theme.Token } } = {
 		{ "near", "good", "well", "opp" },

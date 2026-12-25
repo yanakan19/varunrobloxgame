@@ -364,7 +364,7 @@ local games: { Types.GameInfo } = {
 		category = "arcade",
 		blurb = "Angle, power, fire",
 		howTo = {
-			"Set your angle and power, then fire.",
+			"Drag or use the sliders to set angle and power.",
 			"Watch the wind. Shots blast holes in the hills.",
 			"Run them out of health to win.",
 		},
