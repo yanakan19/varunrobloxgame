@@ -12,6 +12,17 @@ local games: { Types.GameInfo } = {
 		howTo = { "Tap a column to drop a disc.", "Line up four in any direction to win." },
 	},
 	{
+		id = "FiveInARow",
+		name = "Five in a Row",
+		category = "board",
+		blurb = "A bigger board, line up five",
+		howTo = {
+			"Tap a point to place your stone.",
+			"Line up five in any direction to win.",
+		},
+	},
+
+	{
 		id = "TicTacToe",
 		name = "Tic-Tac-Toe",
 		category = "board",
@@ -22,6 +33,18 @@ local games: { Types.GameInfo } = {
 			"First to win three rounds takes it.",
 		},
 	},
+	{
+		id = "UltimateTicTacToe",
+		name = "Ultimate Tic-Tac-Toe",
+		category = "board",
+		blurb = "Nine boards inside one",
+		howTo = {
+			"Win three small boards in a line to win.",
+			"The square you pick decides which board they play in next.",
+			"If that board is finished, they can play anywhere.",
+		},
+	},
+
 	{
 		id = "DotsAndBoxes",
 		name = "Dots & Boxes",
@@ -82,6 +105,21 @@ local games: { Types.GameInfo } = {
 		howTo = { "Pick the country for each flag.", "Faster right answers score more.", "Ten flags." },
 	},
 	{
+		id = "CountryShapes",
+		name = "Country Shapes",
+		category = "brain",
+		blurb = "Name the outline",
+		solo = true,
+		best = "high",
+		unit = "points",
+		howTo = {
+			"Pick the country for each outline.",
+			"Faster right answers score more.",
+			"Ten countries.",
+		},
+	},
+
+	{
 		id = "CupPong",
 		name = "Cup Pong",
 		category = "arcade",
@@ -133,6 +171,127 @@ local games: { Types.GameInfo } = {
 		},
 	},
 	{
+		id = "StackUp",
+		name = "Stack Up",
+		category = "arcade",
+		blurb = "Build the tallest tower",
+		solo = true,
+		best = "high",
+		unit = "blocks",
+		howTo = {
+			"Tap to drop the sliding block.",
+			"Anything hanging over the edge is cut off.",
+			"Miss completely and your tower is finished.",
+		},
+	},
+	{
+		id = "BlockTower",
+		name = "Block Tower",
+		category = "arcade",
+		blurb = "Pull one out, put it on top",
+		howTo = {
+			"Take turns sliding a block out of the tower.",
+			"Go gently: rough pulls make it lean.",
+			"Whoever brings it down loses.",
+		},
+	},
+	{
+		id = "Archery",
+		name = "Archery",
+		category = "arcade",
+		blurb = "Mind the wind",
+		solo = true,
+		best = "high",
+		unit = "points",
+		howTo = {
+			"Drag to aim, and let go to shoot.",
+			"The wind pushes your arrow sideways.",
+			"Most points after nine arrows wins.",
+		},
+	},
+	{
+		id = "Darts",
+		name = "Darts",
+		category = "arcade",
+		blurb = "Race from 301 to zero",
+		howTo = {
+			"Three darts a turn.",
+			"Everything you score comes off your 301.",
+			"Land on exactly zero to win.",
+		},
+	},
+	{
+		id = "Bowling",
+		name = "Bowling",
+		category = "arcade",
+		blurb = "Five frames, all at once",
+		solo = true,
+		best = "high",
+		unit = "points",
+		howTo = {
+			"Set your spot and aim, then flick to bowl.",
+			"Two balls a frame. Strikes and spares earn extra.",
+			"Highest score after five frames wins.",
+		},
+	},
+	{
+		id = "PenaltyShootout",
+		name = "Penalty Shootout",
+		category = "arcade",
+		blurb = "Shoot, then save",
+		howTo = {
+			"Shooting: swipe to place the ball.",
+			"Saving: pick where to dive.",
+			"Best of five kicks each, then sudden death.",
+		},
+	},
+	{
+		id = "TankDuel",
+		name = "Tank Duel",
+		category = "arcade",
+		blurb = "Angle, power, fire",
+		howTo = {
+			"Set your angle and power, then fire.",
+			"Watch the wind. Shots blast holes in the hills.",
+			"Run them out of health to win.",
+		},
+	},
+	{
+		id = "Shuffleboard",
+		name = "Shuffleboard",
+		category = "arcade",
+		blurb = "Slide closest to the end",
+		howTo = {
+			"Flick your pucks up the table.",
+			"Farther zones score more. Off the end scores nothing.",
+			"Knock their pucks away.",
+		},
+	},
+	{
+		id = "Knockout",
+		name = "Knockout",
+		category = "arcade",
+		blurb = "Push them off the edge",
+		howTo = {
+			"You both aim your pucks, then they all go at once.",
+			"Knock theirs off the platform and stay on yourself.",
+			"The platform shrinks every round.",
+		},
+	},
+	{
+		id = "ReactionDuel",
+		name = "Reaction Duel",
+		category = "arcade",
+		blurb = "Tap when it turns green",
+		best = "low",
+		unit = "ms",
+		howTo = {
+			"Wait for green, then tap as fast as you can.",
+			"Tap too early and you lose the round.",
+			"First to three rounds wins.",
+		},
+	},
+	{
 		id = "Filler",
 		name = "Filler",
 		category = "board",
@@ -171,6 +330,35 @@ local games: { Types.GameInfo } = {
 		unit = "points",
 		howTo = { "Make words from the six letters.", "Longer words score far more." },
 	},
+	{
+		id = "WordBits",
+		name = "Word Bits",
+		category = "brain",
+		blurb = "Slide pieces into words",
+		solo = true,
+		best = "high",
+		unit = "points",
+		howTo = {
+			"Drag the pieces together to spell words, across or down.",
+			"Pieces stay the way they are: they do not turn.",
+			"Longer words score far more.",
+		},
+	},
+	{
+		id = "NameThemAll",
+		name = "Name Them All",
+		category = "brain",
+		blurb = "List as many as you can",
+		solo = true,
+		best = "high",
+		unit = "answers",
+		howTo = {
+			"You both get the same category.",
+			"Type as many answers as you can in 60 seconds.",
+			"Small spelling mistakes are fine.",
+		},
+	},
+
 	{
 		id = "TwentyOne",
 		name = "21 Race",
