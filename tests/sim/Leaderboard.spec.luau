@@ -243,6 +243,16 @@ return function(t)
 		a:ok("Settings", { leaderboards = true })
 		world:advance(70)
 		t.eq(#ask(d, "all", "week").rows, 4)
+
+		-- Flipping it back and forth ends as the last choice says.
+		for _ = 1, 4 do
+			a:ok("Settings", { leaderboards = false })
+			a:ok("Settings", { leaderboards = true })
+		end
+		a:ok("Settings", { leaderboards = false })
+		world:advance(130)
+		t.eq(#ask(d, "all", "week").rows, 3)
+		t.eq(#ask(d, "all", "all").rows, 3)
 	end)
 
 	t.test("CPU games never count, and bad requests are refused", function()

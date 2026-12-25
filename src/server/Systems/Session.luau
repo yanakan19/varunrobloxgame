@@ -25,6 +25,10 @@ local PROFILE_WAIT = 8
 local ARRIVAL_WAIT = 1
 local CPU_MIN_SECONDS = 5
 local CPU_GAP = 5
+local BOARD_GAP = 60 -- seconds between leaving and joining the leaderboards again
+local PUBLISH_SETTLES = 60
+local boardChange: { [number]: thread } = {}
+local boardChanged: { [number]: number } = {}
 local MAX_VALUE = 100000 -- far above any real score
 local MAX_FAVOURITES = 60
 
@@ -68,6 +72,9 @@ local function removing(player: Player)
 	Matchmaking.leave(userId)
 	Invites.forget(userId)
 	Leaderboards.forget(userId)
+	if not boardChange[userId] then
+		boardChanged[userId] = nil
+	end
 	Rooms.disconnect(userId)
 	Profiles.release(userId)
 end
@@ -105,6 +112,30 @@ local function bootstrap(player: Player): (any, string?)
 		task.delay(0.2, Matches.resume, userId)
 	end
 	return reply
+end
+
+-- Puts them on the leaderboards or takes them off, as their setting says. The first
+-- change is immediate; flipping it back and forth costs one round of writes a minute.
+local function showOnBoards(player: Player, data: Profiles.Data)
+	local userId = player.UserId
+	if boardChange[userId] then
+		return -- the one that is waiting reads the setting when it runs
+	end
+	local wait = math.max(0, (boardChanged[userId] or -math.huge) + BOARD_GAP - os.clock())
+	local function apply()
+		boardChange[userId] = nil
+		boardChanged[userId] = os.clock()
+		if data.settings.leaderboards then
+			Leaderboards.publish(userId, data)
+		else
+			Leaderboards.remove(userId, data)
+		end
+	end
+	if wait <= 0 then
+		apply()
+	else
+		boardChange[userId] = task.delay(wait, apply)
+	end
 end
 
 -- The number a client says it earned, or false if it could not be real.
@@ -232,11 +263,7 @@ function Session.init()
 		local shown = data.settings.leaderboards
 		Profiles.changeSettings(userId, change)
 		if Profiles.loaded(userId) and data.settings.leaderboards ~= shown then
-			if shown then
-				Leaderboards.remove(userId, data)
-			else
-				Leaderboards.publish(userId, data)
-			end
+			showOnBoards(player, data)
 		end
 		return nil
 	end)
@@ -285,8 +312,14 @@ function Session.init()
 			Leaderboards.summary(userId, data)
 		else
 			-- Once: what an older save already had.
-			data.published = true
 			Leaderboards.publish(userId, data)
+			-- Marked only once the writes have had time to go out, so a server that
+			-- closes first leaves it for their next visit.
+			task.delay(PUBLISH_SETTLES, function()
+				if Profiles.data(userId) == data then
+					data.published = true
+				end
+			end)
 		end
 	end)
 end

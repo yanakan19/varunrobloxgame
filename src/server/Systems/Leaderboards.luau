@@ -388,13 +388,20 @@ local function valueIn(summary: Summary, board: string, period: Period): number?
 	return if summary.week == Leaderboards.week() then (summary.thisWeek or {})[board] else nil
 end
 
+local MAX_CHECKS = 400 -- friend checks per player and visit
+
 -- Which of `ids` really are their friends. Asked once a visit.
 local function checked(player: Player, ids: { number }): { number }
 	local known = friends[player.UserId] or {}
 	friends[player.UserId] = known
 	local unknown = {}
+	local asked = 0
+	for _ in known do
+		asked += 1
+	end
 	for _, userId in ids do
-		if known[userId] == nil then
+		if known[userId] == nil and asked < MAX_CHECKS then
+			asked += 1
 			table.insert(unknown, userId)
 		end
 	end

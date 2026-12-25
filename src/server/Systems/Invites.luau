@@ -136,8 +136,9 @@ local function receive(userId: number, item: Received)
 		return
 	end
 	-- Who they let invite them. The room code still works for anyone.
+	-- Until their choice has loaded, nobody.
 	local data = Profiles.data(userId)
-	local who = if data then data.settings.invites else "everyone"
+	local who = if data and Profiles.loaded(userId) then data.settings.invites else "nobody"
 	local player = Net.player(userId)
 	if who == "friends" and player then
 		local ok, friend = Cloud.try("friend check", function()
