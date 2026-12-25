@@ -45,29 +45,43 @@ function Search.open(app: any, gameIds: { string }, since: number): Search
 		local elapsed = Common.centered("0:00", 20, "quiet", { LayoutOrder = 3, Parent = column })
 		local names = {}
 		for _, id in gameIds do
-			table.insert(names, Games.name(id))
+			local name = Games.name(Games.base(id))
+			-- Both ways of playing one game read as that game.
+			if #gameIds > 1 and not table.find(names, name) then
+				table.insert(names, name)
+			elseif #gameIds == 1 then
+				table.insert(names, Games.name(id))
+			end
 		end
 		local all = #gameIds > 1 and #gameIds == #Games.available()
 		local listed = if all then "Any game" else table.concat(names, ", ")
 		Common.centered(listed, 16, "quiet", { LayoutOrder = 4, Parent = column })
 
+		local solo = Games.solo(gameIds[1])
+		local canWait = solo or Games.hasCpu(gameIds[1])
+
 		local offer = Common.card({ LayoutOrder = 5, Visible = false, Parent = column }, {
 			Kit.stack("y", 8),
 			Kit.pad(16),
 		})
-		Common.centered("Nobody yet. Play the CPU instead?", 16, nil, { LayoutOrder = 1, Parent = offer })
-		Common.button("Play the CPU", "soft", function()
+		Common.centered(
+			if solo then "Nobody yet. Practise instead?" else "Nobody yet. Play the CPU instead?",
+			16,
+			nil,
+			{ LayoutOrder = 1, Parent = offer }
+		)
+		Common.button(if solo then "Practice" else "Play the CPU", "soft", function()
 			app.cancelQueue()
 			app.playCpu(gameIds[1], "medium")
 		end, { Name = "PlayCpuInstead", LayoutOrder = 2, Parent = offer })
 
-		if Games.hasCpu(gameIds[1]) then
+		if canWait then
 			local function warm()
 				app.playCpu(gameIds[1], "medium", "queue")
 			end
 			screen.primary = warm
 			Common.button(
-				"Warm up against the CPU",
+				if solo then "Warm up with practice" else "Warm up against the CPU",
 				"primary",
 				warm,
 				{ Name = "Warmup", LayoutOrder = 6, Parent = column }
@@ -82,7 +96,7 @@ function Search.open(app: any, gameIds: { string }, since: number): Search
 			if elapsed.Text ~= text then
 				elapsed.Text = text
 			end
-			if waited >= OFFER_AFTER and not offer.Visible and Games.hasCpu(gameIds[1]) then
+			if waited >= OFFER_AFTER and not offer.Visible and canWait then
 				offer.Visible = true
 				Motion.pop(offer, 0.9)
 			end

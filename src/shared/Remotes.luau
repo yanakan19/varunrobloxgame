@@ -19,7 +19,7 @@ export type Op =
 	| "QueueJoin" -- {gameIds: {string}} -> nil
 	| "QueueLeave" -- {} -> nil
 	| "React" -- {emoji: number 1..6} -> nil
-	| "CpuResult" -- {gameId, level, outcome, seconds, score?} -> {xp: XpGain, best: Best?}
+	| "CpuResult" -- {gameId, level, outcome, seconds, score?, value: number?} -> {xp: XpGain, best: Best?}
 	| "PracticeResult" -- {gameId, seconds, value: number?} -> {xp: XpGain, best: Best?}
 
 export type PushKind =

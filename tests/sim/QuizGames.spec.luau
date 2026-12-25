@@ -4,7 +4,7 @@ local LATENCY = 0.1
 
 return function(t)
 	-- Plays the engine's part for one view.
-	local function mount(game: string, viewport, size, seed: number)
+	local function mount(game: string, viewport, size, seed: number, options: any?)
 		local world = t.World.new()
 		local server = world:startServer()
 		local client = server:join({ UserId = 1, Name = "Alice", viewport = viewport })
@@ -16,7 +16,7 @@ return function(t)
 		local View = client:require(scripts .. "Games." .. game .. "View")
 
 		local m = { world = world, client = client, Rules = Rules, Theme = Theme, sent = {}, refused = 0 }
-		m.state = Rules.new(seed, 1)
+		m.state = Rules.new(seed, 1, options)
 		local start = world:now()
 		local function now()
 			return world:now() - start
@@ -371,4 +371,59 @@ return function(t)
 			client:shot("flagsheet" .. sheet)
 		end
 	end)
+
+	for _, case in
+		{
+			{ name = "phone", viewport = PHONE, area = PHONE_AREA },
+			{ name = "desktop", viewport = DESKTOP, area = DESKTOP_AREA },
+		}
+	do
+		t.test("math battle practice on " .. case.name, function()
+			local m = mount("MathBattle", case.viewport, case.area, 3, { solo = true })
+			t.eq(m.find("Rope"), nil)
+			m.client:shot(`solo_math_{case.name}_start`)
+			for _ = 1, 6 do
+				typeAnswer(m, answerOf(m), "tap")
+				m.run(0.4)
+			end
+			t.eq(m.find("Score").Text, "6")
+			t.eq(m.find("Streak").Text, "6")
+			m.client:shot(`solo_math_{case.name}_run_dark`)
+			m.theme("light")
+			m.client:shot(`solo_math_{case.name}_run_light`)
+			typeAnswer(m, if answerOf(m) == 1 then 2 else 1, "key")
+			m.client:key(Enum.KeyCode.KeypadEnter)
+			m.run(0.3)
+			t.eq(m.find("Score").Text, "5")
+			t.eq(m.find("Streak").Text, "0")
+			m.client:shot(`solo_math_{case.name}_wrong`)
+			t.eq(m.refused, 0)
+		end)
+
+		t.test("flags practice on " .. case.name, function()
+			local m = mount("Flags", case.viewport, case.area, 7, { solo = true })
+			t.eq(m.find("OpponentMarker"), nil)
+			m.client:shot(`solo_flags_{case.name}_start`)
+			m.client:key(Enum.KeyCode[({ "One", "Two", "Three", "Four" })[m.state.rounds[1].answer]])
+			m.run(0.5)
+			t.eq(m.state.phase, "reveal")
+			t.eq(m.find("OpponentChoice"), nil)
+			m.client:shot(`solo_flags_{case.name}_reveal`)
+			m.run(1.5)
+			local keypad = { "KeypadOne", "KeypadTwo", "KeypadThree", "KeypadFour" }
+			m.client:key(Enum.KeyCode[keypad[m.state.rounds[2].answer]])
+			m.run(0.5)
+			t.ok(m.client:findText("2 in a row"))
+			m.theme("light")
+			m.client:shot(`solo_flags_{case.name}_streak_light`)
+			m.run(1.5)
+			for _ = 3, 10 do
+				m.tap("Choice" .. m.state.rounds[m.state.round].answer)
+				m.run(2.2)
+			end
+			t.ok(m.state.done, "did not finish")
+			t.eq(m.refused, 0)
+			m.client:shot(`solo_flags_{case.name}_end`)
+		end)
+	end
 end

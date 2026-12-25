@@ -22,6 +22,7 @@ local RATES: { [string]: { number } } = {
 	QueueJoin = { 2, 5 },
 	React = { 1, 3 },
 	CpuResult = { 1, 3 },
+	PracticeResult = { 1, 3 },
 	Act = { 30, 40 },
 }
 

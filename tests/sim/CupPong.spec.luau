@@ -6,7 +6,7 @@ local SMALL = { viewport = Vector2.new(360, 640), area = Vector2.new(328, 400) }
 local PC = { viewport = Vector2.new(1280, 800), area = Vector2.new(640, 640) }
 
 return function(t)
-	local function stage(screen, seat, first, theme)
+	local function stage(screen, seat, first, theme, mode)
 		local world = t.World.new()
 		local server = world:startServer()
 		local client = server:join({ UserId = 7, Name = "Tester", viewport = screen.viewport })
@@ -17,7 +17,7 @@ return function(t)
 		local scripts = client.ctx.playerScripts.Client
 		local Rules = client:require(shared.Games.CupPong.Rules)
 		local Physics = client:require(shared.Games.CupPong.Physics)
-		local View = client:require(scripts.Games.CupPongView)
+		local View = client:require(scripts.Games[if mode == "aim" then "CupPongAimView" else "CupPongView"])
 		local Theme = client:require(scripts.Ui.Theme)
 
 		local s = { world = world, client = client, Rules = Rules, Physics = Physics, sent = {} }
@@ -345,6 +345,201 @@ return function(t)
 		end
 		s.wait(1.5)
 		s.client:shot("cuppong_pc_after_light")
+	end)
+
+	-- Aim mode ----------------------------------------------------------------
+
+	local SWEEP = 1.1
+
+	local function press(s, from, to, seconds)
+		s.client:drag({ from, to or from }, seconds or 0.05)
+	end
+
+	local function aimOf(s, index)
+		local cup = s.state.racks[3 - 1][index]
+		return s.Physics.flickAt(cup.x, cup.y)
+	end
+
+	-- Drags sideways until the aim is `x`, then lets go to lock it.
+	local function drag(s, x)
+		local from = s.centre(s.find("Ball"))
+		local current = s.aim or 0
+		local way = if x > current then 1 else -1
+		-- the first pixels of a drag only tell it apart from a tap
+		local reach = (x - current) / 1.4 * s.area.AbsoluteSize.X
+		s.client:drag({ from, from + Vector2.new(way * 10, 0), from + Vector2.new(way * 10 + reach, 0) }, 0.2)
+		s.aim = x
+	end
+
+	-- Taps when the marker should be at `power` on its first run up.
+	local function stopAt(s, power)
+		local from = s.centre(s.find("Ball"))
+		local marker = s.find("Marker")
+		local bar = s.find("PowerBar")
+		for _ = 1, 600 do
+			local at = 1 - marker.Position.Y.Scale
+			if at >= power - 0.008 and at <= power + 0.03 then
+				break
+			end
+			s.wait(1 / 120)
+		end
+		t.ok(bar.Visible)
+		press(s, from, from, 0.02)
+	end
+
+	t.test("aim: drag to aim, stop the bar, re-aim, keys, timeout", function()
+		local s = stage(PHONE, 1, 1, "light", "aim")
+		local zone = s.find("AimZone")
+		t.ok(zone and zone.AbsoluteSize.Y >= 400, "no aim zone")
+		t.ok(not s.find("PowerBar"), "bar before aiming")
+		t.ok(s.find("Aim4"), "no aim guide")
+		t.eq(s.find("Hint").Text, "Drag left or right to aim")
+		s.client:shot("cuppong_aim_phone_start_light")
+		s.theme("dark")
+		s.client:shot("cuppong_aim_phone_start_dark")
+
+		local straight = s.find("Aim7").AbsolutePosition.X
+		local from = s.centre(s.find("Ball"))
+		s.client:run(function()
+			s.globals.task.delay(0.6, function()
+				s.client:shot("cuppong_aim_phone_aiming")
+			end)
+		end)
+		s.client:drag({ from, from + Vector2.new(10, 0), from + Vector2.new(70, 0) }, 0.8)
+		t.ok(s.find("Aim7").AbsolutePosition.X > straight + 10, "guide did not swing")
+		t.ok(s.find("PowerBar"), "letting go did not start the bar")
+		t.eq(#s.sent, 0)
+		inside(s, s.find("PowerBar"))
+		inside(s, s.find("Marker"))
+		inside(s, s.find("PowerLabel"))
+		s.wait(0.3)
+		local low = 1 - s.find("Marker").Position.Y.Scale
+		s.wait(0.3)
+		t.ok(1 - s.find("Marker").Position.Y.Scale > low + 0.2, "bar not moving")
+		s.client:shot("cuppong_aim_phone_power_dark")
+
+		-- dragging again cancels the bar and re-aims
+		s.client:run(function()
+			s.globals.task.delay(0.4, function()
+				t.ok(not s.find("PowerBar"), "bar kept running while re-aiming")
+			end)
+		end)
+		s.client:drag({ from, from + Vector2.new(-10, 0), from + Vector2.new(-80, 0) }, 0.6)
+		t.ok(s.find("PowerBar"), "bar should restart")
+		t.ok(s.find("Aim7").AbsolutePosition.X < straight + 1)
+		t.eq(#s.sent, 0)
+
+		-- a tap stops it where it is
+		s.wait(0.55)
+		press(s, from)
+		t.eq(#s.sent, 1)
+		t.ok(math.abs(s.sent[1].y - 0.55 / SWEEP) < 0.08, "power " .. s.sent[1].y)
+		t.ok(not s.find("PowerBar"))
+		s.wait(0.4)
+		s.client:shot("cuppong_aim_phone_flight")
+		s.wait(2.5)
+
+		-- a measured throw goes in
+		s.aim = s.sent[1].x
+		local x, y = aimOf(s, 6)
+		local before = s.cups(2)
+		drag(s, x)
+		stopAt(s, y)
+		t.eq(#s.sent, 2)
+		t.near(s.sent[2].x, x, 0.03)
+		t.near(s.sent[2].y, y, 0.05)
+		s.wait(0.9)
+		s.client:shot("cuppong_aim_phone_hit")
+		s.wait(2.5)
+		t.ok(s.cups(2) <= before)
+
+		-- their turn: no guide, no bar, presses do nothing
+		if s.state.turn == 1 then
+			s.state.turn = 2
+			s.state.thrown = 0
+			s.push({})
+			s.wait(0.3)
+		end
+		t.ok(not s.find("Aim4") and not s.find("PowerBar"))
+		local sent = #s.sent
+		press(s, from)
+		s.client:key(s.globals.Enum.KeyCode.Space)
+		s.wait(0.2)
+		t.eq(#s.sent, sent)
+		s.act(2, MISS)
+		s.wait(3)
+		s.act(2, MISS)
+		s.wait(3)
+
+		-- the clock runs out with the bar running
+		press(s, from)
+		t.ok(s.find("PowerBar"))
+		s.act(1, s.Rules.timeout(s.state, 1))
+		s.wait(3)
+		t.eq(s.find("Left").Text, "1 throw left")
+
+		s.push({ { kind = "resync" } })
+		s.wait(0.3)
+		t.ok(not s.find("PowerBar"))
+		s.client:run(s.view.destroy)
+		t.eq(#s.area:GetChildren(), 0)
+	end)
+
+	t.test("aim: keyboard on a PC", function()
+		local s = stage(PC, 1, 1, "dark", "aim")
+		s.client:shot("cuppong_aim_pc_start_dark")
+		local straight = s.find("Aim7").AbsolutePosition.X
+		for _ = 1, 4 do
+			s.client:key(s.globals.Enum.KeyCode.Right)
+		end
+		t.ok(s.find("Aim7").AbsolutePosition.X > straight)
+		s.client:key(s.globals.Enum.KeyCode.Left)
+		s.client:key(s.globals.Enum.KeyCode.Space)
+		t.ok(s.find("PowerBar"))
+		s.wait(0.5)
+		s.client:shot("cuppong_aim_pc_power")
+		s.client:key(s.globals.Enum.KeyCode.Space)
+		t.eq(#s.sent, 1)
+		t.near(s.sent[1].x, 0.075, 0.001)
+		s.wait(3)
+		s.theme("light")
+		s.client:key(s.globals.Enum.KeyCode.Space)
+		s.wait(0.4)
+		s.client:shot("cuppong_aim_pc_power_light")
+		inside(s, s.find("PowerBar"))
+	end)
+
+	t.test("aim: small phone", function()
+		local s = stage(SMALL, 2, 2, "light", "aim")
+		local from = s.centre(s.find("Ball"))
+		press(s, from)
+		s.wait(0.4)
+		inside(s, s.find("PowerBar"))
+		s.client:shot("cuppong_aim_small_power")
+	end)
+
+	t.test("aim: the bar runs up and down, and a hit sinks the cup", function()
+		local s = stage(PHONE, 1, 1, "dark", "aim")
+		local from = s.centre(s.find("Ball"))
+		press(s, from)
+		local at = {}
+		for i = 1, 5 do
+			s.wait(SWEEP / 2)
+			at[i] = 1 - s.find("Marker").Position.Y.Scale
+		end
+		t.ok(at[1] > 0.3 and at[1] < 0.7 and at[2] > 0.95 and at[4] < 0.05, "not a sweep")
+		press(s, from)
+		s.wait(3)
+		press(s, from)
+		local _, y = aimOf(s, 9)
+		-- wait for the marker to come up past the row, then stop it
+		s.wait(0.05)
+		stopAt(s, y)
+		local cups = s.cups(2)
+		s.wait(1.75)
+		s.client:shot("cuppong_aim_phone_sinking")
+		s.wait(2)
+		t.eq(s.cups(2), cups - 1, "a throw down the middle missed")
 	end)
 
 	t.test("resizing mid-flight keeps everything in place", function()

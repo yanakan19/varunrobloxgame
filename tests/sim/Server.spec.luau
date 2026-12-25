@@ -212,7 +212,7 @@ return function(t)
 		local profile = b:ok("Profile", { userId = 101 })
 		t.eq(profile.xp, 55)
 		t.eq(profile.games.TicTacToe.w, 1)
-		t.eq(profile.games.TicTacToe.best, 3)
+		t.eq(profile.games.TicTacToe.best, nil, "a streak game keeps no score")
 		t.eq(profile.games.TicTacToe.bestStreak, 1)
 		t.eq(profile.history[1].opponentId, 202)
 		t.eq(profile.history[1].score, { 3, 0 })
@@ -861,8 +861,9 @@ return function(t)
 		local server = world:startServer()
 		local a = join(server, 101, "Ann")
 		local good = { gameId = "TicTacToe", level = "hard", outcome = "win", seconds = 30, score = { 3, 1 } }
-		local xp = a:ok("CpuResult", good)
-		t.eq(xp.gained, 5)
+		local reply = a:ok("CpuResult", good)
+		t.eq(reply.xp.gained, 5)
+		t.eq(reply.best, { kind = "streak", value = 1, today = 1, all = 1 })
 		t.eq(a:call("CpuResult", good).ok, false, "one per five seconds")
 		for _, bad in
 			{
@@ -889,6 +890,214 @@ return function(t)
 		t.eq(profile.games, {})
 		t.eq(profile.history[1].opponentId, 0)
 		t.eq(profile.history[1].level, "hard")
+		-- Nobody else sees any of it.
+		local b = join(server, 202, "Bob")
+		local seen = b:ok("Profile", { userId = 101 })
+		t.eq(seen.cpu, {})
+		t.eq(seen.history, {})
+		t.eq(seen.marks, {})
+	end)
+
+	---------------------------------------------------------------- practice and bests
+	-- Runs on a clock the test can push into another day.
+	local function calendar(world)
+		local shift, real = 0, world.epoch
+		world.epoch = function(self)
+			return real(self) + shift
+		end
+		return function()
+			shift += 86400
+		end
+	end
+
+	t.test("practice: kept for its owner only, across days", function()
+		local world = boot()
+		local tomorrow = calendar(world)
+		local server = world:startServer()
+		local a, b = pair(world, server)
+		local function practice(value, gameId)
+			world:advance(5.1, { dt = 0.5 })
+			return a:ok("PracticeResult", { gameId = gameId or "WordHunt", seconds = 80, value = value })
+		end
+		local first = practice(120)
+		t.eq(first.xp.gained, 5)
+		t.eq(first.best, { kind = "score", value = 120, today = 120, all = 120 })
+		t.eq(practice(90).best, { kind = "score", value = 90, today = 120, all = 120 })
+		t.eq(practice(150).best.fresh, "all")
+		tomorrow()
+		t.eq(practice(100).best, { kind = "score", value = 100, today = 100, all = 150 })
+		t.eq(practice(110).best.fresh, "today")
+		t.eq(practice(nil, "WordGuess").best, { kind = "score" })
+		t.eq(practice(4, "WordGuess").best, { kind = "score", value = 4, today = 4, all = 4 })
+		t.eq(practice(3, "WordGuess").best.fresh, "all", "fewer guesses is better")
+
+		local own = a:ok("Profile", { userId = 101 })
+		t.eq(own.marks["WordHunt/practice"].all, 150)
+		t.eq(own.history, {})
+		t.eq(own.games, {})
+		t.eq(own.played, 0)
+		local seen = b:ok("Profile", { userId = 101 })
+		t.eq(seen.marks, {})
+		t.eq(seen.games, {})
+	end)
+
+	t.test("faked practice reports are refused", function()
+		local world = boot()
+		local server = world:startServer()
+		local a = join(server, 101, "Ann")
+		local function good()
+			return { gameId = "WordHunt", seconds = 80, value = 10 }
+		end
+		for field, values in
+			{
+				gameId = { "Nope", "TicTacToe", "CupPong", 5, false },
+				seconds = { 1, 0 / 0, math.huge, "80", 1e9 },
+				value = { -1, 0 / 0, math.huge, 1e12, "10", {} },
+			}
+		do
+			for _, value in values do
+				world:advance(1.1, { dt = 0.5 })
+				local payload = good()
+				payload[field] = value
+				t.eq(a:call("PracticeResult", payload).ok, false, field)
+			end
+		end
+		world:advance(2)
+		t.eq(a:call("PracticeResult", { gameId = "WordGuess", seconds = 30, value = 0 }).ok, false)
+		t.eq(a:ok("Profile", { userId = 101 }).xp, 0)
+		world:advance(2)
+		a:ok("PracticeResult", good())
+		world:advance(1.1)
+		t.eq(a:call("PracticeResult", good()).ok, false, "one per five seconds")
+		for _ = 1, 25 do
+			world:advance(5.1, { dt = 0.5 })
+			a:ok("PracticeResult", good())
+		end
+		t.eq(a:ok("Profile", { userId = 101 }).xp, 100, "shares the CPU's daily cap")
+	end)
+
+	t.test("matches send each seat its best; a draw keeps the streak", function()
+		local world = boot()
+		-- A score game whose numbers the test chooses, by seat.
+		local files = table.clone(world.files)
+		files["shared/Games/MathBattle/Rules.luau"] = {
+			path = "shared/Games/MathBattle/Rules.luau",
+			source = [[
+local storage = game:GetService("ReplicatedStorage")
+local Rules = { duration = 6 }
+function Rules.new() return { done = false } end
+function Rules.turn() return 0 end
+function Rules.validate() return false end
+function Rules.apply() return {} end
+function Rules.finish(state) state.done = true return {} end
+function Rules.result(state)
+	if state.done then return { winner = storage:GetAttribute("Winner"), reason = "points" } end
+	return nil
+end
+function Rules.best(_, seat) return storage:GetAttribute("Value" .. seat) end
+function Rules.view() return {} end
+return Rules
+]],
+		}
+		world.files = files
+		local server = world:startServer()
+		local a, b = pair(world, server)
+		local function choose(winner, one, two)
+			server:run(function()
+				local storage = game:GetService("ReplicatedStorage")
+				storage:SetAttribute("Winner", winner)
+				storage:SetAttribute("Value1", one)
+				storage:SetAttribute("Value2", two)
+			end)
+		end
+		local function round(winner, one, two)
+			choose(winner, one, two)
+			a:clear()
+			b:clear()
+			a:ok("Rematch")
+			b:ok("Rematch")
+			world:advance(11)
+			return a:last("end").best, b:last("end").best
+		end
+		choose(1, 30, 20)
+		local room = a:ok("RoomCreate", { gameId = "MathBattle" })
+		b:ok("RoomJoin", { code = room.code })
+		world:advance(11)
+		t.eq(a:last("end").best, { kind = "score", value = 30, today = 30, all = 30 })
+		t.eq(b:last("end").best.value, 20)
+		local one, two = round(1, 25, 45)
+		t.eq(one, { kind = "score", value = 25, today = 30, all = 30 })
+		t.eq(two.fresh, "all")
+		local seen = b:ok("Profile", { userId = 101 })
+		t.eq(seen.games.MathBattle.best, 30)
+		t.eq(seen.marks.MathBattle.all, 30, "results against people are shown")
+
+		-- Streaks, on a game that keeps no score.
+		a:ok("RoomGame", { gameId = "TicTacToe" })
+		b:ok("Rematch")
+		world:advance(20)
+		local endA = play(world, a, b)
+		t.eq(endA.best, { kind = "streak", value = 1, today = 1, all = 1 })
+		t.eq(b:last("end").best, { kind = "streak", value = 0 })
+		-- A drawn score match leaves the streak alone.
+		a:ok("RoomGame", { gameId = "MathBattle" })
+		b:ok("Rematch")
+		world:advance(11)
+		local function running()
+			return a:ok("Profile", { userId = 101 }).games.MathBattle.streak
+		end
+		local before = running()
+		t.ok(before > 0)
+		round(0, 1, 1)
+		t.eq(running(), before)
+		round(1, 1, 1)
+		t.eq(running(), before + 1)
+		round(2, 1, 1)
+		t.eq(running(), 0)
+
+		-- An abandoned match earns no number.
+		choose(1, 999, 999)
+		a:clear()
+		b:clear()
+		a:ok("Rematch")
+		b:ok("Rematch")
+		world:advance(4)
+		b:ok("RoomLeave")
+		world:advance(1)
+		t.eq(a:last("end").best.value, nil)
+		t.eq(a:ok("Profile", { userId = 101 }).games.MathBattle.best, 30)
+	end)
+
+	t.test("saves from before bests still work", function()
+		local world = boot()
+		local server = world:startServer()
+		local store = server:require("ServerScriptService.Server.Packages.ProfileStore").New("Players1")
+		local function record(best)
+			return { w = 2, l = 0, d = 0, streak = 2, bestStreak = 4, best = best }
+		end
+		server:run(function()
+			local session = store:StartSessionAsync("101")
+			session.Data.version = 1
+			session.Data.name = "Ann"
+			session.Data.xp = 10
+			session.Data.played = 6
+			session.Data.total = { w = 6, l = 0, d = 0 }
+			session.Data.games = { WordHunt = record(40), TicTacToe = record(3), WordGuess = record(9) }
+			session.Data.marks = nil
+			session:EndSession()
+		end)
+		world:advance(5)
+		local a = join(server, 101, "Ann")
+		local games = a.boot.profile.games
+		t.eq(games.WordHunt.best, 40)
+		t.eq(games.TicTacToe.best, nil)
+		t.eq(games.WordGuess.best, nil, "a top score is no fewest-guesses best")
+		t.eq(games.TicTacToe.bestStreak, 4)
+		local reply = a:ok("PracticeResult", { gameId = "WordHunt", seconds = 80, value = 30 })
+		t.eq(reply.best, { kind = "score", value = 30, today = 30, all = 40 })
+		world:advance(2)
+		local cpu = a:ok("CpuResult", { gameId = "TicTacToe", level = "easy", outcome = "loss", seconds = 9 })
+		t.eq(cpu.best, { kind = "streak", value = 0 })
 	end)
 
 	---------------------------------------------------------------- hostile input
@@ -934,10 +1143,23 @@ return function(t)
 			"QueueLeave",
 			"React",
 			"CpuResult",
+			"PracticeResult",
 			"Nope",
 		}
-		local fields =
-			{ "gameId", "userId", "code", "id", "accept", "emoji", "gameIds", "theme", "level", "outcome" }
+		local fields = {
+			"gameId",
+			"userId",
+			"code",
+			"id",
+			"accept",
+			"emoji",
+			"gameIds",
+			"theme",
+			"level",
+			"outcome",
+			"value",
+			"seconds",
+		}
 		local remotes = a:attach()
 		local function fire()
 			for _, op in ops do

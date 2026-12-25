@@ -22,8 +22,14 @@ function Games.has(id: string): boolean
 		and views:FindFirstChild(id .. "View") ~= nil
 end
 
+-- Played alone to practise; it has no computer opponent.
+function Games.solo(id: string): boolean
+	local info = Catalog.byId[id]
+	return info ~= nil and info.solo == true
+end
+
 function Games.hasCpu(id: string): boolean
-	return shared(id, "Cpu") ~= nil
+	return not Games.solo(id) and shared(id, "Cpu") ~= nil
 end
 
 function Games.available(): { Types.GameInfo }
@@ -34,6 +40,43 @@ function Games.available(): { Types.GameInfo }
 		end
 	end
 	return out
+end
+
+-- What grids and tiles list: another way of playing a game lives inside that game.
+function Games.listed(): { Types.GameInfo }
+	local out = {}
+	for _, game in Games.available() do
+		if not game.variantOf then
+			table.insert(out, game)
+		end
+	end
+	return out
+end
+
+function Games.base(id: string): string
+	local info = Catalog.byId[id]
+	return if info and info.variantOf then info.variantOf else id
+end
+
+-- Every way of playing `id`'s game that exists here, the usual one first.
+function Games.family(id: string): { string }
+	local base = Games.base(id)
+	local out = { base }
+	for _, game in Games.available() do
+		if game.variantOf == base then
+			table.insert(out, game.id)
+		end
+	end
+	return out
+end
+
+-- A name that tells the ways of playing apart, for records.
+function Games.title(id: string): string
+	local info = Catalog.byId[id]
+	if info and not info.variantOf and info.variant and #Games.family(id) > 1 then
+		return `{info.name}: {info.variant}`
+	end
+	return Games.name(id)
 end
 
 function Games.name(id: string): string

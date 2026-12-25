@@ -4,6 +4,7 @@ local Players = game:GetService("Players")
 
 local Common = require(script.Parent.Common)
 local Icons = require(script.Parent.Icons)
+local Bests = require(script.Parent.Parent.Core.Bests)
 local Games = require(script.Parent.Parent.Core.Games)
 local Net = require(script.Parent.Parent.Core.Net)
 local Router = require(script.Parent.Parent.Core.Router)
@@ -153,26 +154,54 @@ local function render(app: any, column: Frame, profile: Types.Profile, mine: boo
 		local panel = Common.panel(holder, 8, 5)
 		for i, id in ids(profile.games) do
 			local record = profile.games[id]
+			local info = Games.info(id)
+			local detail: string
+			if info and info.best then
+				local today, all = Bests.mark(profile, id)
+				detail = Common.bests("score", today, all or record.best)
+			else
+				local today, all = Bests.mark(profile, id)
+				detail = Common.bests("streak", today, all or record.bestStreak)
+			end
 			local line = row(panel, 48, i)
 			Icons.draw(id, 44, { Position = UDim2.fromOffset(0, 2), Parent = line })
-			local detail = `Streak {record.bestStreak}`
-			if record.best then
-				detail ..= ` · Best {record.best}`
-			end
-			twoLines(line, 56, 120, Games.name(id), detail)
+			twoLines(line, 56, 0, Games.title(id), if detail == "" then "No best yet" else detail)
 			Kit.text(`{record.w}-{record.l}-{record.d}`, 16, {
-				AnchorPoint = Vector2.new(1, 0.5),
-				Position = UDim2.fromScale(1, 0.5),
-				Size = UDim2.fromOffset(116, 22),
+				AnchorPoint = Vector2.new(1, 0),
+				Position = UDim2.new(1, 0, 0, 4),
+				Size = UDim2.fromOffset(84, 22),
 				TextXAlignment = Enum.TextXAlignment.Right,
 				Parent = line,
 			})
 		end
 	end
 
-	if next(profile.cpu) ~= nil then
-		Common.section(holder, "Against the CPU", 6)
+	-- Practice is only ever yours to see.
+	local practised: { [string]: string } = {}
+	if mine then
+		for key in (profile :: any).marks or {} do
+			local id = string.match(key, "^(%w+)/practice$")
+			if id then
+				local line = Common.bests("score", Bests.mark(profile, key))
+				if line ~= "" then
+					practised[id] = line
+				end
+			end
+		end
+	end
+	if next(practised) ~= nil then
+		Common.section(holder, "Practice", 6).Name = "PracticeHead"
 		local panel = Common.panel(holder, 8, 7)
+		for i, id in ids(practised) do
+			local line = row(panel, 48, i)
+			Icons.draw(id, 44, { Position = UDim2.fromOffset(0, 2), Parent = line })
+			twoLines(line, 56, 0, Games.title(id), practised[id])
+		end
+	end
+
+	if next(profile.cpu) ~= nil then
+		Common.section(holder, "Against the CPU", 8)
+		local panel = Common.panel(holder, 8, 9)
 		for i, id in ids(profile.cpu) do
 			local parts = {}
 			for _, level in { "easy", "medium", "hard" } do
@@ -184,15 +213,15 @@ local function render(app: any, column: Frame, profile: Types.Profile, mine: boo
 			end
 			local line = row(panel, 48, i)
 			Icons.draw(id, 44, { Position = UDim2.fromOffset(0, 2), Parent = line })
-			twoLines(line, 56, 0, Games.name(id), table.concat(parts, "   "))
+			twoLines(line, 56, 0, Games.title(id), table.concat(parts, "   "))
 		end
 	end
 
-	Common.section(holder, "Recent matches", 8)
+	Common.section(holder, "Recent matches", 10)
 	if #profile.history == 0 then
-		Common.empty(holder, "No matches yet", "Your last 50 matches will be listed.", 9)
+		Common.empty(holder, "No matches yet", "Your last 50 matches will be listed.", 11)
 	else
-		local panel = Common.panel(holder, 8, 9)
+		local panel = Common.panel(holder, 8, 11)
 		local shown = 0
 		local more: TextButton
 		local function add()

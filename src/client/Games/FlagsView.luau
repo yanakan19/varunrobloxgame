@@ -13,7 +13,17 @@ local Theme = require(script.Parent.Parent.Ui.Theme)
 local Rules = require(ReplicatedStorage.Shared.Games.Flags.Rules)
 local Types = require(ReplicatedStorage.Shared.Types)
 
-local KEYS = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four }
+-- The number row and the number pad both pick an answer.
+local KEYS = {
+	Enum.KeyCode.One,
+	Enum.KeyCode.Two,
+	Enum.KeyCode.Three,
+	Enum.KeyCode.Four,
+	Enum.KeyCode.KeypadOne,
+	Enum.KeyCode.KeypadTwo,
+	Enum.KeyCode.KeypadThree,
+	Enum.KeyCode.KeypadFour,
+}
 
 local View = {}
 
@@ -50,6 +60,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local shownRound = 0
 	local revealed = 0 -- last round whose answer has been shown
 	local picked = 0 -- my choice this round, as soon as it is tapped
+	local solo: boolean = state.solo == true
 
 	local root = maid:add(Kit.group({ Name = "Flags", Parent = ctx.parent }))
 
@@ -259,7 +270,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Theme.bind(choice.label, { TextColor3 = "text" })
 			Theme.bind(choice.button, { BackgroundColor3 = "well" })
 		end
-		note.Text = ""
+		-- With nobody to wait for, the line under the flag keeps count instead.
+		note.Text = if solo then `Flag {state.round} of {state.rounds}` else ""
 	end
 
 	local function showReveal(animate: boolean)
@@ -280,6 +292,15 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			end
 		end
 		note.Text = if mine == answer then "Correct" elseif mine == 0 then "Time's up" else "Not quite"
+		if solo and mine == answer then
+			local run = 0
+			while state.marks[state.round - run] do
+				run += 1
+			end
+			if run > 1 then
+				note.Text = `Correct · {run} in a row`
+			end
+		end
 		if not animate then
 			return
 		end
@@ -289,7 +310,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		Sound.play(if mine == answer then "good" else "bad")
 		if gains[ctx.seat] > 0 then
-			floatPoints(choices[answer].button, gains[ctx.seat], "you", 0.3)
+			floatPoints(choices[answer].button, gains[ctx.seat], "you", if solo then 0.5 else 0.3)
 		end
 		if gains[3 - ctx.seat] > 0 then
 			floatPoints(choices[answer].button, gains[3 - ctx.seat], "opp", 0.7)
@@ -340,7 +361,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	end))
 
 	Keys.bind(maid, KEYS, function(code)
-		choose(table.find(KEYS, code) :: number)
+		choose(((table.find(KEYS, code) :: number) - 1) % 4 + 1)
 	end)
 
 	return {

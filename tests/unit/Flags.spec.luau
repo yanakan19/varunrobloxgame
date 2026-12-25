@@ -207,4 +207,28 @@ t.test("CPU matches finish and hard beats easy", function()
 	t.ok(wins >= 18, "hard won " .. wins)
 end)
 
+t.test("solo: each answer ends its round, ten rounds, never seat 2", function()
+	local s = Rules.new(4, 1, { solo = true })
+	t.ok(not Rules.validate(s, 2, { round = 1, choice = 1 }, 1))
+	t.eq(Rules.best(s, 1), nil)
+	local now = 0
+	for round = 1, 10 do
+		now += 0.3
+		local events = pick(s, 1, true, now)
+		t.eq(events[#events].kind, "reveal")
+		t.eq(Rules.view(s, 1).reveal.picks[2], 0)
+		now += 1.6
+		Rules.tick(s, now)
+		t.ok(s.done == (round == 10))
+	end
+	t.eq(Rules.result(s), { winner = 1, reason = "rounds", score = { s.score[1], 0 } })
+	t.eq(Rules.best(s, 1), s.score[1])
+	t.eq(Rules.view(s, 1).solo, true)
+
+	local idle = Rules.new(4, 1, { solo = true })
+	Rules.tick(idle, 8.4)
+	t.eq(idle.phase, "reveal")
+	t.eq(Rules.view(idle, 1).score, { 0, 0 })
+end)
+
 t.done()

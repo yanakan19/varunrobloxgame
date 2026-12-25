@@ -1,6 +1,8 @@
 --!strict
 -- Word Hunt: the same 4x4 letters for both, as many words as you can in 80 seconds.
 -- Action: { path = { 1..16, ... } }  3 to 8 touching cells, left to right, top to bottom.
+-- Solo (practice): seat 1 alone for the same 80 seconds.
+-- `claim` and `missed` are shared with Anagrams.
 local Check = require("../../Check")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
@@ -14,6 +16,7 @@ export type State = {
 	found: { { string } }, -- per seat, in the order found
 	score: { number },
 	done: boolean,
+	solo: boolean,
 }
 
 local POINTS = { [3] = 100, [4] = 400, [5] = 800, [6] = 1400, [7] = 1800, [8] = 2200 }
@@ -25,7 +28,7 @@ function Rules.points(word: string): number
 	return POINTS[#word] or 0
 end
 
-function Rules.new(seed: number, _first: number): State
+function Rules.new(seed: number, _first: number, options: Types.Options?): State
 	local board = Board.generate(Rng.new(seed))
 	return {
 		letters = board.letters,
@@ -34,6 +37,7 @@ function Rules.new(seed: number, _first: number): State
 		found = { {}, {} },
 		score = { 0, 0 },
 		done = false,
+		solo = options ~= nil and options.solo == true,
 	}
 end
 
@@ -41,8 +45,8 @@ function Rules.turn(_state: State): number
 	return 0
 end
 
-function Rules.validate(state: State, _seat: number, action: unknown, now: number): boolean
-	if state.done or now > Rules.duration or type(action) ~= "table" then
+function Rules.validate(state: State, seat: number, action: unknown, now: number): boolean
+	if state.done or (state.solo and seat ~= 1) or now > Rules.duration or type(action) ~= "table" then
 		return false
 	end
 	local path = (action :: any).path
@@ -67,19 +71,30 @@ function Rules.validate(state: State, _seat: number, action: unknown, now: numbe
 	return true
 end
 
-function Rules.apply(state: State, seat: number, action: any, _now: number): { Types.Event }
-	local word = Board.spell(state.letters, action.path)
-	local kind = if table.find(state.found[seat], word)
+-- Takes a word for `seat`: found, already theirs, or not a word.
+function Rules.claim(
+	found: { { string } },
+	score: { number },
+	seat: number,
+	word: string,
+	worth: number
+): { Types.Event }
+	local kind = if table.find(found[seat], word)
 		then "already"
 		elseif Dictionary.has(word) then "found"
 		else "unknown"
 	local points = 0
 	if kind == "found" then
-		points = Rules.points(word)
-		table.insert(state.found[seat], word)
-		state.score[seat] += points
+		points = worth
+		table.insert(found[seat], word)
+		score[seat] += points
 	end
 	return { { kind = kind, seat = seat, only = seat, word = word, points = points } }
+end
+
+function Rules.apply(state: State, seat: number, action: any, _now: number): { Types.Event }
+	local word = Board.spell(state.letters, action.path)
+	return Rules.claim(state.found, state.score, seat, word, Rules.points(word))
 end
 
 function Rules.finish(state: State, _now: number): { Types.Event }
@@ -92,14 +107,19 @@ function Rules.result(state: State): Types.Result?
 		return nil
 	end
 	local a, b = state.score[1], state.score[2]
-	return { winner = if a == b then 0 elseif a > b then 1 else 2, reason = "points", score = { a, b } }
+	local winner = if state.solo then 1 elseif a == b then 0 elseif a > b then 1 else 2
+	return { winner = winner, reason = "points", score = { a, b } }
+end
+
+function Rules.best(state: State, seat: number): number?
+	return if state.score[seat] > 0 then state.score[seat] else nil
 end
 
 -- The longest words neither player saw.
-local function missed(state: State): { string }
+function Rules.missed(words: { string }, found: { { string } }): { string }
 	local rest: { string } = {}
-	for _, word in state.words do
-		if not table.find(state.found[1], word) and not table.find(state.found[2], word) then
+	for _, word in words do
+		if not table.find(found[1], word) and not table.find(found[2], word) then
 			table.insert(rest, word)
 		end
 	end
@@ -115,10 +135,11 @@ function Rules.view(state: State, seat: number): any
 		letters = state.letters,
 		found = state.found[seat],
 		score = state.score,
-		theirCount = #state.found[other],
+		theirCount = if state.solo then nil else #state.found[other],
 		done = state.done,
-		theirs = if state.done then state.found[other] else nil,
-		missed = if state.done then missed(state) else nil,
+		theirs = if state.done and not state.solo then state.found[other] else nil,
+		missed = if state.done then Rules.missed(state.words, state.found) else nil,
+		solo = if state.solo then true else nil,
 	}
 end
 

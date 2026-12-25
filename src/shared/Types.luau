@@ -93,6 +93,9 @@ export type Profile = {
 	games: { [string]: GameRecord },
 	cpu: { [string]: { [string]: Tally } }, -- [gameId][level]
 	history: { HistoryEntry }, -- newest first, at most 50
+	-- Bests, by game id (against people), id/practice, or id/level (CPU win streaks).
+	-- Someone else's profile only has the first kind. `day` is the UTC day of `today`.
+	marks: { [string]: { all: number?, today: number?, day: number?, run: number? } },
 	versus: HeadToHead?, -- present when looking at someone else
 }
 

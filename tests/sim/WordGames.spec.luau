@@ -6,7 +6,7 @@ local SMALL = { viewport = Vector2.new(360, 640), area = Vector2.new(328, 400) }
 local PC = { viewport = Vector2.new(1280, 800), area = Vector2.new(640, 640) }
 
 return function(t)
-	local function stage(game, seed, screen, seat, prepare)
+	local function stage(game, seed, screen, seat, prepare, options)
 		local world = t.World.new()
 		local server = world:startServer()
 		local client = server:join({ UserId = 7, Name = "Tester", viewport = screen.viewport })
@@ -20,7 +20,7 @@ return function(t)
 		local Theme = client:require(scripts.Ui.Theme)
 
 		local s = { world = world, client = client, Rules = Rules, Theme = Theme, sent = {} }
-		s.state = Rules.new(seed, 1)
+		s.state = Rules.new(seed, 1, options)
 		if prepare then
 			prepare(s.state)
 		end
@@ -399,6 +399,97 @@ return function(t)
 			s.client:run(function()
 				s.view.destroy()
 			end)
+		end)
+	end
+
+	---- Practice ----------------------------------------------------------------
+
+	local SOLO = { solo = true }
+
+	t.test("WordGuess: every letter types, on screen and on the keyboard", function()
+		local s = stage("WordGuess", 4, PHONE, 1, nil, SOLO)
+		for _, how in { "tap", "key" } do
+			local rest = "abcdefghijklmnopqrstuvwxyz"
+			while rest ~= "" do
+				local five = string.upper(string.sub(rest, 1, 5))
+				rest = string.sub(rest, 6)
+				for letter in string.gmatch(five, ".") do
+					if how == "tap" then
+						s.client:tap(s.find("Key" .. letter))
+					else
+						s.client:key(Enum.KeyCode[letter])
+					end
+				end
+				t.eq(rowText(s, 1), five, how)
+				for _ = 1, #five do
+					s.client:key(Enum.KeyCode.Backspace)
+				end
+			end
+		end
+	end)
+
+	for _, case in { { name = "phone", screen = PHONE }, { name = "pc", screen = PC } } do
+		t.test("WordGuess practice " .. case.name .. ": no opponent, and the word is told", function()
+			local s = stage("WordGuess", 4, case.screen, 1, nil, SOLO)
+			s.state.answer = "apple"
+			t.eq(s.find("Them"), nil)
+			local row = s.find("Row1")
+			local middle = row.AbsolutePosition.X + row.AbsoluteSize.X / 2
+			t.near(middle, s.area.AbsolutePosition.X + s.area.AbsoluteSize.X / 2, 1)
+			s.client:shot(`solo_wordguess_{case.name}_start`)
+			for i, word in { "crane", "brick", "jumpy", "ghost", "flown" } do
+				s.act(1, { word = word })
+				s.wait(1.5)
+				t.eq(rowText(s, i), string.upper(word))
+			end
+			t.eq(s.find("Answer"), nil)
+			s.client:shot(`solo_wordguess_{case.name}_mid`)
+			s.act(1, { word = "dizzy" })
+			s.wait(3)
+			t.eq(note(s), "Out of guesses")
+			t.eq(s.find("Keyboard"), nil)
+			inside(s, s.find("Answer"))
+			s.client:shot(`solo_wordguess_{case.name}_failed_dark`)
+			s.theme("light")
+			s.client:shot(`solo_wordguess_{case.name}_failed_light`)
+		end)
+	end
+
+	t.test("WordGuess practice: solving says how quickly", function()
+		local s = stage("WordGuess", 4, SMALL, 1, nil, SOLO)
+		s.state.answer = "apple"
+		s.act(1, { word = "crane" })
+		s.act(1, { word = "apple" })
+		s.wait(4)
+		t.eq(note(s), "Solved in 2 guesses")
+		t.ok(s.find("Keyboard"))
+		s.client:shot("solo_wordguess_small_solved")
+	end)
+
+	for _, case in { { name = "phone", screen = PHONE }, { name = "pc", screen = PC } } do
+		t.test("WordHunt practice " .. case.name .. ": my own count and list", function()
+			local s = stage("WordHunt", 2, case.screen, 1, nil, SOLO)
+			local taken = {}
+			t.eq(s.find("Rival"), nil)
+			s.client:shot(`solo_wordhunt_{case.name}_start`)
+			for _, length in { 3, 4, 5, 3, 6, 4, 3 } do
+				local _, path = pick(s, length, taken)
+				s.act(1, { path = path })
+				s.wait(0.3)
+			end
+			s.wait(0.6)
+			t.eq(s.find("Tally").Text, "7 words")
+			t.eq(s.find("Points").Text, s.state.score[1] .. " points")
+			s.client:shot(`solo_wordhunt_{case.name}_mid`)
+			s.Rules.finish(s.state, 80)
+			s.push({})
+			s.wait(1)
+			t.ok(s.client:findText("Best you missed"))
+			t.eq(s.client:findText("Them"), nil)
+			inside(s, s.find("Lists"))
+			s.client:shot(`solo_wordhunt_{case.name}_end_dark`)
+			s.theme("light")
+			s.client:shot(`solo_wordhunt_{case.name}_end_light`)
 		end)
 	end
 end

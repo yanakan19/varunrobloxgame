@@ -183,4 +183,30 @@ t.test("CPU against CPU finishes", function()
 	end
 end)
 
+t.test("solo: seat 2 never acts, ends on a solve or the sixth miss", function()
+	local s = Rules.new(1, 1, { solo = true })
+	s.answer = "apple"
+	t.ok(not Rules.validate(s, 2, { word = "crane" }, 0), "seat 2 moved")
+	local events = guess(s, 1, "crane", 1)
+	t.eq(#events, 1, "an event for nobody")
+	t.eq(Rules.result(s), nil)
+	t.eq(Rules.view(s, 1).answer, nil)
+	t.eq(Rules.view(s, 1).score, { 1, 0 })
+	guess(s, 1, "apple", 2)
+	t.eq(Rules.result(s), { winner = 1, reason = "solved it" })
+	t.eq(Rules.best(s, 1), 2)
+	t.eq(Rules.view(s, 1).solo, true)
+
+	local failed = Rules.new(1, 1, { solo = true })
+	failed.answer = "apple"
+	misses(failed, 1, 5)
+	t.eq(Rules.result(failed), nil)
+	guess(failed, 1, "crane")
+	t.eq(Rules.result(failed), { winner = 1, reason = "nobody solved it" })
+	t.eq(Rules.best(failed, 1), nil)
+	t.eq(Rules.view(failed, 1).answer, "apple")
+	t.eq(Rules.view(s, 1).theirs, {})
+	t.eq(Rules.new(1, 1).solo, false)
+end)
+
 t.done()

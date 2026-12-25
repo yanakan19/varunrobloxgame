@@ -6,6 +6,7 @@ local Common = require(script.Parent.Common)
 local Confetti = require(script.Parent.Confetti)
 local Result = require(script.Parent.Result)
 local Sheets = require(script.Parent.Sheets)
+local Bests = require(script.Parent.Parent.Core.Bests)
 local Games = require(script.Parent.Parent.Core.Games)
 local Haptics = require(script.Parent.Parent.Core.Haptics)
 local Layout = require(script.Parent.Parent.Core.Layout)
@@ -34,7 +35,15 @@ export type Controller = {
 	close: () -> (),
 }
 
-type Bar = { frame: Frame, card: Frame, score: TextLabel, timer: Frame, fill: Frame }
+type Bar = {
+	frame: Frame,
+	card: Frame,
+	name: TextLabel,
+	sub: TextLabel,
+	score: TextLabel,
+	timer: Frame,
+	fill: Frame,
+}
 
 local function playerBar(parent: Instance, player: Types.PlayerInfo, mine: boolean): Bar
 	local frame = Kit.group({ Name = if mine then "You" else "Opponent", Parent = parent })
@@ -50,7 +59,7 @@ local function playerBar(parent: Instance, player: Types.PlayerInfo, mine: boole
 		Theme = { BackgroundColor3 = if mine then "youSoft" else "oppSoft" },
 		Parent = card,
 	})
-	Kit.text(if mine then "You" else player.name, 17, {
+	local name = Kit.text(if mine then "You" else player.name, 17, {
 		Position = UDim2.fromOffset(64, 11),
 		Size = UDim2.new(1, -136, 0, 22),
 		FontFace = Theme.Bold,
@@ -59,7 +68,7 @@ local function playerBar(parent: Instance, player: Types.PlayerInfo, mine: boole
 	local sub = if player.cpu
 		then ({ easy = "Easy", medium = "Medium", hard = "Hard" })[player.cpu]
 		else "Level " .. player.level
-	Kit.text(sub, 13, {
+	local below = Kit.text(sub, 13, {
 		Position = UDim2.fromOffset(64, 34),
 		Size = UDim2.new(1, -136, 0, 18),
 		Theme = { TextColor3 = "quiet" },
@@ -89,7 +98,15 @@ local function playerBar(parent: Instance, player: Types.PlayerInfo, mine: boole
 		Theme = { BackgroundColor3 = if mine then "you" else "opp" },
 		Parent = timer,
 	})
-	return { frame = frame, card = card, score = score, timer = timer, fill = fill }
+	return {
+		frame = frame,
+		card = card,
+		name = name,
+		sub = below,
+		score = score,
+		timer = timer,
+		fill = fill,
+	}
 end
 
 -- `warmup` is "queue" or "room" when this CPU game is filling a wait.
@@ -101,6 +118,7 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 	local resultContext: any = nil
 	local refreshResult: ((Types.Room?) -> ())? = nil
 	local controller = {} :: Controller
+	local solo: boolean = session.solo
 	local view: Types.GameView? = nil
 
 	local screen = Router.push("Match", "up", function(screen)
@@ -109,7 +127,8 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 
 		local board = Kit.group({ Name = "Board", AnchorPoint = Vector2.new(0.5, 0), Parent = page })
 		local column = Kit.group({ Name = "Column", Parent = board })
-		local oppBar = playerBar(column, them, false)
+		-- Practice has no opponent: the board gets that room instead.
+		local oppBar = if solo then nil else playerBar(column, them, false)
 		local myBar = playerBar(column, me, true)
 		local cueRow = Kit.group({ Name = "CueRow", Parent = column })
 		local cue = Common.centered("", 17, nil, {
@@ -151,25 +170,34 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			Parent = cueRow,
 		})
 
+		if solo then
+			local today, all = Bests.score(Store.get("profile"), session.gameId)
+			local line = Common.bests("score", today, all)
+			myBar.name.Text = "Practice"
+			myBar.sub.Name = "ToBeat"
+			myBar.sub.Text = if line == "" then "No best yet" else line
+		end
+
 		local area = Kit.group({ Name = "GameArea", Parent = column })
 		local holder = Kit.group({ Name = "View", Parent = area })
 
 		-- Leaving.
 		local function leave()
+			-- A warm-up goes back to the wait it was filling; anything else goes home.
+			local back = if warmup and not session.online then app.closeMatch else app.mainMenu
 			if ending then
-				if session.online then
-					app.leaveRoom()
-				else
-					app.closeMatch()
-				end
+				back()
 				return
 			end
 			Sheets.confirm(
 				"Leave this game?",
 				if session.online then "It counts as a loss." else "This game will not be saved.",
-				"Leave",
+				if warmup == "room"
+					then "Back to room"
+					elseif warmup == "queue" then "Back to search"
+					else "Main menu",
 				"Keep playing",
-				if session.online then app.leaveRoom else app.closeMatch
+				back
 			)
 		end
 		screen.back = leave
@@ -177,15 +205,17 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			Name = "Leave",
 			AnchorPoint = Vector2.new(0, 0.5),
 			Position = UDim2.fromScale(0, 0.5),
-			Parent = oppBar.frame,
+			Parent = if oppBar then oppBar.frame else cueRow,
 		})
-		oppBar.card.Position = UDim2.fromOffset(52, 0)
-		oppBar.card.Size = UDim2.new(1, -52, 1, 0)
+		if oppBar then
+			oppBar.card.Position = UDim2.fromOffset(52, 0)
+			oppBar.card.Size = UDim2.new(1, -52, 1, 0)
+		end
 
 		-- Reactions, against people only.
 		local lastReact = 0
 		local function popEmoji(mine: boolean, index: number)
-			local bar = if mine then myBar else oppBar
+			local bar = if mine then myBar else oppBar :: Bar
 			local label = Common.centered(EMOJI[index] or "", 44, nil, {
 				Name = "Reaction",
 				AnchorPoint = Vector2.new(0.5, 0.5),
@@ -269,19 +299,18 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			Parent = board,
 		}, { Kit.stack("y", 8), Kit.pad(18) })
 		Common.lines(Games.name(session.gameId), 20, nil, { LayoutOrder = 1, Parent = side })
-		local info = Games.info(session.gameId)
-		for i, line in if info then info.howTo else {} do
+		local about = Games.info(session.gameId)
+		for i, line in if about then about.howTo else {} do
 			Common.lines(line, 16, "quiet", { LayoutOrder = 1 + i, Parent = side })
 		end
 		local profile = Store.get("profile")
 		local record = profile and profile.games[session.gameId]
-		if record then
-			Common.lines(
-				"Your record: " .. Common.record(record),
-				16,
-				nil,
-				{ LayoutOrder = 20, Parent = side }
-			)
+		local history = if record then "Your record: " .. Common.record(record) else ""
+		if solo then
+			history = Common.bests("score", Bests.score(profile, session.gameId))
+		end
+		if history ~= "" then
+			Common.lines(history, 16, nil, { LayoutOrder = 20, Parent = side })
 		end
 
 		local function layout()
@@ -290,7 +319,7 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			local total = math.min(size.X, Layout.COLUMN)
 			local sideWidth = if wide then SIDE + 16 else 0
 			local width = math.min(total - sideWidth - 24, 640)
-			local fixed = 16 + BAR * 2 + CUE + GAP * 3
+			local fixed = 16 + BAR * (if oppBar then 2 else 1) + CUE + GAP * (if oppBar then 3 else 2)
 			local height = math.min(size.Y - fixed, 640)
 			local all = fixed + height
 			board.Size = UDim2.fromOffset(width + sideWidth, all)
@@ -302,7 +331,9 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				frame.Size = UDim2.new(1, 0, 0, h)
 				y += h + GAP
 			end
-			row(oppBar.frame, BAR)
+			if oppBar then
+				row(oppBar.frame, BAR)
+			end
 			row(cueRow, CUE)
 			row(area, height)
 			row(myBar.frame, BAR)
@@ -315,7 +346,9 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 		local function score(state: any)
 			local value = state and state.score
 			myBar.score.Text = if value then tostring(value[seat]) else ""
-			oppBar.score.Text = if value then tostring(value[3 - seat]) else ""
+			if oppBar then
+				oppBar.score.Text = if value then tostring(value[3 - seat]) else ""
+			end
 		end
 
 		local function canPlay(): boolean
@@ -330,6 +363,12 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			end
 			if ending then
 				cue.Text = ""
+			elseif solo then
+				-- Nobody to take turns with; only a shared clock is worth showing.
+				if not session.deadline or session.turn ~= 0 then
+					cue.Text = ""
+				end
+				Theme.bind(cue, { TextColor3 = "text" })
 			elseif session.turn == seat then
 				cue.Text = "Your turn"
 				Theme.bind(cue, { TextColor3 = "you" })
@@ -423,7 +462,11 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			local running = not ending and now >= 0 and deadline ~= nil
 			local left = if deadline then math.max(0, deadline - workspace:GetServerTimeNow()) else 0
 			local turn = session.turn
-			for _, entry in { { bar = myBar, seat = seat }, { bar = oppBar, seat = 3 - seat } } do
+			local bars = { { bar = myBar, seat = seat } }
+			if oppBar then
+				table.insert(bars, { bar = oppBar, seat = 3 - seat })
+			end
+			for _, entry in bars do
 				local on = running and turn == entry.seat and session.turnSeconds ~= nil
 				entry.bar.timer.Visible = on
 				if on then
@@ -449,8 +492,9 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 					then "Searching " .. Common.clock(math.floor(os.clock() - app.searchSince()))
 					else "Room " .. (app.roomCode() or "")
 				-- Keep the turn text clear of the pill.
-				cue.Position = UDim2.new()
-				cue.Size = UDim2.new(1, -130, 1, 0)
+				local indent = if solo then 52 else 0
+				cue.Position = UDim2.fromOffset(indent, 0)
+				cue.Size = UDim2.new(1, -130 - indent, 1, 0)
 				cue.TextXAlignment = Enum.TextXAlignment.Left
 			else
 				pill.Visible = false
@@ -485,6 +529,9 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				if value.versus then
 					app.versus[them.userId] = value.versus
 				end
+				if session.online then
+					Bests.remember(session.gameId, "people", value.best)
+				end
 				controller.away(false)
 				closeTray()
 				turnChanged()
@@ -501,9 +548,13 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 					if not screen.alive then
 						return
 					end
-					Sound.play(if value.outcome == "loss" then "lose" else "win")
+					local fresh = value.best ~= nil and value.best.fresh ~= nil
+					Sound.play(
+						if value.outcome == "loss" then "lose" elseif solo and not fresh then "good" else "win"
+					)
 					Haptics.buzz()
-					if value.outcome == "win" then
+					-- Practice has nobody to beat, only your best.
+					if value.outcome == "win" or (solo and fresh) then
 						Confetti.burst(app.overlay)
 					end
 					refreshResult = Result.show(resultContext)
@@ -520,7 +571,8 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 
 	screen.maid:add(function()
 		session.destroy()
-		if Router.sheetName() == "Result" or Router.sheetName() == "Confirm" then
+		local open = Router.sheetName()
+		if open == "Result" or open == "Confirm" or open == "Opponent" then
 			Router.dismiss()
 		end
 	end)

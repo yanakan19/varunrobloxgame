@@ -335,6 +335,39 @@ function Common.headline(tally: Types.Tally, them: string): string
 	return `Tied {tally.w}-{tally.l}`
 end
 
+-- 1234567 -> "1,234,567"
+function Common.number(value: number): string
+	local text = if value == math.floor(value)
+		then string.format("%d", value)
+		else string.format("%.1f", value)
+	local sign, digits, rest = string.match(text, "^(%-?)(%d+)(.*)$")
+	local grouped = string.reverse((string.gsub(string.reverse(digits :: string), "(%d%d%d)", "%1,")))
+	return (sign :: string) .. (string.gsub(grouped, "^,", "")) .. (rest :: string)
+end
+
+local UNITS = { guesses = "guess", points = "point", strokes = "stroke" }
+
+function Common.amount(value: number, unit: string?): string
+	local word = unit or "points"
+	return `{Common.number(value)} {if value == 1 then UNITS[word] or word else word}`
+end
+
+-- "Best today 1,200 · All time 1,500". Empty when there is nothing worth showing:
+-- a missing or zero best is no best.
+function Common.bests(kind: "score" | "streak", today: number?, all: number?): string
+	local head = if kind == "streak" then "Best streak" else "Best"
+	local day = if today and today > 0 then Common.number(today) else nil
+	local ever = if all and all > 0 then Common.number(all) else nil
+	if day and ever then
+		return `{head} today {day} · All time {ever}`
+	elseif ever then
+		return `{head} all time {ever}`
+	elseif day then
+		return `{head} today {day}`
+	end
+	return ""
+end
+
 function Common.clock(seconds: number): string
 	local whole = math.max(0, math.ceil(seconds))
 	return string.format("%d:%02d", whole // 60, whole % 60)

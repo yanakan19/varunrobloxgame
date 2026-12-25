@@ -5,6 +5,9 @@
 --
 -- Winner: solving beats not solving, then fewer guesses, then the earlier solve.
 -- The match ends as soon as that can no longer change.
+--
+-- Solo (practice): seat 1 alone, over when solved, out of guesses or out of time.
+-- Best is the fewest guesses that solved it.
 local Dictionary = require("../../Words/Dictionary")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
@@ -16,6 +19,7 @@ export type State = {
 	rows: { { string } }, -- their colours
 	solved: { number }, -- match time of the solving guess, or -1
 	done: boolean,
+	solo: boolean,
 }
 
 local GUESSES = 6
@@ -23,13 +27,14 @@ local LENGTH = 5
 
 local Rules = { duration = 180 }
 
-function Rules.new(seed: number, _first: number): State
+function Rules.new(seed: number, _first: number, options: Types.Options?): State
 	return {
 		answer = Rng.new(seed):pick(Answers),
 		words = { {}, {} },
 		rows = { {}, {} },
 		solved = { -1, -1 },
 		done = false,
+		solo = options ~= nil and options.solo == true,
 	}
 end
 
@@ -66,6 +71,9 @@ end
 
 -- Can the result still change?
 local function open(state: State): boolean
+	if state.solo then
+		return not finished(state, 1)
+	end
 	for seat = 1, 2 do
 		local other = 3 - seat
 		if state.solved[seat] >= 0 then
@@ -77,7 +85,7 @@ local function open(state: State): boolean
 end
 
 function Rules.validate(state: State, seat: number, action: unknown, _now: number): boolean
-	if state.done or finished(state, seat) or type(action) ~= "table" then
+	if state.done or (state.solo and seat ~= 1) or finished(state, seat) or type(action) ~= "table" then
 		return false
 	end
 	local word = (action :: any).word
@@ -97,10 +105,12 @@ function Rules.apply(state: State, seat: number, action: any, now: number): { Ty
 	end
 	state.done = not open(state)
 	local n = #state.rows[seat]
-	return {
-		{ kind = "guess", seat = seat, only = seat, n = n, word = word, row = row },
-		{ kind = "guess", seat = seat, only = 3 - seat, n = n, row = row },
-	}
+	local mine: Types.Event = { kind = "guess", seat = seat, only = seat, n = n, word = word, row = row }
+	if state.solo then
+		return { mine }
+	end
+	local theirs: Types.Event = { kind = "guess", seat = seat, only = 3 - seat, n = n, row = row }
+	return { mine, theirs }
 end
 
 function Rules.finish(state: State, _now: number): { Types.Event }
@@ -113,7 +123,9 @@ function Rules.result(state: State): Types.Result?
 		return nil
 	end
 	local a, b = state.solved[1], state.solved[2]
-	if a < 0 and b < 0 then
+	if state.solo then
+		return { winner = 1, reason = if a >= 0 then "solved it" else "nobody solved it" }
+	elseif a < 0 and b < 0 then
 		return { winner = 0, reason = "nobody solved it" }
 	elseif a < 0 or b < 0 then
 		return { winner = if a < 0 then 2 else 1, reason = "solved it" }
@@ -127,6 +139,10 @@ function Rules.result(state: State): Types.Result?
 	return { winner = 0, reason = "dead heat" }
 end
 
+function Rules.best(state: State, seat: number): number?
+	return if state.solved[seat] >= 0 then #state.rows[seat] else nil
+end
+
 function Rules.view(state: State, seat: number): any
 	local other = 3 - seat
 	return {
@@ -137,6 +153,9 @@ function Rules.view(state: State, seat: number): any
 		theySolved = state.solved[other] >= 0,
 		done = state.done,
 		answer = if state.done then state.answer else nil,
+		solo = if state.solo then true else nil,
+		-- guesses used, which is what practice keeps score of
+		score = if state.solo then { #state.rows[1], 0 } else nil,
 	}
 end
 

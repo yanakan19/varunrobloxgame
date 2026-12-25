@@ -1,6 +1,7 @@
 --!strict
 -- Math Battle: 60 seconds on the same endless list of sums, each at their own pace.
 -- Action: { index = my current question, answer = whole number }
+-- Solo (practice): seat 1 alone for the same minute, with a run of right answers.
 local Check = require("../../Check")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
@@ -16,6 +17,8 @@ export type State = {
 	lockedUntil: { number },
 	lastAt: { number },
 	done: boolean,
+	solo: boolean,
+	streak: { number }, -- right answers in a row
 }
 
 local Rules = {
@@ -120,7 +123,7 @@ function Rules.question(state: State, index: number): Question
 	return state.questions[index]
 end
 
-function Rules.new(seed: number, _first: number): State
+function Rules.new(seed: number, _first: number, options: Types.Options?): State
 	local state: State = {
 		s = Rng.new(seed).s,
 		questions = {},
@@ -129,6 +132,8 @@ function Rules.new(seed: number, _first: number): State
 		lockedUntil = { 0, 0 },
 		lastAt = { -1, -1 },
 		done = false,
+		solo = options ~= nil and options.solo == true,
+		streak = { 0, 0 },
 	}
 	extend(state, 2)
 	return state
@@ -139,7 +144,7 @@ function Rules.turn(_state: State): number
 end
 
 function Rules.validate(state: State, seat: number, action: unknown, now: number): boolean
-	if state.done or now >= Rules.duration or type(action) ~= "table" then
+	if state.done or (state.solo and seat ~= 1) or now >= Rules.duration or type(action) ~= "table" then
 		return false
 	end
 	local index, answer = (action :: any).index, (action :: any).answer
@@ -154,9 +159,11 @@ function Rules.apply(state: State, seat: number, action: any, now: number): { Ty
 	local right = action.answer == Rules.solve(state.questions[index])
 	if right then
 		state.score[seat] += 1
+		state.streak[seat] += 1
 	else
 		state.score[seat] = math.max(0, state.score[seat] - 1)
 		state.lockedUntil[seat] = now + Rules.LOCKOUT
+		state.streak[seat] = 0
 	end
 	state.lastAt[seat] = now
 	state.index[seat] = index + 1
@@ -174,7 +181,12 @@ function Rules.result(state: State): Types.Result?
 		return nil
 	end
 	local a, b = state.score[1], state.score[2]
-	return { winner = if a == b then 0 elseif a > b then 1 else 2, reason = "time", score = { a, b } }
+	local winner = if state.solo then 1 elseif a == b then 0 elseif a > b then 1 else 2
+	return { winner = winner, reason = "time", score = { a, b } }
+end
+
+function Rules.best(state: State, seat: number): number?
+	return if state.score[seat] > 0 then state.score[seat] else nil
 end
 
 function Rules.view(state: State, seat: number): any
@@ -186,6 +198,8 @@ function Rules.view(state: State, seat: number): any
 		score = table.clone(state.score),
 		lockedUntil = state.lockedUntil[seat],
 		done = state.done,
+		solo = if state.solo then true else nil,
+		streak = if state.solo then state.streak[1] else nil,
 	}
 end
 

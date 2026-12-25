@@ -26,6 +26,99 @@ local function count(n: number): string
 	return if n == 1 then "1 word" else n .. " words"
 end
 
+-- What a race for words shows when time is up: your list beside theirs, or yours
+-- alone in two columns when practising, then the best that were missed. Also used
+-- by Anagrams. Returns the panel and a function to fit it to the height there is.
+function View.endLists(
+	parent: Instance,
+	worth: (word: string) -> number,
+	found: { string },
+	theirs: { string }?,
+	missed: { string }
+): (Frame, (height: number) -> ())
+	local panel = Kit.group({ Name = "Lists", Parent = parent })
+	local both = Kit.group({ Name = "Both", Parent = panel })
+
+	-- One scrolling list; `across` words to a line.
+	local function column(x: number, wide: number, title: string, tone: Theme.Token, words: { string })
+		local sorted = table.clone(words)
+		table.sort(sorted, function(a: string, b: string)
+			return if #a == #b then a < b else #a > #b
+		end)
+		Kit.text(`{title} · {count(#words)}`, 16, {
+			Position = UDim2.new(x, 8, 0, 0),
+			Size = UDim2.new(wide, -16, 0, 24),
+			FontFace = Theme.Bold,
+			Theme = { TextColor3 = tone },
+			Parent = both,
+		})
+		local scroll = Kit.new("ScrollingFrame", {
+			Name = title,
+			Position = UDim2.new(x, 8, 0, 28),
+			Size = UDim2.new(wide, -16, 1, -28),
+			ScrollBarThickness = 3,
+			Parent = both,
+		})
+		local across = if wide == 1 then 2 else 1
+		Kit.new("UIGridLayout", {
+			CellSize = UDim2.new(1 / across, if across == 1 then 0 else -8, 0, 22),
+			CellPadding = UDim2.fromOffset(16 * (across - 1), 2),
+			Parent = scroll,
+		})
+		for i, word in sorted do
+			local line = Kit.group({ LayoutOrder = i, Parent = scroll })
+			Kit.text(string.upper(word), 16, { Size = UDim2.fromScale(1, 1), Parent = line })
+			Kit.text(tostring(worth(word)), 13, {
+				Size = UDim2.new(1, -6, 1, 0),
+				TextXAlignment = Enum.TextXAlignment.Right,
+				Theme = { TextColor3 = "quiet" },
+				Parent = line,
+			})
+		end
+		if #words == 0 then
+			Kit.text("No words this time", 16, {
+				Position = UDim2.new(x, 8, 0, 28),
+				Size = UDim2.new(wide, -16, 0, 22),
+				Theme = { TextColor3 = "quiet" },
+				Parent = both,
+			})
+		end
+	end
+
+	local rows: number
+	if theirs then
+		column(0, 0.5, "You", "you", found)
+		column(0.5, 0.5, "Them", "opp", theirs)
+		rows = math.max(#found, #theirs, 1)
+	else
+		column(0, 1, "Found", "you", found)
+		rows = math.max(math.ceil(#found / 2), 1)
+	end
+
+	local bottom = Kit.group({ Name = "Bottom", Size = UDim2.new(1, 0, 0, 70), Parent = panel })
+	Kit.text(if theirs then "Best you both missed" else "Best you missed", 13, {
+		Position = UDim2.fromOffset(8, 0),
+		Theme = { TextColor3 = "quiet" },
+		Parent = bottom,
+	})
+	Kit.text(string.upper(table.concat(missed, "  ")), 16, {
+		Name = "Missed",
+		Position = UDim2.fromOffset(8, 20),
+		Size = UDim2.new(1, -16, 0, 48),
+		TextWrapped = true,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		Parent = bottom,
+	})
+	Motion.pop(panel, 0.9)
+
+	return panel,
+		function(height: number)
+			local tall = math.min(height - 80, 30 + rows * 24)
+			both.Size = UDim2.new(1, 0, 0, tall)
+			bottom.Position = UDim2.fromOffset(0, tall + 8)
+		end
+end
+
 function View.mount(ctx: Types.ViewContext): Types.GameView
 	local maid = Maid.new()
 	local alive = true
@@ -52,10 +145,13 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		FontFace = Theme.Bold,
 		Parent = root,
 	})
-	local rival = Kit.text("", 13, {
-		Name = "Rival",
+	-- The right of the header: how they are doing, or in practice my points.
+	local solo: boolean = state.solo == true
+	local rival = Kit.text("", if solo then 16 else 13, {
+		Name = if solo then "Points" else "Rival",
 		TextXAlignment = Enum.TextXAlignment.Right,
-		Theme = { TextColor3 = "opp" },
+		FontFace = if solo then Theme.Bold else Theme.Medium,
+		Theme = { TextColor3 = if solo then "you" else "opp" },
 		Parent = root,
 	})
 	local chip = Kit.new("Frame", {
@@ -178,11 +274,18 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	end
 
 	local function paintTally()
-		tally.Text = `{count(#found)} · {points}`
+		if solo then
+			tally.Text = count(#found)
+			rival.Text = points .. " points"
+		else
+			tally.Text = `{count(#found)} · {points}`
+		end
 	end
 
 	local function paintRival()
-		rival.Text = "Them: " .. count(state.theirCount)
+		if not solo then
+			rival.Text = "Them: " .. count(state.theirCount)
+		end
 	end
 
 	local function fly(word: string, gained: number)
@@ -372,71 +475,18 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	-- End of the match ------------------------------------------------------
 	local lists: Frame? = nil
-
-	local function column(parent: Instance, x: number, title: string, tone: Theme.Token, words: { string })
-		local sorted = table.clone(words)
-		table.sort(sorted, function(a: string, b: string)
-			return if #a == #b then a < b else #a > #b
-		end)
-		Kit.text(`{title} · {count(#words)}`, 16, {
-			Position = UDim2.new(x, 8, 0, 0),
-			Size = UDim2.new(0.5, -16, 0, 24),
-			FontFace = Theme.Bold,
-			Theme = { TextColor3 = tone },
-			Parent = parent,
-		})
-		local scroll = Kit.new("ScrollingFrame", {
-			Name = title,
-			Position = UDim2.new(x, 8, 0, 28),
-			Size = UDim2.new(0.5, -16, 1, -28),
-			ScrollBarThickness = 3,
-			Parent = parent,
-		}, { Kit.stack("y", 2) })
-		for i, word in sorted do
-			local line = Kit.group({ Size = UDim2.new(1, 0, 0, 22), LayoutOrder = i, Parent = scroll })
-			Kit.text(string.upper(word), 16, { Size = UDim2.fromScale(1, 1), Parent = line })
-			Kit.text(tostring(Rules.points(word)), 13, {
-				Size = UDim2.new(1, -6, 1, 0),
-				TextXAlignment = Enum.TextXAlignment.Right,
-				Theme = { TextColor3 = "quiet" },
-				Parent = line,
-			})
-		end
-	end
+	local fit: ((number) -> ())? = nil
 
 	local layout: () -> ()
 
 	local function finish()
-		if lists or not state.theirs then
+		if lists or not state.done or not state.missed then
 			return
 		end
 		held = nil
 		clear()
 		board.Visible, chip.Visible, rival.Visible = false, false, false
-		local panel = Kit.group({ Name = "Lists", Parent = root })
-		lists = panel
-		local both = Kit.group({ Name = "Both", Parent = panel })
-		column(both, 0, "You", "you", found)
-		column(both, 0.5, "Them", "opp", state.theirs)
-		local bottom = Kit.group({
-			Name = "Bottom",
-			Size = UDim2.new(1, 0, 0, 70),
-			Parent = panel,
-		})
-		Kit.text("Best you both missed", 13, {
-			Position = UDim2.fromOffset(8, 0),
-			Theme = { TextColor3 = "quiet" },
-			Parent = bottom,
-		})
-		Kit.text(string.upper(table.concat(state.missed, "  ")), 16, {
-			Name = "Missed",
-			Position = UDim2.fromOffset(8, 20),
-			Size = UDim2.new(1, -16, 0, 48),
-			TextWrapped = true,
-			TextYAlignment = Enum.TextYAlignment.Top,
-			Parent = bottom,
-		})
-		Motion.pop(panel, 0.9)
+		lists, fit = View.endLists(root, Rules.points, found, state.theirs, state.missed)
 		layout()
 	end
 
@@ -460,15 +510,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		for _, face in faces do
 			face.TextSize = math.floor(pitch * 0.46)
 		end
-		local panel = lists
-		if panel then
+		if fit then
 			tally.Visible = false
-			local listed = panel:FindFirstChild("Both") :: Frame
-			local foot = panel:FindFirstChild("Bottom") :: Frame
-			local rows = math.max(#found, #state.theirs, 1)
-			local tall = math.min(height - 80, 30 + rows * 24)
-			listed.Size = UDim2.new(1, 0, 0, tall)
-			foot.Position = UDim2.fromOffset(0, tall + 8)
+			fit(height)
 		end
 		show()
 	end

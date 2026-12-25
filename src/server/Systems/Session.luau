@@ -13,6 +13,7 @@ local Profiles = require(script.Parent.Profiles)
 local Records = require(script.Parent.Records)
 local Rooms = require(script.Parent.Rooms)
 local Travel = require(script.Parent.Travel)
+local Catalog = require(ReplicatedStorage.Shared.Catalog)
 local Check = require(ReplicatedStorage.Shared.Check)
 local Types = require(ReplicatedStorage.Shared.Types)
 
@@ -20,8 +21,16 @@ local PROFILE_WAIT = 8
 local ARRIVAL_WAIT = 1
 local CPU_MIN_SECONDS = 5
 local CPU_GAP = 5
+local MAX_VALUE = 100000 -- far above any real score
 
-type Visit = { arrived: boolean, joinedAt: number, notice: string?, ready: boolean, cpuAt: number? }
+type Visit = {
+	arrived: boolean,
+	joinedAt: number,
+	notice: string?,
+	ready: boolean,
+	cpuAt: number?,
+	practiceAt: number?,
+}
 
 local Session = {}
 
@@ -68,7 +77,7 @@ local function bootstrap(player: Player): (any, string?)
 		task.wait(0.1)
 	end
 	local data = Profiles.data(userId)
-	local profile = Profiles.view(userId)
+	local profile = Profiles.view(userId, true)
 	if not data or not profile then
 		return nil, "Still joining. Try again."
 	end
@@ -87,6 +96,19 @@ local function bootstrap(player: Player): (any, string?)
 		task.delay(0.2, Matches.resume, userId)
 	end
 	return reply
+end
+
+-- The number a client says it earned, or false if it could not be real.
+local function reported(gameId: string, value: any): (boolean, number?)
+	local info = Catalog.byId[gameId]
+	if value == nil or not info or not info.best then
+		return true, nil
+	end
+	-- You cannot solve something in no guesses, or finish a course in no strokes.
+	if not Check.number(value, if info.best == "low" then 1 else 0, MAX_VALUE) then
+		return false, nil
+	end
+	return true, value
 end
 
 local function cpuResult(player: Player, payload: any): (any, string?)
@@ -119,23 +141,48 @@ local function cpuResult(player: Player, payload: any): (any, string?)
 		end
 		clean = if #list > 0 then list else nil
 	end
+	local fine, value = reported(gameId, payload.value)
+	if not fine then
+		return nil, "That game didn't count"
+	end
 	if visit.cpuAt and os.clock() - visit.cpuAt < CPU_GAP then
 		return nil, "That game didn't count"
 	end
 	visit.cpuAt = os.clock()
-	return Records.cpu(player.UserId, gameId, level, outcome, clean)
+	local xp, best = Records.cpu(player.UserId, gameId, level, outcome, clean, value)
+	return { xp = xp, best = best }
+end
+
+local function practiceResult(player: Player, payload: any): (any, string?)
+	local visit = visits[player]
+	local gameId: any = payload.gameId
+	if not visit or not Games.rules(gameId) then
+		return nil, "That game didn't count"
+	end
+	local info = Catalog.byId[gameId]
+	local fine, value = reported(gameId, payload.value)
+	if not info.solo or not fine or not Check.number(payload.seconds, CPU_MIN_SECONDS, 7200) then
+		return nil, "That game didn't count"
+	end
+	if visit.practiceAt and os.clock() - visit.practiceAt < CPU_GAP then
+		return nil, "That game didn't count"
+	end
+	visit.practiceAt = os.clock()
+	local xp, best = Records.practice(player.UserId, gameId, value)
+	return { xp = xp, best = best }
 end
 
 function Session.init()
 	Net.handle("Bootstrap", bootstrap)
 	Net.handle("CpuResult", cpuResult)
+	Net.handle("PracticeResult", practiceResult)
 
 	Net.handle("Profile", function(player, payload)
 		local userId: any = payload.userId
 		if not Check.int(userId, -2 ^ 53, 2 ^ 53) or userId == 0 then
 			return nil, "Bad request"
 		end
-		local profile = Profiles.view(userId)
+		local profile = Profiles.view(userId, userId == player.UserId)
 		if not profile then
 			return nil, "No profile to show yet"
 		end

@@ -1,5 +1,7 @@
 local Cpu = require("../../src/shared/Games/CupPong/Cpu")
 local Physics = require("../../src/shared/Games/CupPong/Physics")
+local AimCpu = require("../../src/shared/Games/CupPongAim/Cpu")
+local AimRules = require("../../src/shared/Games/CupPongAim/Rules")
 local Rng = require("../../src/shared/Rng")
 local Rules = require("../../src/shared/Games/CupPong/Rules")
 local t = require("./t")
@@ -317,6 +319,10 @@ t.test("CPU games finish, and the stronger level wins more", function()
 	t.ok(hard >= 28, "hard won " .. hard)
 	t.ok(medium >= 28, "medium won " .. medium)
 	wins("easy", "easy")
+end)
+
+t.test("the aim version is the same game", function()
+	t.ok(AimRules == Rules and AimCpu == Cpu)
 end)
 
 t.done()

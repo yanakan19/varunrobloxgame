@@ -2,6 +2,7 @@
 -- Math Battle: a big sum, a number pad and a tug-of-war between the two scores.
 -- An entry that equals the answer goes in by itself (so a right answer needs no
 -- extra tap and typos can be deleted); anything else is sent with the tick or Enter.
+-- In practice a score and a run of right answers stand where the rope was.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Keys = require(script.Parent.Parent.Ui.Keys)
@@ -71,6 +72,62 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		Parent = rope,
 	})
 	Kit.new("UIStroke", { Thickness = 3, Theme = { Color = "ink" }, Parent = knot })
+
+	local solo: boolean = state.solo == true
+	rope.Visible = not solo
+
+	-- A caption with its number beside it, hard against one side.
+	local function stat(name: string, right: boolean): TextLabel
+		local group = Kit.group({
+			Name = name .. "Stat",
+			AnchorPoint = Vector2.new(if right then 1 else 0, 0),
+			Position = UDim2.new(if right then 1 else 0, if right then -8 else 8, 0, 0),
+			Size = UDim2.fromOffset(110, 28),
+			Visible = solo,
+			Parent = root,
+		}, {
+			Kit.stack(
+				"x",
+				6,
+				if right then Enum.HorizontalAlignment.Right else Enum.HorizontalAlignment.Left
+			),
+		})
+		Kit.text(name, 13, {
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.fromOffset(0, 18),
+			LayoutOrder = 1,
+			Theme = { TextColor3 = "quiet" },
+			Parent = group,
+		})
+		return Kit.text("0", 20, {
+			Name = name,
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.fromOffset(0, 26),
+			LayoutOrder = 2,
+			Parent = group,
+		})
+	end
+	local scoreText = stat("Score", false)
+	local streakText = stat("Streak", true)
+	-- Five dots fill with the run, and turn gold once it is a good one.
+	local dots = Kit.group({
+		Name = "Run",
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 9),
+		Size = UDim2.fromOffset(80, 10),
+		Visible = solo,
+		Parent = root,
+	})
+	local pips: { Frame } = {}
+	for i = 1, 5 do
+		pips[i] = Kit.new("Frame", {
+			Position = UDim2.fromOffset((i - 1) * 17 + 1, 0),
+			Size = UDim2.fromOffset(10, 10),
+			Corner = 1,
+			Theme = { BackgroundColor3 = "line" },
+			Parent = dots,
+		})
+	end
 
 	local card = Kit.new("Frame", {
 		Name = "Card",
@@ -149,8 +206,22 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	local function drawScores(animate: boolean)
 		local mine = state.score[me]
+		local run = state.streak or 0
 		for _, answer in pending do
 			mine = math.max(0, mine + (if answer.right then 1 else -1))
+			run = if answer.right then run + 1 else 0
+		end
+		if solo then
+			if animate and scoreText.Text ~= tostring(mine) then
+				Motion.pulse(scoreText, 1, 1.2)
+			end
+			scoreText.Text = tostring(mine)
+			streakText.Text = tostring(run)
+			for i, pip in pips do
+				local token: Theme.Token = if run >= 5 then "near" elseif i <= run then "good" else "line"
+				Theme.bind(pip, { BackgroundColor3 = token })
+			end
+			return
 		end
 		local target = 0.5 + math.clamp((mine - state.score[them]) / 16, -0.42, 0.42)
 		if target == split and animate then

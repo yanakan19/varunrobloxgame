@@ -1,5 +1,7 @@
 --!strict
 -- Word Guess: your six rows, the opponent's colours beside them, and a keyboard.
+-- In practice the rows have the screen to themselves, and a word you missed is
+-- spelled out where the keyboard was.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Keys = require(script.Parent.Parent.Ui.Keys)
@@ -101,6 +103,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local rows: { string } = table.clone(ctx.state.rows)
 	local theirs: { string } = table.clone(ctx.state.theirs)
 	local state: any = ctx.state
+	local solo: boolean = state.solo == true
 
 	local root = maid:add(Kit.group({ Name = "WordGuess", Parent = ctx.parent }))
 	local board = Kit.group({ Name = "Board", Parent = root })
@@ -114,7 +117,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 	end
 
-	local them = Kit.group({ Name = "Them", Parent = root })
+	local them = Kit.group({ Name = "Them", Visible = not solo, Parent = root })
 	local themLabel = Kit.text("Them", 13, {
 		TextXAlignment = Enum.TextXAlignment.Center,
 		Theme = { TextColor3 = "opp" },
@@ -159,10 +162,46 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local keyboard = Kit.group({ Name = "Keyboard", Parent = root })
 	local keys: { [string]: Key } = {}
 
+	local reveal = Kit.group({ Name = "Answer", Visible = false, Parent = root })
+	Kit.text("The word was", 16, {
+		Size = UDim2.new(1, 0, 0, 22),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Theme = { TextColor3 = "quiet" },
+		Parent = reveal,
+	})
+	local answerTiles: { Tile } = {}
+	for c = 1, 5 do
+		answerTiles[c] = makeTile(reveal, "Letter" .. c)
+		answerTiles[c].holder.AnchorPoint = Vector2.new(0.5, 0)
+		answerTiles[c].holder.Position = UDim2.new(0.5, (c - 3) * 53, 0, 32)
+		answerTiles[c].holder.Size = UDim2.fromOffset(48, 48)
+	end
+
+	-- Practice only: a word that got away takes the keyboard's place.
+	local function showAnswer(animate: boolean): boolean
+		local missed = solo and state.done == true and not state.solved and state.answer ~= nil
+		keyboard.Visible = not missed
+		local appearing = missed and not reveal.Visible
+		reveal.Visible = missed
+		if missed then
+			for c, tile in answerTiles do
+				paint(tile, string.sub(state.answer, c, c), "2")
+				if animate and appearing then
+					Motion.pop(tile.face, 0.2, 0.3 + c * 0.05)
+				end
+			end
+		end
+		return appearing
+	end
+
 	local flash = 0
 	-- The standing line under the board, unless something just happened.
 	local function status()
-		if state.done and state.answer then
+		if solo and state.solved then
+			note.Text = if #rows == 1 then "Solved first try" else `Solved in {#rows} guesses`
+		elseif solo and state.done then
+			note.Text = if #rows >= 6 then "Out of guesses" else "Time's up"
+		elseif state.done and state.answer then
 			note.Text = "The word was " .. string.upper(state.answer)
 		elseif state.solved then
 			note.Text = "Solved! Waiting for them"
@@ -240,6 +279,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		paintKeys()
 		status()
+		showAnswer(false)
 	end
 
 	-- Input ---------------------------------------------------------------
@@ -324,10 +364,11 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local boardHeight = height - keyboardHeight - NOTE_HEIGHT - 8
 		local cell = math.clamp(math.floor(width * 0.028), 9, 16)
 		local miniWidth = cell * 5 + 8
+		-- Alone, the rows stay centred with nothing to keep clear of.
+		local beside = if solo then 0 else miniWidth + 8
 
 		local gap = 5
-		local tile =
-			math.floor(math.min((boardHeight - gap * 5) / 6, (width - (miniWidth + 8) * 2 - gap * 4) / 5, 62))
+		local tile = math.floor(math.min((boardHeight - gap * 5) / 6, (width - beside * 2 - gap * 4) / 5, 62))
 		local boardWidth = tile * 5 + gap * 4
 		local used = tile * 6 + gap * 5
 		local top = math.max(0, math.floor((boardHeight - used) / 2))
@@ -354,6 +395,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			end
 		end
 
+		reveal.Position = UDim2.fromOffset(0, height - keyboardHeight + 8)
+		reveal.Size = UDim2.new(1, 0, 0, keyboardHeight - 8)
 		note.Position = UDim2.fromOffset(0, height - keyboardHeight - 4)
 		note.Size = UDim2.new(1, 0, 0, NOTE_HEIGHT)
 
@@ -456,6 +499,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if state.done then
 			pending = false
 			status()
+			if showAnswer(true) then
+				Motion.wait(1.6) -- time to read it before the result covers the board
+			end
 		end
 	end
 

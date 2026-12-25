@@ -12,16 +12,24 @@ local Maid = require(script.Parent.Parent.Ui.Maid)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 
 local CATEGORIES = { { "board", "Board" }, { "brain", "Brain" }, { "arcade", "Arcade" } }
-local CARD_HEIGHT = 184
+local CARD_HEIGHT = 194
 
 local Play = {}
 
 local function countText(counts: any, id: string): (string, Theme.Token)
-	local count = counts and counts[id]
-	if count and count.waiting > 0 then
-		return `{count.waiting} waiting: play instantly`, "good"
-	elseif count and count.playing > 0 then
-		return `{count.playing} playing`, "quiet"
+	-- One card for every way of playing the game.
+	local playing, waiting = 0, 0
+	for _, way in Games.family(id) do
+		local count = counts and counts[way]
+		if count then
+			playing += count.playing
+			waiting += count.waiting
+		end
+	end
+	if waiting > 0 then
+		return `{waiting} waiting: play instantly`, "good"
+	elseif playing > 0 then
+		return `{playing} playing`, "quiet"
 	end
 	return "", "quiet"
 end
@@ -69,7 +77,7 @@ function Play.build(parent: Frame, app: any, maid: Maid.Maid)
 		Parent = row,
 	})
 
-	local games = Games.available()
+	local games = Games.listed()
 	local grids: { UIGridLayout } = {}
 	local counters: { [string]: TextLabel } = {}
 	local order = 3
@@ -122,8 +130,14 @@ function Play.build(parent: Frame, app: any, maid: Maid.Maid)
 				return Kit.text(text, size, props)
 			end
 			line(game.name, 17, 108, { FontFace = Theme.Bold })
-			line(game.blurb, 13, 132, { Theme = { TextColor3 = "quiet" } })
-			counters[game.id] = line("", 13, 156, { FontFace = Theme.Bold, Name = "Count" })
+			-- Two lines where the card is too narrow for one.
+			local blurb = line(game.blurb, 13, 131, {
+				Theme = { TextColor3 = "quiet" },
+				TextWrapped = true,
+				TextYAlignment = Enum.TextYAlignment.Top,
+			})
+			blurb.Size = UDim2.new(1, -20, 0, 34)
+			counters[game.id] = line("", 13, 169, { FontFace = Theme.Bold, Name = "Count" })
 			Common.tappable(card, function()
 				app.openGame(game.id, card)
 			end)

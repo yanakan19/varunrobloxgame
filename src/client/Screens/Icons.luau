@@ -199,6 +199,130 @@ function drawings.CupPong(root)
 	dot(root, 50, 13, 18, "text")
 end
 
+drawings.CupPongAim = function(root, s)
+	drawings.CupPong(root, s)
+end
+
+local function ball(
+	root: Instance,
+	x: number,
+	y: number,
+	d: number,
+	token: Theme.Token,
+	stripe: boolean?,
+	s: number
+)
+	dot(root, x, y, d, token)
+	if stripe then
+		box(root, x, y, d * 0.92, d * 0.34, "onColor", 0.5)
+	end
+	ring(root, x, y, d, "card", 1.5 * s)
+end
+
+function drawings.Pool(root, s)
+	-- the rack, then the cue striking the white ball
+	ball(root, 33, 19, 21, "you", false, s)
+	ball(root, 54, 19, 21, "opp", true, s)
+	ball(root, 75, 19, 21, "you", true, s)
+	ball(root, 43.5, 37, 21, "text", false, s)
+	ball(root, 64.5, 37, 21, "opp", false, s)
+	ball(root, 54, 55, 21, "you", true, s)
+	dot(root, 43.5, 37, 7, "card")
+	dot(root, 39, 70, 17, "card")
+	ring(root, 39, 70, 17, "line", 2 * s)
+	box(root, 21, 85, 40, 7, "near", 0.5, -40)
+	box(root, 9, 95, 13, 9, "text", 0.4, -40)
+end
+
+function drawings.MiniGolf(root)
+	box(root, 50, 80, 94, 26, "well", 0.5)
+	box(root, 66, 79, 26, 9, "text", 0.5)
+	box(root, 66, 46, 5, 68, "text", 0.5)
+	box(root, 81, 22, 28, 20, "opp", 0.16)
+	dot(root, 25, 74, 20, "you")
+	for _, p in { { 36, 64, 4 }, { 46, 62, 4 }, { 55, 68, 4 } } do
+		dot(root, p[1], p[2], p[3], "quiet")
+	end
+end
+
+function drawings.Filler(root)
+	local rows: { { Theme.Token } } = {
+		{ "near", "good", "well", "opp" },
+		{ "good", "well", "near", "opp" },
+		{ "you", "near", "opp", "opp" },
+		{ "you", "you", "good", "near" },
+	}
+	for r, row in rows do
+		for c, token in row do
+			local x, y = 17 + (c - 1) * 22, 17 + (r - 1) * 22
+			box(root, x, y, 20.5, 20.5, token, 0.16)
+			-- each side's ground is marked by shape too
+			if (r == 4 and c == 1) or (r == 1 and c == 4) then
+				dot(root, x, y, 7, "onColor")
+			end
+		end
+	end
+end
+
+function drawings.SeaBattle(root, s)
+	box(root, 50, 50, 94, 94, "well", 0.14)
+	for _, at in { 34, 66 } do
+		box(root, at, 50, 2, 86, "line")
+		box(root, 50, at, 86, 2, "line")
+	end
+	box(root, 34, 66, 58, 20, "you", 0.5)
+	for _, x in { 16, 34, 52 } do
+		dot(root, x, 66, 6, "onColor")
+	end
+	-- a hit, and a miss
+	box(root, 66, 30, 28, 8, "opp", 0.5, 45)
+	box(root, 66, 30, 28, 8, "opp", 0.5, -45)
+	ring(root, 25, 28, 13, "quiet", 3 * s)
+end
+
+function drawings.Chess(root)
+	-- a king and a pawn
+	box(root, 36, 13, 7, 20, "you", 0.3)
+	box(root, 36, 12, 19, 7, "you", 0.3)
+	dot(root, 36, 33, 30, "you")
+	box(root, 36, 56, 22, 36, "you", 0.25)
+	box(root, 36, 76, 36, 11, "you", 0.4)
+	box(root, 36, 88, 48, 11, "you", 0.35)
+	dot(root, 76, 49, 23, "opp")
+	box(root, 76, 62, 26, 7, "opp", 0.5)
+	box(root, 76, 74, 14, 20, "opp", 0.2)
+	box(root, 76, 88, 36, 11, "opp", 0.35)
+end
+
+function drawings.Anagrams(root, s)
+	-- loose letters above, a word coming together below
+	letter(root, 19, 24, 27, "well", "text", "T", s)
+	letter(root, 50, 16, 27, "well", "text", "E", s)
+	letter(root, 81, 27, 27, "well", "text", "N", s)
+	for i, char in { "A", "R", "T" } do
+		letter(root, 19 + (i - 1) * 31, 63, 29, "you", "onColor", char, s)
+		box(root, 19 + (i - 1) * 31, 87, 27, 6, "line", 0.5)
+	end
+end
+
+function drawings.TwentyOne(root, s)
+	-- two plain number cards
+	local function card(x: number, y: number, turn: number, token: Theme.Token, value: string)
+		local face = box(root, x, y, 46, 68, token, 0.14, turn)
+		Kit.new("UIStroke", { Thickness = math.max(1, 3 * s), Theme = { Color = "card" }, Parent = face })
+		Kit.text(value, math.floor(30 * s), {
+			Size = UDim2.fromScale(1, 1),
+			TextXAlignment = Enum.TextXAlignment.Center,
+			TextTruncate = Enum.TextTruncate.None,
+			FontFace = Theme.Bold,
+			Theme = { TextColor3 = "onColor" },
+			Parent = face,
+		})
+	end
+	card(30, 46, -10, "opp", "10")
+	card(72, 55, 9, "you", "9")
+end
+
 local function fallback(root: Frame)
 	box(root, 36, 40, 44, 44, "you", 0.25, -10)
 	box(root, 64, 60, 44, 44, "opp", 0.5)

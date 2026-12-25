@@ -3,9 +3,13 @@
 -- Your rack is at the bottom, theirs at the far end; their throws fly towards you.
 -- The flight shown here is the same Physics the server runs, so a throw starts
 -- the moment the finger lifts and the server only confirms it.
+-- Two ways to throw share this view: "flick", and "aim" (drag to aim, then stop a
+-- swinging power bar). Both send the same { x = aim, y = power }.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 
+local Art = require(script.Parent.CupPongArt)
+local Keys = require(script.Parent.Parent.Ui.Keys)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
@@ -15,13 +19,12 @@ local Physics = require(ReplicatedStorage.Shared.Games.CupPong.Physics)
 local Types = require(ReplicatedStorage.Shared.Types)
 
 -- Table space: the thrower releases at y = 0; the far rack is around y = 21.
-local NEAR_EDGE = -3
-local FAR_EDGE = 27
+local NEAR_EDGE = -2
+local FAR_EDGE = 26
 local MIRROR = 28.5 -- their throws and your cups are flipped about y = MIRROR / 2
-local HALF_TABLE = 7
-local CAMERA = 55 -- distance behind the near edge; smaller = stronger perspective
+local HALF_TABLE = 5.9 -- narrower than the physics table, so the cups are big
+local CAMERA = 70 -- distance behind the near edge; smaller = stronger perspective
 local LIFT = 0.55 -- screen height per unit of z, relative to width
-local TILT = 0.6 -- a rim's height over its width
 local TOP_PAD = 0.11 -- headroom for the far end of the arc, as a share of height
 
 -- Flick tuning. Speeds are in play-area heights per second.
@@ -31,8 +34,15 @@ local FLICK_SPAN = 1.8
 local AIM_GAIN = 1.8
 local WINDOW = 0.08
 
+-- Aim mode tuning.
+local SWEEP = 1.1 -- seconds for the power bar to run one way
+local AIM_LIMIT = 0.75
+local AIM_DRAG = 1.4 -- aim per play-area width dragged
+local AIM_STEP = 0.025 -- one press of an arrow key
+local SLOP = 8 -- pixels a press may wander and still be a tap
+
 type Cup = Physics.Cup
-type CupArt = { root: CanvasGroup, x: number, y: number }
+type CupArt = { root: Frame, tall: number, rx: number, x: number, y: number }
 type Sample = { t: number, x: number, y: number }
 
 local View = {}
@@ -66,7 +76,10 @@ local function powerFor(speed: number): number
 	return 0.5 + 0.25 * u + 0.25 * u * u * u
 end
 
-function View.mount(ctx: Types.ViewContext): Types.GameView
+export type Mode = "flick" | "aim"
+
+function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
+	local aiming = mode == "aim"
 	local maid = Maid.new()
 	local seat = ctx.seat
 	local racks = copy(ctx.state.racks)
@@ -100,158 +113,49 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		return x, y
 	end
 
-	local function colour(owner: number): (Theme.Token, Theme.Token)
-		if owner == seat then
-			return "you", "youSoft"
-		end
-		return "opp", "oppSoft"
-	end
-
-	-- Frames cannot be ellipses, but pills can fill one: each of these is the widest
-	-- pill of its height that fits inside, so together they follow the outline and
-	-- keep smooth edges. Needs rx > ry.
-	local OVAL_LAYERS = 5
-	local function oval(
-		parent: Instance,
-		cx: number,
-		cy: number,
-		rx: number,
-		ry: number,
-		token: Theme.Token,
-		zindex: number
-	)
-		local thinnest = ry * ry / rx
-		for i = 0, OVAL_LAYERS - 1 do
-			local h = thinnest + (ry - thinnest) * i / (OVAL_LAYERS - 1)
-			local reach = math.sqrt((rx * rx - ry * ry) * math.max(0, ry * ry - h * h)) / ry
-			Kit.new("Frame", {
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.fromOffset(cx, cy),
-				Size = UDim2.fromOffset((reach + h) * 2, h * 2),
-				ZIndex = zindex,
-				Corner = 1,
-				Theme = { BackgroundColor3 = token },
-				Parent = parent,
-			})
-		end
+	local function colour(owner: number): Theme.Token
+		return if owner == seat then "you" else "opp"
 	end
 
 	local function drawTable()
 		tableLayer:ClearAllChildren()
-		local _, farY = project(0, FAR_EDGE, 0)
-		local _, nearY = project(0, NEAR_EDGE, 0)
-		local top, low = math.floor(farY), math.floor(nearY)
-		local function halfAt(screenY: number): number
-			local s = 1 - (bottom - screenY) / depthScale
-			return HALF_TABLE * unit * s
-		end
-		-- the thickness of the near edge
-		Kit.new("Frame", {
-			Position = UDim2.fromOffset(width / 2 - halfAt(low), low - 2),
-			Size = UDim2.fromOffset(halfAt(low) * 2, 7),
-			ZIndex = 1,
-			Corner = 3,
-			Theme = { BackgroundColor3 = "line" },
-			Parent = tableLayer,
-		})
-		for y = top, low - 1, 3 do
-			local half = math.floor(halfAt(y + 1.5) + 0.5)
-			Kit.new("Frame", {
-				Position = UDim2.fromOffset(width // 2 - half, y),
-				Size = UDim2.fromOffset(half * 2, math.min(3, low - y)),
-				ZIndex = 2,
-				Theme = { BackgroundColor3 = "card" },
-				Parent = tableLayer,
-			})
-		end
-		local function stroke(x0: number, y0: number, x1: number, y1: number, thickness: number)
-			local dx, dy = x1 - x0, y1 - y0
-			Kit.new("Frame", {
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.fromOffset((x0 + x1) / 2, (y0 + y1) / 2),
-				Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + 1, thickness),
-				Rotation = math.deg(math.atan2(dy, dx)),
-				ZIndex = 3,
-				Corner = 1,
-				Theme = { BackgroundColor3 = "line" },
-				Parent = tableLayer,
-			})
-		end
-		for _, side in { -1, 1 } do
-			stroke(width / 2 + side * halfAt(top), top, width / 2 + side * halfAt(low), low, 2)
-		end
-		stroke(width / 2 - halfAt(top), top, width / 2 + halfAt(top), top, 2)
-		stroke(width / 2 - halfAt(low), low, width / 2 + halfAt(low), low, 2)
-		local _, middle = project(0, MIRROR / 2, 0)
-		stroke(width / 2 - halfAt(middle), middle, width / 2 + halfAt(middle), middle, 2)
+		local _, _, farScale, top = project(0, FAR_EDGE, 0)
+		local _, _, nearScale, low = project(0, NEAR_EDGE, 0)
+		local _, _, middleScale, middle = project(0, MIRROR / 2, 0)
+		local half = HALF_TABLE * unit
+		Art.table(
+			tableLayer,
+			width / 2,
+			top,
+			low,
+			half * farScale,
+			half * nearScale,
+			middle,
+			half * middleScale
+		)
 	end
 
-	local function cupPlace(owner: number, cup: Cup): (number, number, number, number)
+	local function cupPlace(owner: number, cup: Cup): (number, number, number)
 		local x, y = shown(owner, cup.x, cup.y)
 		local sx, _, s, ground = project(x, y, 0)
-		return sx, ground, unit * s * Physics.CUP_RADIUS, s
+		return math.floor(sx + 0.5), math.floor(ground + 0.5), unit * s * Physics.CUP_RADIUS
 	end
 
 	local function makeCup(owner: number, index: number)
-		local cup = racks[owner][index]
-		local sx, ground, rx = cupPlace(owner, cup)
+		local sx, ground, rx = cupPlace(owner, racks[owner][index])
 		local tall = Physics.CUP_HEIGHT * rx * LIFT / Physics.CUP_RADIUS
-		local ry = rx * TILT
-		local token, soft = colour(owner)
-		local pad = math.ceil(rx * 0.5)
-		local w = math.ceil(rx * 2) + pad * 2
-		local h = math.ceil(tall + ry * 2) + pad
-		local cx, base = w / 2, h - ry - pad / 2
-		-- The group's anchor is the cup's foot, so moving it moves the cup.
-		local group = Kit.new("CanvasGroup", {
-			Name = `Cup{owner}_{index}`,
-			AnchorPoint = Vector2.new(0.5, base / h),
-			Position = UDim2.fromOffset(sx, ground),
-			Size = UDim2.fromOffset(w, h),
-			BackgroundTransparency = 1,
-			ZIndex = math.floor(ground) * 2,
-			Parent = field,
-		})
-		-- Shadow: one see-through pill, since overlapping ones would show.
-		Kit.new("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromOffset(cx + rx * 0.3, base + ry * 0.1),
-			Size = UDim2.fromOffset(rx * 1.8, ry * 1.6),
-			BackgroundTransparency = 0.88,
-			ZIndex = 1,
-			Corner = 1,
-			Theme = { BackgroundColor3 = "text" },
-			Parent = group,
-		})
-		local rimY = base - tall
-		local waist = rx * 0.78
-		oval(group, cx, base, waist, ry * 0.8, token, 2)
-		Kit.new("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.fromOffset(cx, rimY),
-			Size = UDim2.fromOffset(waist * 2, tall),
-			ZIndex = 2,
-			Theme = { BackgroundColor3 = token },
-			Parent = group,
-		})
-		Kit.new("Frame", {
-			Position = UDim2.fromOffset(cx - waist * 0.7, rimY + ry * 1.2),
-			Size = UDim2.fromOffset(math.max(2, rx * 0.16), math.max(2, tall - ry * 0.9)),
-			BackgroundTransparency = 0.7,
-			ZIndex = 3,
-			Corner = 1,
-			Theme = { BackgroundColor3 = "card" },
-			Parent = group,
-		})
-		oval(group, cx, rimY, rx, ry, token, 4)
-		oval(group, cx, rimY, rx * 0.86, ry * 0.74, soft, 5)
-		cupArt[owner][index] = { root = group, x = sx, y = ground }
+		local art = Art.cup(rx, tall, colour(owner), owner ~= seat)
+		art.root.Name = `Cup{owner}_{index}`
+		art.root.Position = UDim2.fromOffset(sx, ground)
+		art.root.ZIndex = ground * 2 -- nearer cups cover the ones behind
+		art.root.Parent = field
+		cupArt[owner][index] = { root = art.root, tall = art.tall, rx = art.rx, x = sx, y = ground }
 	end
 
 	local function drawCups()
 		-- only the cups: the ball and its shadow share this layer
 		for _, child in field:GetChildren() do
-			if child:IsA("CanvasGroup") then
+			if string.match(child.Name, "^Cup") then
 				child:Destroy()
 			end
 		end
@@ -267,50 +171,31 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	-- The ball, its shadow, the aim dots and the flight -----------------------
 
-	local shadow = Kit.new("Frame", {
-		Name = "Shadow",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Visible = false,
-		ZIndex = 3,
-		Corner = 1,
-		Theme = { BackgroundColor3 = "text" },
-		Parent = field,
-	})
-	-- A white ball in both themes, ringed in the thrower's colour so it never
-	-- sinks into the table or the cups.
-	local ball = Kit.new("Frame", {
-		Name = "Ball",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Visible = false,
-		Corner = 1,
-		Parent = field,
-	})
-	local ring = Kit.new("UIStroke", { Thickness = 2.5, Parent = ball })
+	local shadow = Art.shadow(field)
+	local ball, ballFor = Art.ball(field)
 
-	local painted = "" -- the theme the ball was last painted for
+	local releaseY = 0 -- where on the screen's table this throw started
 
 	local function paintBall(thrower: number)
-		local token = colour(thrower)
-		painted = Theme.name
-		-- The token that is white depends on the theme. A glide rather than a
-		-- bind, so that it wins over a theme fade already under way.
-		Theme.glide(ball, { BackgroundColor3 = if Theme.name == "dark" then "ink" else "line" }, 0.05)
-		Theme.bind(ring, { Color = token })
-		ball:SetAttribute("Thrower", thrower)
+		releaseY = if thrower == seat then 0 else MIRROR
+		ballFor(colour(thrower))
 	end
 
 	-- Theme has no change signal, but anything bound to it changes colour.
+	local painted = Theme.name
 	local probe = Kit.new("Frame", { Visible = false, Theme = { BackgroundColor3 = "bg" }, Parent = root })
 	maid:add(probe:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
-		local thrower = ball:GetAttribute("Thrower")
-		if thrower and painted ~= Theme.name then
-			paintBall(thrower :: number)
+		if painted ~= Theme.name then
+			painted = Theme.name
+			Art.repaint()
+			drawTable() -- which shade is the edge depends on the theme
+			drawCups()
 		end
 	end))
 
 	local function ballRadius(s: number, z: number): number
 		-- it swells towards the top of the arc, which sells the height
-		return math.max(5, unit * s * 0.45 * (1 + math.max(0, z - 3) * 0.09))
+		return math.max(5, unit * s * 0.45 * (1 + math.max(0, z - 3) * 0.07))
 	end
 
 	-- Draws the ball at a point already flipped into screen space.
@@ -319,15 +204,21 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local drawn = if z > 3 then 3 + (z - 3) * 0.5 else z
 		local sx, sy, s, ground = project(x, y, drawn)
 		local r = ballRadius(s, z)
+		-- their end of the table is at the very top: never let the ball leave it
+		sy = math.max(sy, r + 3 - oy)
 		ball.Position = UDim2.fromOffset(sx + ox, sy + oy)
 		ball.Size = UDim2.fromOffset(r * 2, r * 2)
 		local high = z > Physics.CUP_HEIGHT and not inCup
 		ball.ZIndex = if high then 4000 else math.floor(ground) * 2 + 1
 		ball.Visible = true
 		local fade = math.clamp(z / 14, 0, 1)
-		shadow.Position = UDim2.fromOffset(sx + ox, ground)
+		-- in the hand the shadow sits just under the ball; it drops to the table
+		-- as the ball leaves
+		local away = math.clamp(math.abs(y - releaseY) / 4, 0, 1)
+		shadow.Position = UDim2.fromOffset(sx + ox, sy + oy + r * 0.95 + (ground - sy - oy - r * 0.95) * away)
+		shadow.ZIndex = math.floor(ground) * 2
 		shadow.Size = UDim2.fromOffset(r * (2 - fade), r * (1.1 - 0.6 * fade))
-		shadow.BackgroundTransparency = 0.72 + 0.18 * fade
+		shadow.BackgroundTransparency = (if Theme.name == "dark" then 0.45 else 0.78) + 0.15 * fade
 		shadow.Visible = not inCup
 	end
 
@@ -349,16 +240,21 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	end
 
 	local dots: { Frame } = {}
-	for i = 1, 6 do
+	for i = 1, 7 do
 		dots[i] = Kit.new("Frame", {
 			Name = "Aim" .. i,
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Size = UDim2.fromOffset(8 - i * 0.7, 8 - i * 0.7),
-			BackgroundTransparency = 0.1 + i * 0.1,
+			Size = UDim2.fromOffset(9 - i // 2, 9 - i // 2),
+			BackgroundTransparency = (i - 1) * 0.09,
 			Visible = false,
 			ZIndex = 4500,
 			Corner = 1,
-			Theme = { BackgroundColor3 = "quiet" },
+			Theme = { BackgroundColor3 = "text" },
+		}, {
+			Kit.new(
+				"UIStroke",
+				{ Thickness = 1.5, Transparency = (i - 1) * 0.12, Theme = { Color = "card" } }
+			),
 		})
 	end
 
@@ -392,13 +288,155 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local hint = Kit.text("Flick up to throw", 13, {
 		Name = "Hint",
 		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 1, -12),
-		Size = UDim2.fromOffset(160, 18),
+		Position = UDim2.new(0.5, 0, 1, -28),
+		Size = UDim2.fromOffset(230, 24),
 		TextXAlignment = Enum.TextXAlignment.Center,
-		Theme = { TextColor3 = "quiet" },
+		BackgroundTransparency = 0.1,
+		Corner = 1,
+		Theme = { BackgroundColor3 = "card", TextColor3 = "text" },
 		Visible = false,
 		Parent = overlay,
 	})
+
+	-- Aim mode ----------------------------------------------------------------
+
+	local phase: "aim" | "power" = "aim"
+	local aim = 0
+	local sweepFrom = 0
+	local frozen: number? = nil -- the bar holds still while a finger is down
+	local sweeps = 0 -- bumped to stop the running bar
+	local locked, thrown = false, false -- which hints have been used up
+	local keyboard = UserInputService.KeyboardEnabled
+
+	local bar = Kit.new("Frame", {
+		Name = "PowerBar",
+		Size = UDim2.fromOffset(20, 200),
+		AnchorPoint = Vector2.new(0.5, 0),
+		Visible = false,
+		Corner = 8,
+		Theme = { BackgroundColor3 = "card" },
+		Parent = overlay,
+	}, { Kit.new("UIStroke", { Thickness = 2, Theme = { Color = "quiet" } }) })
+	local fill = Kit.new("Frame", {
+		Name = "Fill",
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.fromScale(0, 1),
+		Size = UDim2.fromScale(1, 0),
+		Corner = 8,
+		Theme = { BackgroundColor3 = "youSoft" },
+		Parent = bar,
+	})
+	-- where each row of standing cups is: the targets to stop the marker on
+	local marks = Kit.group({ Name = "Rows", ZIndex = 2, Parent = bar })
+	local marker = Kit.new("Frame", {
+		Name = "Marker",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Size = UDim2.new(1, 10, 0, 8),
+		ZIndex = 3,
+		Corner = 1,
+		Theme = { BackgroundColor3 = "you" },
+		Parent = bar,
+	}, { Kit.new("UIStroke", { Thickness = 2, Theme = { Color = "text" } }) })
+	Kit.text("Power", 12, {
+		Name = "PowerLabel",
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 1, 6),
+		Size = UDim2.fromOffset(36, 16),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Theme = { TextColor3 = "quiet" },
+		Parent = bar,
+	})
+
+	local function swing(): number
+		-- Fastest through the middle, where the rows are, so a stop takes timing.
+		-- Only this device reads it (the throw sends the number), so cos is safe.
+		return (1 - math.cos(math.pi * (os.clock() - sweepFrom) / SWEEP)) / 2
+	end
+
+	local function showPower(power: number)
+		marker.Position = UDim2.fromScale(0.5, 1 - power)
+		fill.Size = UDim2.fromScale(1, power)
+	end
+
+	local function markRows()
+		marks:ClearAllChildren()
+		local seen: { [number]: boolean } = {}
+		for _, cup in racks[3 - seat] do
+			local _, power = Physics.flickAt(0, cup.y)
+			if cup.up and not seen[math.floor(power * 100)] then
+				seen[math.floor(power * 100)] = true
+				Kit.new("Frame", {
+					Name = "Row",
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.fromScale(0.5, 1 - power),
+					Size = UDim2.new(1, -4, 0, 4),
+					ZIndex = 2,
+					Corner = 1,
+					Theme = { BackgroundColor3 = "opp" },
+					Parent = marks,
+				})
+			end
+		end
+	end
+
+	-- A short dotted line from the ball. It stops well before the cups, so it
+	-- gives the line of the throw and not where it lands.
+	local function showGuide()
+		local on = aiming and mine and turn == seat and not flying and not awaiting and not ctx.state.done
+		local hx, hy = project(0, 0, Physics.RELEASE_HEIGHT)
+		local far, farY = project(aim * Physics.AIM_RANGE * 0.42, 21.2 * 0.42, 0)
+		for i, dot in dots do
+			local f = 0.14 + 0.86 * (i - 1) / (#dots - 1)
+			dot.Position = UDim2.fromOffset(hx + (far - hx) * f, hy + (farY - hy) * f)
+			if aiming then
+				dot.Visible = on
+			end
+		end
+	end
+
+	local function showHint()
+		local ready = mine and turn == seat and not flying and not awaiting and not ctx.state.done
+		if not aiming then
+			hint.Visible = ready and ctx.state.score[seat] == 0
+			return
+		end
+		if phase == "aim" then
+			hint.Text = if keyboard then "Arrows to aim, space to lock" else "Drag left or right to aim"
+			hint.Visible = ready and not locked
+		else
+			hint.Text = if keyboard then "Space to stop the bar" else "Tap to stop. Drag to re-aim"
+			hint.Visible = ready and not thrown
+		end
+	end
+
+	local function toAim()
+		sweeps += 1
+		phase = "aim"
+		frozen = nil
+		bar.Visible = false
+		showHint()
+		showGuide()
+	end
+
+	local function lock()
+		sweeps += 1
+		local run = sweeps
+		phase = "power"
+		locked = true
+		frozen = nil
+		sweepFrom = os.clock()
+		markRows()
+		showPower(0)
+		bar.Visible = true
+		showHint()
+		Sound.play("tap")
+		task.spawn(function()
+			while run == sweeps do
+				showPower(frozen or swing())
+				task.wait()
+			end
+		end)
+	end
 
 	local function showCounter()
 		local token = colour(turn)
@@ -408,7 +446,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		counterText.Text = if left == 1 then "1 throw left" else `{left} throws left`
 		counter.Visible = not ctx.state.done and left > 0
-		hint.Visible = mine and turn == seat and not flying and not awaiting and ctx.state.score[seat] == 0
+		showHint()
+		showGuide()
 	end
 
 	local function note(text: string, token: Theme.Token, x: number, y: number, seconds: number)
@@ -436,6 +475,27 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	local function splash(x: number, y: number, rx: number, owner: number)
 		local token = colour(owner)
+		local ring = Kit.new("Frame", {
+			Name = "Ring",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(x, y),
+			Size = UDim2.fromOffset(rx * 1.6, rx * 1.6 * Art.TILT),
+			BackgroundTransparency = 1,
+			ZIndex = 4150,
+			Corner = 1,
+			Parent = field,
+		})
+		local edge = Kit.new("UIStroke", { Thickness = 3, Theme = { Color = token }, Parent = ring })
+		Motion.to(
+			ring,
+			0.45,
+			{ Size = UDim2.fromOffset(rx * 3.8, rx * 3.8 * Art.TILT) },
+			Enum.EasingStyle.Quad
+		)
+		Motion.to(edge, 0.45, { Transparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		task.delay(0.5, function()
+			ring:Destroy()
+		end)
 		for i = 1, 7 do
 			local angle = math.pi * (0.1 + 0.8 * (i - 1) / 6)
 			local drop = Kit.new("Frame", {
@@ -452,17 +512,22 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Motion.to(drop, 0.22, {
 				Position = UDim2.fromOffset(x - math.cos(angle) * reach, y - math.sin(angle) * reach * 1.3),
 			}, Enum.EasingStyle.Quad)
-			Motion.to(drop, 0.22, {
-				Position = UDim2.fromOffset(x - math.cos(angle) * reach * 1.4, y),
-				BackgroundTransparency = 1,
-				Size = UDim2.fromOffset(3, 3),
-			}, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0.22)
+			-- started later, not tweened with a delay: that would cancel the rise
+			task.delay(0.22, function()
+				Motion.to(drop, 0.22, {
+					Position = UDim2.fromOffset(x - math.cos(angle) * reach * 1.4, y),
+					BackgroundTransparency = 1,
+					Size = UDim2.fromOffset(3, 3),
+				}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+			end)
 			task.delay(0.5, function()
 				drop:Destroy()
 			end)
 		end
 	end
 
+	-- The cup drops through the table: it slides down inside a group that ends at
+	-- its foot, so it is cut off there and fades as it goes.
 	local function removeCup(owner: number, index: number)
 		local art = cupArt[owner][index]
 		racks[owner][index].up = false
@@ -470,15 +535,41 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			return
 		end
 		cupArt[owner][index] = nil
-		local _, _, rx = cupPlace(owner, racks[owner][index])
-		splash(art.x, art.y - Physics.CUP_HEIGHT * rx * LIFT, rx, owner)
-		art.root.ZIndex = 4100
-		Motion.to(art.root, 0.5, {
-			Position = UDim2.fromOffset(art.x, art.y - 46),
-			GroupTransparency = 1,
-		}, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0.12)
+		splash(art.x, art.y - art.tall, art.rx, owner)
+		local size = art.root.Size
+		local foot = art.root.AnchorPoint.Y * size.Y.Offset + art.rx * 0.5
+		local sinker = Kit.new("CanvasGroup", {
+			Name = "Sinking",
+			Position = UDim2.fromOffset(
+				art.x - size.X.Offset / 2,
+				art.y - art.root.AnchorPoint.Y * size.Y.Offset
+			),
+			Size = UDim2.fromOffset(size.X.Offset, foot),
+			BackgroundTransparency = 1,
+			ZIndex = art.root.ZIndex,
+			Parent = field,
+		})
+		art.root.AnchorPoint = Vector2.zero
+		art.root.Position = UDim2.fromOffset(0, 0)
+		art.root.Parent = sinker
+		Motion.to(
+			art.root,
+			0.55,
+			{ Position = UDim2.fromOffset(0, foot * 0.8) },
+			Enum.EasingStyle.Quad,
+			Enum.EasingDirection.In,
+			0.1
+		)
+		Motion.to(
+			sinker,
+			0.55,
+			{ GroupTransparency = 1 },
+			Enum.EasingStyle.Quad,
+			Enum.EasingDirection.In,
+			0.15
+		)
 		task.delay(0.75, function()
-			art.root:Destroy()
+			sinker:Destroy()
 		end)
 	end
 
@@ -500,6 +591,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local run = generation
 		flying = true
 		hint.Visible = false
+		showGuide()
 		paintBall(thrower)
 		-- long rattles play faster so nobody waits on them
 		local rate = math.max(1, flight.time / 1.6)
@@ -571,10 +663,10 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local anchor = Vector2.zero -- the lowest point of this drag, where a flick starts
 
 	local zone = Kit.new("TextButton", {
-		Name = "FlickZone",
+		Name = if aiming then "AimZone" else "FlickZone",
 		BackgroundTransparency = 1,
-		Position = UDim2.fromScale(0, 0.45),
-		Size = UDim2.fromScale(1, 0.55),
+		Position = UDim2.fromScale(0, if aiming then 0 else 0.45),
+		Size = UDim2.fromScale(1, if aiming then 1 else 0.55),
 		ZIndex = 20,
 		Parent = root,
 	})
@@ -587,6 +679,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			dot.Visible = false
 		end
 	end
+
+	local startAim, dragged = 0, false
 
 	local function canThrow(): boolean
 		return mine and turn == seat and not flying and not awaiting and left > 0
@@ -628,11 +722,42 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local hx, hy = ballHome()
 		ball.Position = UDim2.fromOffset(hx + ox, hy + oy)
 		Motion.to(ball, 0.2, { Position = UDim2.fromOffset(hx, hy) }, Enum.EasingStyle.Back)
-		shadow.Position = UDim2.fromOffset(hx, select(4, project(0, 0, 0)))
+		shadow.Position = UDim2.fromOffset(hx, hy + ball.Size.Y.Offset * 0.48)
+	end
+
+	local function throw(x: number, y: number, ox: number, oy: number)
+		awaiting = true
+		flying = true
+		thrown = true
+		left -= 1
+		showCounter()
+		-- Start our copy of the flight before sending: the reply may be immediate.
+		task.spawn(fly, seat, x, y, ox, oy)
+		ctx.act({ x = x, y = y })
+	end
+
+	local function stopBar(power: number)
+		toAim()
+		throw(aim, math.clamp(power, 0, 1), 0, 0)
+	end
+
+	local function steer(to: number)
+		aim = math.clamp(to, -AIM_LIMIT, AIM_LIMIT)
+		showGuide()
 	end
 
 	local function release(at: Vector2)
 		held = nil
+		if aiming then
+			if phase == "aim" then
+				if canThrow() then
+					lock()
+				end
+			elseif frozen and not dragged then
+				stopBar(frozen)
+			end
+			return
+		end
 		hideDots()
 		local now = os.clock()
 		-- the newest sample that is at least WINDOW old, else the first one
@@ -651,16 +776,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			end
 			return
 		end
-		local aim = math.clamp(vx / -vy * AIM_GAIN, -1, 1)
-		local power = powerFor(speed)
 		local ox, oy = dragOffset(at)
-		awaiting = true
-		flying = true
-		left -= 1
-		showCounter()
-		-- Start our copy of the flight before sending: the reply may be immediate.
-		task.spawn(fly, seat, aim, power, ox, oy)
-		ctx.act({ x = aim, y = power })
+		throw(math.clamp(vx / -vy * AIM_GAIN, -1, 1), powerFor(speed), ox, oy)
 	end
 
 	local function pointOf(input: InputObject): Vector2
@@ -678,6 +795,14 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		held = input
 		press = pointOf(input)
+		if aiming then
+			startAim, dragged = aim, false
+			if phase == "power" then
+				frozen = swing()
+				showPower(frozen :: number)
+			end
+			return
+		end
 		anchor = press
 		samples = { { t = os.clock(), x = press.X, y = press.Y } }
 		moveHeld(press)
@@ -700,6 +825,20 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			return
 		end
 		local at = pointOf(input)
+		if aiming then
+			if not dragged and math.abs(at.X - press.X) < SLOP then
+				return
+			end
+			if not dragged then
+				dragged = true
+				press = at -- swing from here, without a jump
+				if phase == "power" then
+					toAim()
+				end
+			end
+			steer(startAim + (at.X - press.X) / math.max(width, 1) * AIM_DRAG)
+			return
+		end
 		table.insert(samples, { t = os.clock(), x = at.X, y = at.Y })
 		while #samples > 2 and os.clock() - samples[2].t > WINDOW do
 			table.remove(samples, 1)
@@ -715,10 +854,33 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	end))
 
 	local function dropDrag()
-		if held then
+		if aiming then
+			held = nil
+			toAim()
+		elseif held then
 			held = nil
 			hideDots()
 		end
+	end
+
+	if aiming then
+		Keys.bind(maid, { Enum.KeyCode.Left, Enum.KeyCode.Right, Enum.KeyCode.Space }, function(key)
+			if not canThrow() or held then
+				return
+			end
+			if key == Enum.KeyCode.Space then
+				if phase == "aim" then
+					lock()
+				else
+					stopBar(swing())
+				end
+				return
+			end
+			if phase == "power" then
+				toAim()
+			end
+			steer(aim + (if key == Enum.KeyCode.Right then AIM_STEP else -AIM_STEP))
+		end)
 	end
 
 	-- Layout and updates ---------------------------------------------------
@@ -730,11 +892,17 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		width, height = size.X, size.Y
 		local farthest = CAMERA / (CAMERA + FAR_EDGE - NEAR_EDGE)
-		bottom = height - 8
+		bottom = height - 18 -- room for the table's front edge
 		local top = height * TOP_PAD
 		depthScale = (bottom - top) / (1 - farthest)
-		unit = math.min((width - 8) / (HALF_TABLE * 2 + 0.2), (bottom - top) / 16)
-		dropDrag()
+		unit = math.min((width - 16) / (HALF_TABLE * 2), (bottom - top) / 13)
+		if not aiming then
+			dropDrag()
+		end
+		-- beside the table, level with the space between the racks
+		bar.Position =
+			UDim2.fromOffset(math.min(width - 18, width / 2 + HALF_TABLE * unit + 24), height * 0.1)
+		bar.Size = UDim2.fromOffset(18, height * 0.4)
 		drawTable()
 		drawCups()
 		showCounter()
@@ -847,6 +1015,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		destroy = function()
 			alive = false
 			generation += 1
+			sweeps += 1
 			maid:clean()
 		end,
 	}

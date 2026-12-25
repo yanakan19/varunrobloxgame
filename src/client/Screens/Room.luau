@@ -305,10 +305,13 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 				action.Interactable = not waiting
 			else
 				note.Text = "The match starts as soon as your friend arrives."
-				action.Text = "Warm up against the CPU"
+				action.Text = if Games.solo(room.gameId)
+					then "Warm up with practice"
+					else "Warm up against the CPU"
 				action.Interactable = true
 			end
-			action.Visible = (room.phase == "after" and theirs ~= nil) or Games.hasCpu(room.gameId)
+			local warm = Games.solo(room.gameId) or Games.hasCpu(room.gameId)
+			action.Visible = (room.phase == "after" and theirs ~= nil) or warm
 			local alone = theirs == nil
 			inviteHead.Visible, list.Visible, more.Visible = alone, alone, alone
 

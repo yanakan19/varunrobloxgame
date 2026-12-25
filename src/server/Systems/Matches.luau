@@ -7,6 +7,7 @@ local Games = require(script.Parent.Games)
 local Net = require(script.Parent.Net)
 local Profiles = require(script.Parent.Profiles)
 local Records = require(script.Parent.Records)
+local Catalog = require(ReplicatedStorage.Shared.Catalog)
 local Types = require(ReplicatedStorage.Shared.Types)
 
 local COUNTDOWN = 3
@@ -103,6 +104,29 @@ local function sendStart(match: Match, seat: number)
 	})
 end
 
+-- The number each seat keeps, only from a game played to its end: an abandoned one
+-- could leave, say, a very low stroke count.
+local function values(match: Match, result: Types.Result): { number }?
+	local info = Catalog.byId[match.gameId]
+	local way = info and info.best
+	if not way then
+		return nil
+	end
+	local out: { number } = {}
+	for seat = 1, 2 do
+		if match.rules.best then
+			local ok, value = pcall(match.rules.best, match.state, seat)
+			if ok then
+				(out :: any)[seat] = value
+			end
+		elseif way == "high" and result.score then
+			-- A high-score game without the function: its score is the number.
+			out[seat] = result.score[seat]
+		end
+	end
+	return out
+end
+
 local function finish(match: Match, result: Types.Result, quitter: number?)
 	if match.done then
 		return
@@ -121,6 +145,7 @@ local function finish(match: Match, result: Types.Result, quitter: number?)
 		result = result,
 		seconds = math.max(0, serverNow() - match.startedAt),
 		quitter = quitter,
+		values = if quitter or result.reason == "error" then nil else values(match, result),
 	})
 	if recorded then
 		for seat, outcome in outcomes do
@@ -130,6 +155,7 @@ local function finish(match: Match, result: Types.Result, quitter: number?)
 				outcome = outcome.outcome,
 				xp = outcome.xp,
 				versus = outcome.versus,
+				best = outcome.best,
 			})
 		end
 	else

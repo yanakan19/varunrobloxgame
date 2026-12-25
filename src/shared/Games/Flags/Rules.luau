@@ -1,6 +1,7 @@
 --!strict
 -- Flags: ten rounds, both see the same flag and four names, in step.
 -- Action: { round = current round, choice = 1..4 }
+-- Solo (practice): seat 1 alone, so its answer is what ends a round.
 local Check = require("../../Check")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
@@ -18,6 +19,7 @@ export type State = {
 	score: { number },
 	marks: { { boolean } }, -- [seat][round] right or not
 	done: boolean,
+	solo: boolean,
 }
 
 local Rules = {
@@ -156,7 +158,7 @@ function Rules.distractors(answer: string, rng: any): { string }
 	return chosen
 end
 
-function Rules.new(seed: number, _first: number): State
+function Rules.new(seed: number, _first: number, options: Types.Options?): State
 	local rng = Rng.new(seed)
 	local byDifficulty: { { string } } = { {}, {}, {} }
 	for _, country in Countries.list do
@@ -186,6 +188,7 @@ function Rules.new(seed: number, _first: number): State
 		score = { 0, 0 },
 		marks = { {}, {} },
 		done = false,
+		solo = options ~= nil and options.solo == true,
 	}
 end
 
@@ -194,7 +197,7 @@ function Rules.turn(_state: State): number
 end
 
 function Rules.validate(state: State, seat: number, action: unknown, now: number): boolean
-	if state.done or state.phase ~= "ask" or type(action) ~= "table" then
+	if state.done or (state.solo and seat ~= 1) or state.phase ~= "ask" or type(action) ~= "table" then
 		return false
 	end
 	local round, choice = (action :: any).round, (action :: any).choice
@@ -228,7 +231,7 @@ function Rules.apply(state: State, seat: number, action: any, now: number): { Ty
 	state.picks[seat] = action.choice
 	state.pickedAt[seat] = now
 	local events: { Types.Event } = { { kind = "pick", seat = seat } }
-	if state.picks[3 - seat] ~= 0 then
+	if state.solo or state.picks[3 - seat] ~= 0 then
 		table.insert(events, reveal(state, now))
 	end
 	return events
@@ -264,7 +267,12 @@ function Rules.result(state: State): Types.Result?
 		return nil
 	end
 	local a, b = state.score[1], state.score[2]
-	return { winner = if a == b then 0 elseif a > b then 1 else 2, reason = "rounds", score = { a, b } }
+	local winner = if state.solo then 1 elseif a == b then 0 elseif a > b then 1 else 2
+	return { winner = winner, reason = "rounds", score = { a, b } }
+end
+
+function Rules.best(state: State, seat: number): number?
+	return if state.score[seat] > 0 then state.score[seat] else nil
 end
 
 function Rules.view(state: State, seat: number): any
@@ -289,6 +297,7 @@ function Rules.view(state: State, seat: number): any
 			then { answer = round.answer, picks = table.clone(state.picks), gains = table.clone(state.gains) }
 			else nil,
 		done = state.done,
+		solo = if state.solo then true else nil,
 	}
 end
 

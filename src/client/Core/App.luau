@@ -133,7 +133,21 @@ local function openMatch(session: any, warmup: string?)
 	end)
 end
 
+function app.practice(gameId: string, warmup: string?)
+	if not Games.has(gameId) then
+		app.toast("This game is not available here.")
+		return
+	end
+	Router.dismiss()
+	openMatch(Session.solo(gameId), warmup)
+end
+
+-- `level` is ignored for games you practise instead.
 function app.playCpu(gameId: string, level: Types.Level, warmup: string?)
+	if Games.solo(gameId) then
+		app.practice(gameId, warmup)
+		return
+	end
 	if not Games.has(gameId) or not Games.hasCpu(gameId) then
 		app.toast("The CPU cannot play that one yet.")
 		return
@@ -279,19 +293,78 @@ function app.leaveRoom()
 	task.spawn(call, "RoomLeave", {})
 end
 
-function app.confirmLeaveRoom()
+function app.confirmLeaveRoom(after: (() -> ())?)
 	local current: Types.Room? = Store.get("room")
 	if current and (#current.members > 1 or #current.invites > 0) then
-		Sheets.confirm(
-			"Leave this room?",
-			"Its code will stop working for you.",
-			"Leave",
-			"Stay",
-			app.leaveRoom
-		)
+		Sheets.confirm("Leave this room?", "Its code will stop working for you.", "Leave", "Stay", function()
+			app.leaveRoom()
+			if after then
+				after()
+			end
+		end)
 	else
 		app.leaveRoom()
+		if after then
+			after()
+		end
 	end
+end
+
+local function home()
+	if search then
+		app.cancelQueue()
+	end
+	app.closeMatch()
+	app.tab("Play")
+end
+
+function app.mainMenu()
+	local online = match ~= nil and match.session.online
+	if online then
+		app.leaveRoom()
+		home()
+	elseif Store.get("room") then
+		-- A warm-up: leaving also gives up the room, which may have someone waiting on it.
+		app.confirmLeaveRoom(home)
+	else
+		home()
+	end
+end
+
+-- A way to play was picked, from a game's sheet or after a match. What we were in
+-- is only left now that there is somewhere else to go.
+function app.play(how: "friend" | "find" | "cpu" | "practice", gameId: string, level: Types.Level?)
+	local warmup = app.warmupKind()
+	local online = match ~= nil and match.session.online
+	if how == "cpu" or how == "practice" then
+		if online then
+			app.leaveRoom()
+		end
+		if how == "cpu" then
+			app.playCpu(gameId, level :: Types.Level, warmup)
+		else
+			app.practice(gameId, warmup)
+		end
+		return
+	end
+	if search then
+		app.cancelQueue()
+	end
+	-- A friend can join the room you warmed up in; a stranger cannot.
+	if online or (how == "find" and Store.get("room")) then
+		app.leaveRoom()
+	else
+		app.closeMatch()
+	end
+	if how == "friend" then
+		app.playFriend(gameId)
+	else
+		app.quickMatch({ gameId })
+	end
+end
+
+function app.changeOpponent(gameId: string)
+	Sheets.game(app, gameId, nil, true)
 end
 
 -- Invite from the Friends tab: make a room first if there is none.

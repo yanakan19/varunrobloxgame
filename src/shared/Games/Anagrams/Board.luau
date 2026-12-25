@@ -1,0 +1,79 @@
+--!strict
+-- Picks six letters and lists every word they can spell, each letter used once.
+local Rng = require("../../Rng")
+local Dictionary = require("../../Words/Dictionary")
+local Bases = require("./Bases")
+
+export type Board = { letters: string, words: { string } }
+
+local Board = {}
+
+local bases: { string } = {}
+for word in string.gmatch(Bases, "%a+") do
+	table.insert(bases, word :: string)
+end
+
+Board.bases = bases
+
+local function count(letters: string): { number }
+	local counts = table.create(26, 0)
+	for i = 1, #letters do
+		counts[string.byte(letters, i) - 96] += 1
+	end
+	return counts
+end
+
+-- Can `word` be made from `letters`? Lower case only.
+function Board.fits(letters: string, word: string): boolean
+	local left = count(letters)
+	for i = 1, #word do
+		local code = string.byte(word, i) - 96
+		if code < 1 or code > 26 or left[code] == 0 then
+			return false
+		end
+		left[code] -= 1
+	end
+	return true
+end
+
+-- Every dictionary word of 3 to 6 letters on these letters. One pass over the
+-- dictionary that gives up on a word at its first missing letter: a few ms.
+function Board.solve(letters: string): { string }
+	local have = count(letters)
+	local used = table.create(26, 0)
+	local words: { string } = {}
+	for size = 3, 6 do
+		local block = Dictionary.block(size)
+		for offset = 0, #block - size, size do
+			local i = 1
+			while i <= size do
+				local code = string.byte(block, offset + i) - 96
+				if used[code] == have[code] then
+					break
+				end
+				used[code] += 1
+				i += 1
+			end
+			if i > size then
+				table.insert(words, string.sub(block, offset + 1, offset + size))
+			end
+			for k = 1, i - 1 do
+				used[string.byte(block, offset + k) - 96] -= 1
+			end
+		end
+	end
+	return words
+end
+
+function Board.generate(rng: Rng.Rng): Board
+	local base = rng:pick(bases)
+	local faces = string.split(base, "")
+	local letters = base
+	-- Never start with the six-letter word already spelled out.
+	while table.find(bases, letters) do
+		letters = table.concat(rng:shuffle(faces))
+	end
+	return { letters = letters, words = Board.solve(letters) }
+end
+
+return Board

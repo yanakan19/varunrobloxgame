@@ -6,6 +6,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Cloud = require(script.Parent.Cloud)
 local Profiles = require(script.Parent.Profiles)
+local Catalog = require(ReplicatedStorage.Shared.Catalog)
 local Types = require(ReplicatedStorage.Shared.Types)
 local Xp = require(ReplicatedStorage.Shared.Xp)
 
@@ -16,11 +17,13 @@ export type Summary = {
 	result: Types.Result,
 	seconds: number,
 	quitter: number?, -- seat that left or ran out of time twice
+	values: { number }?, -- by seat: the number to keep, for games that keep one
 }
 export type Outcome = {
 	outcome: "win" | "loss" | "draw",
 	xp: Types.XpGain,
 	versus: Types.HeadToHead?,
+	best: Types.Best?,
 }
 
 local Records = {}
@@ -165,22 +168,122 @@ local function remember(data: Profiles.Data, entry: Types.HistoryEntry)
 	end
 end
 
+-- Bests ----------------------------------------------------------------------
+
+type Mark = Profiles.Mark
+
+local function beats(a: number, b: number, way: string): boolean
+	return if way == "low" then a < b else a > b
+end
+
+local function pick(way: string, a: number?, b: number?): number?
+	if not a or not b then
+		return a or b
+	end
+	return if beats(b, a, way) then b else a
+end
+
+local function mark(data: Profiles.Data, key: string): Mark
+	local found: Mark = data.marks[key] or ({} :: Mark)
+	data.marks[key] = found
+	return found
+end
+
+local function todayOf(found: Mark?): number?
+	return if found and found.day == today() then found.today else nil
+end
+
+local function keep(found: Mark, value: number, way: string)
+	found.today = pick(way, todayOf(found), value)
+	found.day = today()
+	found.all = pick(way, found.all, value)
+end
+
+-- Older saves kept a top score in the record, which is the best of a high-score game.
+local function seed(data: Profiles.Data, gameId: string)
+	local record = data.games[gameId]
+	local info = Catalog.byId[gameId]
+	if record and record.best and info and info.best == "high" and not data.marks[gameId] then
+		data.marks[gameId] = { all = record.best }
+	end
+end
+
+-- Which best a result just beat. There has to have been one to beat.
+local function fresh(value: number?, today_: number?, all: number?, way: string): ("today" | "all")?
+	if not value then
+		return nil
+	elseif all and beats(value, all, way) then
+		return "all"
+	elseif today_ and beats(value, today_, way) then
+		return "today"
+	end
+	return nil
+end
+
+-- A score game: compared with the better of your matches and your practice, and
+-- kept under `key`. `value` is nil when nothing was earned.
+local function scored(data: Profiles.Data, gameId: string, key: string, value: number?): Types.Best
+	local way = (Catalog.byId[gameId] :: any).best :: string
+	seed(data, gameId)
+	local people, practice = data.marks[gameId], data.marks[gameId .. "/practice"]
+	local before = pick(way, todayOf(people), todayOf(practice))
+	local ever = pick(way, people and people.all, practice and practice.all)
+	if value then
+		keep(mark(data, key), value, way)
+	end
+	return {
+		kind = "score",
+		value = value,
+		today = pick(way, before, value),
+		all = pick(way, ever, value),
+		fresh = fresh(value, before, ever, way),
+	}
+end
+
+-- A win streak, already moved on to `run`. `ever` is the best there was before.
+local function streak(found: Mark, run: number, ever: number?): Types.Best
+	local before = todayOf(found)
+	found.all = ever
+	local beaten = fresh(run, before, ever, "high")
+	keep(found, run, "high")
+	local function some(value: number?): number?
+		return if value and value > 0 then value else nil
+	end
+	-- A zero is nothing to have beaten.
+	if not some(if beaten == "all" then ever else before) then
+		beaten = nil
+	end
+	return { kind = "streak", value = run, today = some(found.today), all = some(found.all), fresh = beaten }
+end
+
+local function advance(run: number, outcome: string): number
+	-- A draw neither adds to a streak nor ends it.
+	return if outcome == "win" then run + 1 elseif outcome == "loss" then 0 else run
+end
+
 -- One player's side of a match. Also used for results delivered by message.
-local function apply(data: Profiles.Data, match: any): number
+local function apply(data: Profiles.Data, match: any): (number, Types.Best?)
 	local day = daily(data)
 	local outcome: string = match.outcome
 
 	data.played += 1
 	count(data.total, outcome)
+	seed(data, match.game)
 	local record: Types.GameRecord = data.games[match.game]
 		or { w = 0, l = 0, d = 0, streak = 0, bestStreak = 0 }
 	data.games[match.game] = record
 	count(record :: any, outcome)
-	record.streak = if outcome == "win" then record.streak + 1 else 0
+	local ever = record.bestStreak
+	record.streak = advance(record.streak, outcome)
 	record.bestStreak = math.max(record.bestStreak, record.streak)
 	local score: { number }? = match.score
-	if score and score[1] then
-		record.best = math.max(record.best or score[1], score[1])
+	local info = Catalog.byId[match.game]
+	local best: Types.Best? = nil
+	if info and info.best then
+		best = scored(data, match.game, match.game, match.value)
+		record.best = mark(data, match.game).all
+	elseif info then
+		best = streak(mark(data, match.game), record.streak, ever)
 	end
 
 	remember(data, {
@@ -208,7 +311,7 @@ local function apply(data: Profiles.Data, match: any): number
 		end
 	end
 	data.xp += gained
-	return gained
+	return gained, best
 end
 
 local function gain(data: Profiles.Data?, gained: number): Types.XpGain
@@ -249,11 +352,13 @@ function Records.record(summary: Summary): { Outcome }
 			at = os.time(),
 			seconds = summary.seconds,
 			quit = summary.quitter == seat,
+			value = summary.values and summary.values[seat],
 		}
 		local gained = 0
+		local best: Types.Best? = nil
 		local data = Profiles.data(player.userId)
 		if data and Profiles.loaded(player.userId) then
-			gained = apply(data, match)
+			gained, best = apply(data, match)
 		else
 			-- Moved servers with the match unfinished: their new session applies it.
 			-- (Data that never loaded has no session to receive this either.)
@@ -262,7 +367,7 @@ function Records.record(summary: Summary): { Outcome }
 			end
 			data = nil
 		end
-		outcomes[seat] = { outcome = outcome, xp = gain(data, gained) }
+		outcomes[seat] = { outcome = outcome, xp = gain(data, gained), best = best }
 	end
 
 	if bothSaveable then
@@ -283,19 +388,28 @@ function Records.record(summary: Summary): { Outcome }
 	return outcomes
 end
 
+-- Small XP for games nobody else saw, capped a day.
+local function small(data: Profiles.Data): Types.XpGain
+	local day = daily(data)
+	local gained = math.clamp(Xp.CPU_DAILY_CAP - day.cpuXp, 0, Xp.CPU)
+	day.cpuXp += gained
+	data.xp += gained
+	return gain(data, gained)
+end
+
 -- A game against the computer. Small capped XP, kept apart from real records.
 function Records.cpu(
 	userId: number,
 	gameId: string,
 	level: Types.Level,
 	outcome: "win" | "loss" | "draw",
-	score: { number }?
-): Types.XpGain
+	score: { number }?,
+	value: number?
+): (Types.XpGain, Types.Best?)
 	local data = Profiles.data(userId)
 	if not data or not Profiles.loaded(userId) then
-		return gain(nil, 0)
+		return gain(nil, 0), nil
 	end
-	local day = daily(data)
 	local levels = data.cpu[gameId] or {}
 	data.cpu[gameId] = levels
 	levels[level] = levels[level] or tally()
@@ -309,10 +423,29 @@ function Records.cpu(
 		at = os.time(),
 		level = level,
 	})
-	local gained = math.clamp(Xp.CPU_DAILY_CAP - day.cpuXp, 0, Xp.CPU)
-	day.cpuXp += gained
-	data.xp += gained
-	return gain(data, gained)
+	local best: Types.Best
+	local info = Catalog.byId[gameId]
+	if info and info.best then
+		-- The number came from the client, like practice.
+		best = scored(data, gameId, gameId .. "/practice", value)
+	else
+		local found = mark(data, gameId .. "/" .. level)
+		local run = found.run or 0
+		found.run = advance(run, outcome)
+		best = streak(found, found.run :: number, found.all)
+	end
+	return small(data), best
+end
+
+-- Practice on a game played alone. Reported by the client, so it is only ever shown
+-- back to them: no match history, no records others can see.
+function Records.practice(userId: number, gameId: string, value: number?): (Types.XpGain, Types.Best?)
+	local data = Profiles.data(userId)
+	if not data or not Profiles.loaded(userId) then
+		return gain(nil, 0), nil
+	end
+	local best = scored(data, gameId, gameId .. "/practice", value)
+	return small(data), best
 end
 
 function Records.flush(seconds: number)

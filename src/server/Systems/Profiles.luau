@@ -9,8 +9,12 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Cloud = require(script.Parent.Cloud)
 local Net = require(script.Parent.Net)
 local ProfileStore = require(script.Parent.Parent.Packages.ProfileStore)
+local Catalog = require(ReplicatedStorage.Shared.Catalog)
 local Types = require(ReplicatedStorage.Shared.Types)
 local Xp = require(ReplicatedStorage.Shared.Xp)
+
+-- A best: ever, and the best of UTC day `day`. `run` is a CPU win streak.
+export type Mark = { all: number?, today: number?, day: number?, run: number? }
 
 export type Data = {
 	version: number,
@@ -21,6 +25,9 @@ export type Data = {
 	games: { [string]: Types.GameRecord },
 	cpu: { [string]: { [string]: Types.Tally } },
 	history: { Types.HistoryEntry },
+	-- gameId = against people; gameId/practice = reported by the client, so only ever
+	-- shown to its owner; gameId/level = a streak against the CPU.
+	marks: { [string]: Mark },
 	settings: Types.Settings,
 	daily: { day: number, first: boolean, cpuXp: number, versus: { [string]: number } },
 }
@@ -43,6 +50,7 @@ local TEMPLATE: Data = {
 	games = {},
 	cpu = {},
 	history = {},
+	marks = {},
 	settings = { theme = "light", sound = true, haptics = true },
 	daily = { day = 0, first = false, cpuXp = 0, versus = {} },
 }
@@ -218,12 +226,37 @@ function Profiles.info(player: Player): Types.PlayerInfo
 	return { userId = player.UserId, name = player.DisplayName, level = Profiles.level(player.UserId) }
 end
 
-local function public(userId: number, data: Data): Types.Profile
+-- What others see is only results against people: everything else could be faked.
+local function public(userId: number, data: Data, own: boolean?): Types.Profile
 	local favourite, most = nil :: string?, 0
 	for gameId, record in data.games do
 		local count = record.w + record.l + record.d
 		if count > most or (count == most and favourite and gameId < favourite) then
 			favourite, most = gameId, count
+		end
+	end
+	local games: any = copy(data.games)
+	for gameId, record in games do
+		local info = Catalog.byId[gameId]
+		local mark = data.marks[gameId]
+		-- Older saves kept a top score for every game; only high-score games keep one now.
+		record.best = if mark
+				and info
+				and info.best
+			then mark.all
+			elseif info and info.best == "high" then record.best
+			else nil
+	end
+	local marks: { [string]: Mark } = {}
+	for key, mark in data.marks do
+		if own or not string.find(key, "/", 1, true) then
+			marks[key] = copy(mark)
+		end
+	end
+	local history: { Types.HistoryEntry } = {}
+	for _, entry in data.history do
+		if own or entry.opponentId ~= 0 then
+			table.insert(history, copy(entry))
 		end
 	end
 	return {
@@ -234,10 +267,11 @@ local function public(userId: number, data: Data): Types.Profile
 		played = data.played,
 		favourite = favourite,
 		total = copy(data.total),
-		games = copy(data.games),
-		cpu = copy(data.cpu),
-		history = copy(data.history),
-	}
+		games = games,
+		cpu = if own then copy(data.cpu) else {},
+		history = history,
+		marks = marks,
+	} :: any
 end
 
 -- Reads someone who is not on this server without taking their session.
@@ -273,9 +307,9 @@ local function lookup(userId: number): Data?
 end
 
 -- nil if this person has never played, or their data cannot be read right now.
-function Profiles.view(userId: number): Types.Profile?
+function Profiles.view(userId: number, own: boolean?): Types.Profile?
 	local data = Profiles.data(userId) or lookup(userId)
-	return data and public(userId, data)
+	return data and public(userId, data, own)
 end
 
 return Profiles

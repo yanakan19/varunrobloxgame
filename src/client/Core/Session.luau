@@ -3,6 +3,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+local Bests = require(script.Parent.Bests)
 local Games = require(script.Parent.Games)
 local Net = require(script.Parent.Net)
 local Store = require(script.Parent.Store)
@@ -21,6 +22,8 @@ export type Handlers = {
 
 export type Session = {
 	online: boolean,
+	solo: boolean, -- practice: nobody in seat 2
+	value: number?, -- practice and CPU: the number this game earned, if it keeps one
 	matchId: string,
 	gameId: string,
 	seat: number,
@@ -138,6 +141,7 @@ function Session.online(start: Types.MatchStart): Session
 	local session, push = base()
 	local rules = Games.rules(start.gameId)
 	session.online = true
+	session.solo = false
 	session.matchId = start.matchId
 	session.gameId = start.gameId
 	session.seat = start.seat
@@ -177,20 +181,52 @@ end
 
 local matches = 0
 
+-- One seed per game per UTC day, the same on every device.
+local function daily(gameId: string): number
+	local seed = math.floor(serverNow() / 86400)
+	for i = 1, #gameId do
+		seed = (seed * 31 + string.byte(gameId, i)) % 2 ^ 30
+	end
+	return seed + 1
+end
+
+-- The number to keep from a finished game, for games that keep one.
+local function earned(rules: any, gameId: string, state: any, result: Types.Result): number?
+	local info = Games.info(gameId)
+	if not info or not info.best or result.reason == "timeout" then
+		return nil
+	end
+	local best: ((any, number) -> number?)? = rules.best
+	if best then
+		return best(state, 1)
+	end
+	-- A high-score game without the function: its score is the number.
+	return if info.best == "high" and result.score then result.score[1] else nil
+end
+
 -- The engine loop from docs/ARCHITECTURE.md, run here. The player is seat 1.
-function Session.cpu(gameId: string, level: Types.Level): Session
+-- Without a level there is nobody in seat 2: practice.
+local function here(gameId: string, level: Types.Level?): Session
 	local session, push, idle = base()
 	local rules = Games.rules(gameId)
-	local cpu = Games.cpu(gameId)
+	local solo = level == nil
+	local cpu = if solo then nil else Games.cpu(gameId)
 	matches += 1
 	local random = Random.new()
 	local seed = random:NextInteger(1, 2 ^ 30)
+	local info = Games.info(gameId)
+	if solo and info and info.daily then
+		seed = daily(gameId)
+	end
 	local rng = Rng.new(seed + 7)
-	local state = rules.new(seed, random:NextInteger(1, 2))
+	local state = if solo
+		then rules.new(seed, 1, { solo = true })
+		else rules.new(seed, random:NextInteger(1, 2))
 
 	local profile: Types.Profile? = Store.get("profile")
 	session.online = false
-	session.matchId = "cpu" .. matches
+	session.solo = solo
+	session.matchId = (if solo then "practice" else "cpu") .. matches
 	session.gameId = gameId
 	session.seat = 1
 	session.level = level
@@ -200,7 +236,7 @@ function Session.cpu(gameId: string, level: Types.Level): Session
 			name = if profile then profile.name else "You",
 			level = if profile then profile.level else 1,
 		},
-		{ userId = 0, name = "CPU", level = 0, cpu = level },
+		{ userId = 0, name = if solo then "" else "CPU", level = 0, cpu = level },
 	}
 	session.startedAt = serverNow() + COUNTDOWN
 	session.turnSeconds = rules.turnSeconds
@@ -237,33 +273,51 @@ function Session.cpu(gameId: string, level: Types.Level): Session
 	end
 
 	local function report(result: Types.Result, seconds: number)
-		local outcome: "win" | "loss" | "draw" = if result.winner == 0
+		local outcome: "win" | "loss" | "draw" = if solo or result.winner == 0
 			then "draw"
 			elseif result.winner == 1 then "win"
 			else "loss"
+		session.value = earned(rules, gameId, state, result)
 		task.spawn(function()
-			local reply = Net.call("CpuResult", {
-				gameId = gameId,
-				level = level,
-				outcome = outcome,
-				seconds = math.floor(seconds),
-				score = result.score,
-			})
+			local reply = if solo
+				then Net.call("PracticeResult", {
+					gameId = gameId,
+					seconds = math.floor(seconds),
+					value = session.value,
+				})
+				else Net.call("CpuResult", {
+					gameId = gameId,
+					level = level,
+					outcome = outcome,
+					seconds = math.floor(seconds),
+					score = result.score,
+					value = session.value,
+				})
+			local data: any = if reply.ok then reply.data else nil
 			local mine: Types.Profile? = Store.get("profile")
-			local xp: Types.XpGain = if reply.ok and reply.data
-				then reply.data
+			local xp: Types.XpGain = if data
+				then data.xp
 				else {
 					gained = 0,
 					xp = if mine then mine.xp else 0,
 					level = if mine then mine.level else 1,
 					leveledUp = false,
 				}
-			if mine and reply.ok then
+			if mine and data then
 				local updated = table.clone(mine)
 				updated.xp, updated.level = xp.xp, xp.level
 				Store.set("profile", updated)
+				Bests.remember(gameId, level or "practice", data.best)
 			end
-			push({ ending = { matchId = session.matchId, result = result, outcome = outcome, xp = xp } })
+			push({
+				ending = {
+					matchId = session.matchId,
+					result = result,
+					outcome = outcome,
+					xp = xp,
+					best = if data then data.best else nil,
+				},
+			})
 		end)
 	end
 
@@ -308,7 +362,7 @@ function Session.cpu(gameId: string, level: Types.Level): Session
 	local function think(now: number)
 		thinking = true
 		task.spawn(function()
-			local ok, wait, action = pcall(cpu.next, state, 2, level, rng, now)
+			local ok, wait, action = pcall((cpu :: any).next, state, 2, level, rng, now)
 			thinking = false
 			if done then
 				return
@@ -324,7 +378,7 @@ function Session.cpu(gameId: string, level: Types.Level): Session
 
 	local function cpuStep(now: number)
 		local turn = rules.turn(state)
-		if thinking or now < wake or (turn ~= 0 and turn ~= 2) then
+		if not cpu or thinking or now < wake or (turn ~= 0 and turn ~= 2) then
 			return
 		end
 		-- In turn games the CPU lets the player's animations finish first.
@@ -409,6 +463,14 @@ function Session.cpu(gameId: string, level: Types.Level): Session
 	end
 
 	return session
+end
+
+function Session.cpu(gameId: string, level: Types.Level): Session
+	return here(gameId, level)
+end
+
+function Session.solo(gameId: string): Session
+	return here(gameId, nil)
 end
 
 return Session
