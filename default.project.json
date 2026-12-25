@@ -1,0 +1,14 @@
+{
+  "name": "Minigames",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": { "Shared": { "$path": "src/shared" } },
+    "ServerScriptService": { "Server": { "$path": "src/server" } },
+    "StarterPlayer": {
+      "StarterPlayerScripts": { "Client": { "$path": "src/client" } }
+    },
+    "StarterGui": { "$properties": { "ScreenOrientation": "Portrait", "ResetPlayerGuiOnSpawn": false } },
+    "Players": { "$properties": { "CharacterAutoLoads": false } },
+    "Workspace": { "$properties": { "StreamingEnabled": false } }
+  }
+}
