@@ -2,6 +2,15 @@
 
 Written by `tools/release.py` from `src/shared/Versions.json`.
 
+## 1.2: Party Lobby
+
+26 December 2026
+
+- Party Lobby: play a mix of games with a friend
+- New: 2048, Ultimate Tic-Tac-Toe, Colour Connect
+- Realistic boats in Sea Battle
+- Quitting in seconds no longer gives a win
+
 ## 1.1: The big new look
 
 25 December 2026

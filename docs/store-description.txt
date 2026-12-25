@@ -5,9 +5,9 @@ Simple 1v1 minigames. Pick a game, pick an opponent, play!
 🆕 VERSION {version}: {title}
 {notes}
 
-🎮 17 GAMES SO FAR
-♟️ Board: Chess, Four in a Row, Five in a Row, Tic-Tac-Toe, Dots & Boxes, Filler, Sea Battle, 21 Race
-🧠 Brain: Word Guess, Word Hunt, Anagrams, Math Battle, Flags
+🎮 20 GAMES SO FAR
+♟️ Board: Chess, Four in a Row, Five in a Row, Tic-Tac-Toe, Ultimate Tic-Tac-Toe, Dots & Boxes, Filler, Sea Battle, 21 Race
+🧠 Brain: Word Guess, Word Hunt, Anagrams, Math Battle, Flags, 2048, Colour Connect
 🎯 Arcade: Cup Pong, 8 Ball Pool, Mini Golf, Stack Up
 
 ✨ SIMPLE BY DESIGN
