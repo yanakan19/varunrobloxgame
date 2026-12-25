@@ -11,6 +11,7 @@ step() { local name=$1; shift; if out=$("$@" 2>&1); then echo "ok    $name"; els
 
 step "format" stylua --check src tests/unit $([ -d tests/sim ] && echo tests/sim) --glob '**/*.luau' --glob '!src/server/Packages/**'
 rojo sourcemap default.project.json -o sourcemap.json >/dev/null 2>&1
+step "release notes" tools/release.py --check
 step "types" luau-lsp analyze --platform=roblox --sourcemap=sourcemap.json \
 	--definitions:@roblox="$DEFS" --ignore='src/server/Packages/**' src
 if [ "${1:-}" != "--quick" ]; then

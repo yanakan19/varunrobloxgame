@@ -1,0 +1,20 @@
+Simple 1v1 minigames. Pick a game, pick an opponent, play!
+
+👥 Challenge a friend, get matched with someone new, or take on the CPU.
+
+🆕 VERSION {version}: {title}
+{notes}
+
+🎮 17 GAMES SO FAR
+♟️ Board: Chess, Four in a Row, Five in a Row, Tic-Tac-Toe, Dots & Boxes, Filler, Sea Battle, 21 Race
+🧠 Brain: Word Guess, Word Hunt, Anagrams, Math Battle, Flags
+🎯 Arcade: Cup Pong, 8 Ball Pool, Mini Golf, Stack Up
+
+✨ SIMPLE BY DESIGN
+- Clean, flat screens made to run light, even on older phones
+- Short, calm animations with no flashing effects
+- Light and dark themes that are easy on the eyes
+
+🏆 Earn XP, beat your best scores and see who's ahead between you and your friends.
+
+More games on the way!

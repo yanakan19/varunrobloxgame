@@ -148,6 +148,7 @@ Chosen on the game page and in the lobby. Quick Match always uses the usual numb
 - Show me on leaderboards
 - Quick messages from opponents: on or off
 - How to Play popups: show again
+- **What's New:** the version number and the full version history. It also opens once by itself after an update
 - **Reset all progress**, paid with Robux. The full steps are in `MONEY-PLAN.md`.
 
 ## 9. Left over from before
@@ -183,7 +184,7 @@ Air Hockey and Table Tennis need a small trial first: both players hit the same 
 
 ## 11. Agents
 
-All Sonnet, never more than two at once. You approve after step 1, and can test after every step.
+All Sonnet, never more than three at once. You approve after step 1, and can test after every step.
 
 | Step | Slot A | Slot B |
 | --- | --- | --- |
@@ -201,3 +202,16 @@ All Sonnet, never more than two at once. You approve after step 1, and can test 
 Past agents used roughly 140,000 to 200,000 tokens and 6 to 15 minutes per game. The nine games in the next batch are therefore the largest part.
 
 I check each agent's pictures and run every test before anything reaches you.
+
+## 12. Versions
+
+One file, `src/shared/Versions.json`, feeds the What's New screen, `CHANGELOG.md` and the Roblox description, so they always match. The description shows only the newest version, because Roblox allows 1,000 characters.
+
+| Version | What it brings |
+| --- | --- |
+| 1.0 | First release, 17 games (live now) |
+| 1.1 | New look, new Home, centred boards, How to Play, rounds, favourites, version history |
+| 1.2 | Social and leaderboards, new Profile, flairs, Settings |
+| 1.3 | Realistic Cup Pong, 8 Ball Pool and Mini Golf; new 21 Race, Four and Five in a Row, Filler |
+| 1.4 | Shop, and ready for under-16s |
+| 1.5 onwards | One new game each, in the order in section 10 |
