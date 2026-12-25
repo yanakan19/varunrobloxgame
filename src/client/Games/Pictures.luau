@@ -42,6 +42,13 @@ local pieces: { [string]: Piece } = {
 	ballOpp = piece("golf", 724, 840, 96, 96),
 	golfShadow = piece("golf", 832, 810, 128, 128),
 	screw = piece("golf", 700, 946, 32, 32),
+
+	goal = piece("goal", 0, 0, 990, 340),
+	goalTurf = piece("goal", 0, 350, 440, 600),
+	football = piece("goal", 460, 350, 128, 128),
+	goalShadow = piece("goal", 460, 500, 128, 128),
+	keeperYou = piece("goal", 600, 350, 180, 250),
+	keeperOpp = piece("goal", 800, 350, 180, 250),
 }
 -- Sea Battle: boats bow to the right at 120 px a square, yours then theirs, and the marks.
 for n, side in { "You", "Opp" } do

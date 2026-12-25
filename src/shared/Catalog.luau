@@ -353,9 +353,9 @@ local games: { Types.GameInfo } = {
 		category = "arcade",
 		blurb = "Shoot, then save",
 		howTo = {
-			"Shooting: swipe to place the ball.",
-			"Saving: pick where to dive.",
-			"Best of five kicks each, then sudden death.",
+			"Shooting: drag from the ball, set the power, lock in.",
+			"Saving: drag your gloves and choose how early to dive.",
+			"Most goals wins. Level? Sudden death.",
 		},
 	},
 	{

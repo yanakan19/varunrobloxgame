@@ -28,7 +28,9 @@ local Types = require(Shared.Types)
 local EMOJI = { "👍", "😂", "😮", "😅", "🔥", "👏" }
 local ROUND_CARD = 1.5 -- seconds
 -- What the line under a name says, for games whose score is not rounds.
-local COUNTS: { [string]: string } = { Filler = "Tiles", TwentyOne = "Points", MiniGolf = "Strokes" }
+local PENALTY_DECIDE = 10 -- Penalty Shootout's time to choose
+local COUNTS: { [string]: string } =
+	{ Filler = "Tiles", TwentyOne = "Points", MiniGolf = "Strokes", PenaltyShootout = "Goals" }
 local LEVELS = { easy = "Easy", medium = "Medium", hard = "Hard" }
 
 local Match = {}
@@ -84,6 +86,11 @@ function Match.frame(size: Vector2, extra: number?): Spots
 	}
 end
 
+-- On its side, as a ship can be: its position and size are given as if it were not.
+local function turned(object: GuiObject): boolean
+	return math.abs(math.round(object.Rotation)) % 180 == 90
+end
+
 -- The box round everything a view has drawn inside `area`, in screen pixels.
 local function content(holder: GuiObject, area: GuiObject): Rect?
 	local from, to = area.AbsolutePosition, area.AbsolutePosition + area.AbsoluteSize
@@ -98,12 +105,18 @@ local function content(holder: GuiObject, area: GuiObject): Rect?
 				or ((child:IsA("TextLabel") or child:IsA("TextButton")) and (child :: any).Text ~= "")
 				or (child:IsA("ImageLabel") and child.Image ~= "")
 			if painted then
-				local a, b = child.AbsolutePosition, child.AbsolutePosition + child.AbsoluteSize
+				local size = child.AbsoluteSize
+				local a = child.AbsolutePosition
+				if turned(child) then
+					a += Vector2.new(size.X - size.Y, size.Y - size.X) / 2
+					size = Vector2.new(size.Y, size.X)
+				end
+				local b = a + size
 				if b.X > a.X and b.Y > a.Y then
 					low, high = low:Min(a), high:Max(b)
 				end
 			end
-			if not child:IsA("ScrollingFrame") then
+			if not child:IsA("ScrollingFrame") and not turned(child) then
 				visit(child)
 			end
 		end
@@ -581,10 +594,12 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 		end
 
 		local wasMine = false
-		-- 21 Race has its own clock in the view's state: both act at once.
+		-- 21 Race and Penalty Shootout have their own clock in the view's state:
+		-- both act at once.
 		local function race(): any
 			local state = session.state
-			return if session.gameId == "TwentyOne" and not ending then state else nil
+			local timed = session.gameId == "TwentyOne" or session.gameId == "PenaltyShootout"
+			return if timed and not ending then state else nil
 		end
 		local function says(text: string, token: Theme.Token)
 			cue.Text = text
@@ -735,7 +750,17 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 
 			local deadline = session.deadline
 			local hand = race()
-			if hand then
+			local penalty = hand ~= nil and session.gameId == "PenaltyShootout"
+			if penalty then
+				deadline = nil
+				if hand.phase == "aim" then
+					deadline = workspace:GetServerTimeNow() + hand.endsAt - now
+					local mine = hand.shooter == seat
+					says(if hand.mine then "Locked in" elseif mine then "Your shot" else "Your save", "you")
+				else
+					says("", "text")
+				end
+			elseif hand then
 				local playing = hand.phase == "play"
 				if playing then
 					deadline = workspace:GetServerTimeNow() + hand.endsAt - now
@@ -753,8 +778,9 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			end
 			local running = not ending and now >= 0 and deadline ~= nil
 			local left = if deadline then math.max(0, deadline - workspace:GetServerTimeNow()) else 0
-			local whole = if hand
-				then TwentyOne.PLAY
+			local whole = if penalty
+				then PENALTY_DECIDE
+				elseif hand then TwentyOne.PLAY
 				elseif session.turn ~= 0 then session.turnSeconds
 				else rules.duration
 			local time = if running then Common.clock(left) else ""

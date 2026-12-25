@@ -116,9 +116,17 @@ return function(t)
 					for _, object in holder:GetDescendants() do
 						local shown = object:IsA("GuiObject") and object.AbsoluteSize.X > 0
 						local parent = object
+						-- What is on its side is measured as it lies, with nothing inside it.
+						local turned = object:IsA("GuiObject") and math.abs(object.Rotation) % 180 == 90
 						while shown and parent ~= holder do
 							shown = not parent:IsA("GuiObject") or parent.Visible
 							parent = parent.Parent
+							shown = shown
+								and (
+									parent == holder
+									or not parent:IsA("GuiObject")
+									or math.abs(parent.Rotation) % 180 ~= 90
+								)
 						end
 						if
 							shown
@@ -130,8 +138,13 @@ return function(t)
 								)
 							)
 						then
-							low = low:Min(object.AbsolutePosition)
-							high = high:Max(object.AbsolutePosition + object.AbsoluteSize)
+							local at, wide = object.AbsolutePosition, object.AbsoluteSize
+							if turned then
+								at += Vector2.new(wide.X - wide.Y, wide.Y - wide.X) / 2
+								wide = Vector2.new(wide.Y, wide.X)
+							end
+							low = low:Min(at)
+							high = high:Max(at + wide)
 						end
 					end
 					low = low:Max(area.AbsolutePosition)

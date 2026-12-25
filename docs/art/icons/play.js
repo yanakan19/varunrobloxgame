@@ -1,5 +1,5 @@
 // Draws the picture sheets for Cup Pong, 8 Ball and Mini Golf: play-pool.png,
-// play-cup.png, play-golf.png and play-sea.png (boats from ../sea.js), 1024 x 1024,
+// play-cup.png, play-golf.png, play-sea.png (boats from ../sea.js) and play-goal.png (Penalty Shootout), 1024 x 1024,
 // transparent. Run: node play.js, or with sheet names: node play.js sea
 // The rectangles must match src/client/Games/Pictures.luau.
 const fs = require('fs');
@@ -206,11 +206,48 @@ function sea() {
   return { defs: '', s };
 }
 
+// ---------- Penalty Shootout ----------
+function goal() {
+  let defs = shade + noise('grass', '.7', [0, 0.1, 0], 1.2, -0.45)
+    + grad('post', [[0, '#FFFFFF'], [1, '#B9BEC9']], 'x1="0" y1="0" x2="1" y2="1"')
+    + grad('pball', [[0, '#FFFFFF'], [0.65, '#E8E6EE'], [1, '#8F8AA3']], 'cx=".36" cy=".3" r=".75"', 'radial');
+  // the goal: its mouth is 900 x 300 at (45, 30), the net running back to a smaller frame
+  let net = '';
+  const back = [110, 70, 880, 300];
+  net += `<rect x="45" y="30" width="900" height="300" fill="#0B0720" opacity=".22"/>`;
+  const line = (d, w = 1.6, a = 0.55) => `<path d="${d}" fill="none" stroke="#fff" stroke-width="${w}" opacity="${a}"/>`;
+  for (let x = back[0]; x <= back[2] + 1; x += 22) net += line(`M${x} ${back[1]} V${back[3]}`);
+  for (let y = back[1]; y <= back[3] + 1; y += 23) net += line(`M${back[0]} ${y} H${back[2]}`);
+  for (let i = 0; i <= 30; i++) { const t = i / 30; net += line(`M${45 + 900 * t} 30 L${back[0] + (back[2] - back[0]) * t} ${back[1]}`, 1.2, 0.45) + line(`M${45 + 900 * t} 330 L${back[0] + (back[2] - back[0]) * t} ${back[3]}`, 1.2, 0.3); }
+  for (let i = 1; i < 10; i++) { const t = i / 10; net += line(`M45 ${30 + 300 * t} L${back[0]} ${back[1] + (back[3] - back[1]) * t}`, 1.2, 0.45) + line(`M945 ${30 + 300 * t} L${back[2]} ${back[1] + (back[3] - back[1]) * t}`, 1.2, 0.45); }
+  net += line(`M${back[0]} ${back[1]} H${back[2]} V${back[3]} H${back[0]} Z`, 2.5, 0.7);
+  net += `<path d="M38 334 V23 H952 V334" fill="none" stroke="#3A3552" stroke-width="18" stroke-linejoin="round"/><path d="M38 332 V23 H952 V332" fill="none" stroke="url(#post)" stroke-width="12" stroke-linejoin="round"/>`;
+  let s = cell(0, 0, 990, 340, net);
+  // mown grass
+  let turf = `<rect width="440" height="600" fill="#2E9B4F"/>`;
+  for (let i = 0, y = 0; y < 600; i++) { const h = 30 + i * 9; if (i % 2 === 0) turf += `<rect y="${y}" width="440" height="${h}" fill="#37AC59"/>`; y += h; }
+  turf += `<rect width="440" height="600" fill="#000" filter="url(#grass)" opacity=".45"/>`;
+  s += cell(0, 350, 440, 600, turf);
+  const patch = (x, y, r) => `<path d="${P([0, 1, 2, 3, 4].map((i) => { const a = (i * 72 - 90) * Math.PI / 180; return [x + r * Math.cos(a), y + r * Math.sin(a)]; }))}Z" fill="#2A2342"/>`;
+  s += cell(460, 350, 128, 128, `<circle cx="64" cy="64" r="62" fill="url(#pball)" stroke="#2A2342" stroke-width="3"/>` + patch(64, 62, 20) + [0, 1, 2, 3, 4].map((i) => { const a = (i * 72 - 90) * Math.PI / 180; return `<path d="${P([[64 + 20 * Math.cos(a), 62 + 20 * Math.sin(a)], [64 + 44 * Math.cos(a), 62 + 44 * Math.sin(a)]])}" stroke="#8F8AA3" stroke-width="3"/>` + patch(64 + 53 * Math.cos(a), 62 + 53 * Math.sin(a), 11); }).join(''));
+  s += soft(460, 500, 128);
+  // the keeper: gloves (their middle at (90, 55)) over a plain shirt
+  [['You', '#4F97F5', '#1E63CE', 600], ['Opp', '#FF8074', '#D8403A', 800]].forEach(([k, lt, dk, x]) => {
+    defs += grad('shirt' + k, [[0, lt], [1, dk]]);
+    const ink = 'stroke="#1C1233" stroke-width="5" stroke-linejoin="round"';
+    const glove = `<path d="M-30 30 L-34 -6 Q-36 -16 -28 -17 Q-21 -18 -20 -8 L-19 -30 Q-18 -40 -10 -40 Q-2 -40 -2 -30 Q0 -43 9 -42 Q17 -41 17 -30 Q21 -39 28 -36 Q34 -33 32 -22 L28 30 Z" fill="#F7F5FC" ${ink}/><path d="M-22 6 Q0 -6 22 6 L18 26 L-20 26 Z" fill="${lt}"/><rect x="-29" y="28" width="56" height="17" rx="6" fill="${dk}" ${ink}/>`;
+    s += cell(x, 350, 180, 250, `<path d="M48 92 L32 140 L62 160 M132 92 L148 140 L118 160" fill="none" stroke="#1C1233" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/><path d="M48 92 L32 140 L62 160 M132 92 L148 140 L118 160" fill="none" stroke="${dk}" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>`
+      + `<path d="M50 126 Q90 108 130 126 L126 244 Q90 252 54 244 Z" fill="url(#shirt${k})" ${ink}/><path d="M74 119 Q90 136 106 119" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round"/>`
+      + `<g transform="translate(46 58) rotate(-12)">${glove}</g><g transform="translate(134 58) rotate(12) scale(-1 1)">${glove}</g>`);
+  });
+  return { defs, s };
+}
+
 (async () => {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1024, height: 1024 } });
   const only = process.argv.slice(2);
-  for (const [name, draw] of [['pool', pool], ['cup', cups], ['golf', golf], ['sea', sea]].filter(([n]) => !only.length || only.includes(n))) {
+  for (const [name, draw] of [['pool', pool], ['cup', cups], ['golf', golf], ['sea', sea], ['goal', goal]].filter(([n]) => !only.length || only.includes(n))) {
     const { defs, s } = draw();
     await page.setContent(`<style>@font-face{font-family:N;font-weight:700;src:url(data:font/woff2;base64,${font})}*{margin:0}svg{display:block}</style><svg width="1024" height="1024" viewBox="0 0 1024 1024"><defs>${defs}</defs>${s}</svg>`);
     await page.evaluate(() => document.fonts.ready);

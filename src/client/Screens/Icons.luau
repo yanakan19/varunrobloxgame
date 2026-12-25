@@ -314,6 +314,22 @@ function drawings.MiniGolf(root)
 	end
 end
 
+function drawings.PenaltyShootout(root, s)
+	-- the goal, its net, and the ball on the way in
+	for _, x in { 30, 50, 70 } do
+		box(root, x, 40, 2, 46, "line")
+	end
+	box(root, 50, 40, 78, 2, "line")
+	box(root, 50, 15, 86, 7, "text", 0.4)
+	box(root, 10, 40, 7, 52, "text", 0.4)
+	box(root, 90, 40, 7, 52, "text", 0.4)
+	box(root, 63, 36, 14, 24, "opp", 0.4, 20)
+	box(root, 80, 39, 14, 24, "opp", 0.4, 20)
+	dot(root, 36, 76, 30, "card")
+	ring(root, 36, 76, 30, "text", 2 * s)
+	dot(root, 36, 76, 11, "text")
+end
+
 function drawings.Filler(root)
 	local rows: { { Theme.Token } } = {
 		{ "near", "good", "well", "opp" },

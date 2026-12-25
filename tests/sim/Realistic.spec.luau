@@ -1,4 +1,5 @@
--- The picture sheets of Cup Pong, 8 Ball, Mini Golf and Sea Battle: drawn when their ids are
+-- The picture sheets of Cup Pong, 8 Ball, Mini Golf, Sea Battle and Penalty
+-- Shootout: drawn when their ids are
 -- set, frames when not, and aiming that still agrees with the rules.
 
 local PHONE = { viewport = Vector2.new(390, 844), area = Vector2.new(358, 520) }
@@ -27,7 +28,7 @@ return function(t)
 		local shared = globals.game:GetService("ReplicatedStorage").Shared
 		local scripts = client.ctx.playerScripts.Client
 		local Images = client:require(scripts.Ui.Images)
-		for _, sheet in { "play-cup", "play-golf", "play-pool", "play-sea" } do
+		for _, sheet in { "play-cup", "play-golf", "play-pool", "play-sea", "play-goal" } do
 			t.eq(Images.sheets[sheet], "", sheet .. " is for the owner to upload")
 			if pictures then
 				Images.sheets[sheet] = "rbxasset://harness/" .. sheet .. ".png"
@@ -210,6 +211,15 @@ return function(t)
 				t.eq(#s.all("^Ship%d$"), 5)
 				t.ok(#s.all("^Blocked%d+$") > 0)
 				s.client:shot("real_sea_place_" .. tag)
+			end)
+
+			t.test("penalty " .. tag, function()
+				local s = stage(screen, "PenaltyShootout", pictures, theme)
+				for _, name in { "Ball", "Keeper", "Goal" } do
+					local piece = s.find(name)
+					t.eq(piece:FindFirstChildWhichIsA("ImageLabel") ~= nil, pictures, name)
+				end
+				s.client:shot("real_penalty_" .. tag)
 			end)
 
 			t.test("golf " .. tag, function()
