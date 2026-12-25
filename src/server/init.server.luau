@@ -1,1 +1,32 @@
-print("server placeholder")
+--!strict
+-- Boots the server: every system registers its handlers, then they all start.
+local Players = game:GetService("Players")
+
+-- There are no characters in this game.
+Players.CharacterAutoLoads = false
+
+local Systems = script.Systems
+local Cloud = require(Systems.Cloud)
+local Counts = require(Systems.Counts)
+local Invites = require(Systems.Invites)
+local Matchmaking = require(Systems.Matchmaking)
+local Net = require(Systems.Net)
+local Rooms = require(Systems.Rooms)
+local Session = require(Systems.Session)
+local Travel = require(Systems.Travel)
+
+Rooms.init()
+Travel.init()
+Invites.init()
+Matchmaking.init()
+Session.init()
+
+Cloud.start()
+Rooms.start()
+Travel.start()
+Counts.start()
+Session.start()
+-- Last: clients call as soon as the remotes exist.
+Net.start()
+
+game:BindToClose(Session.shutdown)
