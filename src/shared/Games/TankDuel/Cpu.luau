@@ -64,7 +64,9 @@ function Cpu.next(
 	if state.done or state.turn ~= seat then
 		return 0.3, nil
 	end
-	local wait = rng:range(0.6, 1.1)
+	-- Lets your shell land before taking aim, so the screen never falls behind.
+	local flown = #(state.paths[3 - seat] or {}) // 2 * Physics.SAMPLE * Physics.STEP
+	local wait = flown + rng:range(0.6, 1.1)
 	local angle, power = Cpu.solve(state, seat, rng:int(0, 4))
 	local spread = SPREAD[level] * math.max(0.5, 1 - 0.1 * state.turns[seat])
 	power = math.clamp(math.floor(power + bell(rng) * spread + 0.5), 10, 100)
