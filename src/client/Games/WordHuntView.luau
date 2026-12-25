@@ -478,20 +478,28 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	paintRival()
 	finish()
 
+	local function adopt()
+		found = table.clone(state.found)
+		points = 0
+		for _, word in found do
+			points += Rules.points(word)
+		end
+		paintTally()
+	end
+
 	local function update(newState: any, events: { Types.Event })
 		state = newState
 		for _, event in events do
 			if event.kind == "resync" then
-				found = table.clone(state.found)
-				points = 0
-				for _, word in found do
-					points += Rules.points(word)
-				end
 				held = nil
 				clear()
-				paintTally()
+				adopt()
 			end
-			-- "found" confirms what is already drawn.
+		end
+		-- Words show the moment they are swiped, so ours may be ahead of the
+		-- server's for a while. At the end only the server's list counts.
+		if state.done or #state.found > #found then
+			adopt()
 		end
 		paintRival()
 		if state.done then
