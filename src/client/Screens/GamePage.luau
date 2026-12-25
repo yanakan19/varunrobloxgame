@@ -35,6 +35,11 @@ local COUNTED = {
 	WordHunt = "Rounds",
 	Anagrams = "Rounds",
 	NameThemAll = "Categories",
+	Sudoku = "Grid: 4x4, 6x6 or 9x9",
+}
+-- Choices that are named rather than counted.
+local NAMED: { [string]: { [number]: string } } = {
+	Sudoku = { [4] = "Easy", [6] = "Medium", [9] = "Hard" },
 }
 
 local GamePage = {}
@@ -63,6 +68,7 @@ function GamePage.roundsPicker(
 	local box =
 		Kit.group({ Name = "Rounds", Size = UDim2.new(1, 0, 0, 70), LayoutOrder = order, Parent = parent })
 	local now = value or game.usual
+	local named = NAMED[gameId] or {}
 	local title = Kit.text(COUNTED[gameId] or "Games", 14, {
 		Size = UDim2.new(1, 0, 0, 18),
 		Theme = { TextColor3 = "quiet" },
@@ -70,12 +76,12 @@ function GamePage.roundsPicker(
 	})
 	if not onPick then
 		box.Size = UDim2.new(1, 0, 0, 18)
-		title.Text = `{title.Text}: {now}`
+		title.Text = `{title.Text}: {named[now] or now}`
 		return box
 	end
 	local labels = {}
 	for i, choice in game.choices do
-		labels[i] = tostring(choice)
+		labels[i] = named[choice] or tostring(choice)
 	end
 	Common.pills(box, labels, table.find(game.choices, now), function(i)
 		onPick(game.choices[i])

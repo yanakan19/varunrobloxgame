@@ -116,9 +116,13 @@ rounds(
 )
 rounds(1, { 1 }, { "Chess" })
 rounds(1, { 1, 3, 5 }, { "NameThemAll" })
+rounds(6, { 4, 6, 9 }, { "Sudoku" }) -- the grid's size: easy, medium, hard
 
 -- Games with a choice of length. A game not listed has only one.
 Settings.rounds = byGame
+
+-- Games whose practice is played at the chosen setting too, not just the usual.
+Settings.practised = { Sudoku = true } :: { [string]: boolean }
 
 -- A choice sent by a client. Returns whether it is allowed, and the number to
 -- keep: nil for the usual one.

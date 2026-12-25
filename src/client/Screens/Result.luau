@@ -26,7 +26,11 @@ local function practised(session: any): string
 	if value then
 		return Common.amount(value, info and info.unit)
 	end
-	return if info and info.unit == "guesses" then "Not solved" else "No score"
+	-- Solved with a hint: nothing to keep, but it was solved.
+	if session.ended and session.ended.result.reason == "solved" then
+		return "Solved"
+	end
+	return if info and (info.unit == "guesses" or info.unit == "seconds") then "Not solved" else "No score"
 end
 
 -- How this game compares: a chip when a best was just beaten, then the numbers.

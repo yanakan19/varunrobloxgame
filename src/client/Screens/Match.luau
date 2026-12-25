@@ -782,7 +782,7 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				then PENALTY_DECIDE
 				elseif hand then TwentyOne.PLAY
 				elseif session.turn ~= 0 then session.turnSeconds
-				else rules.duration
+				else (session.state and session.state.timeLimit) or rules.duration
 			local time = if running then Common.clock(left) else ""
 			if clock.Text ~= time then
 				clock.Text = time

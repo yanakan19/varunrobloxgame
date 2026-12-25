@@ -518,7 +518,14 @@ local games: { Types.GameInfo } = {
 		name = "Sudoku",
 		category = "brain",
 		blurb = "Fill the grid",
-		howTo = { "Fill every row, column and box with each number once." },
+		solo = true,
+		best = "low",
+		unit = "seconds",
+		howTo = {
+			"Fill every row, column and box with each number once.",
+			"Tap a square, then a number. Check a full grid.",
+			"First to solve wins. A wrong check costs a life.",
+		},
 	},
 	{
 		id = "Backwords",

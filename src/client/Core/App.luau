@@ -32,6 +32,7 @@ local Kit = require(script.Parent.Parent.Ui.Kit)
 local Motion = require(script.Parent.Parent.Ui.Motion)
 local Sound = require(script.Parent.Parent.Ui.Sound)
 local Theme = require(script.Parent.Parent.Ui.Theme)
+local Settings = require(game:GetService("ReplicatedStorage").Shared.Settings)
 local Types = require(game:GetService("ReplicatedStorage").Shared.Types)
 
 local MEET = 1.5 -- seconds the "match found" moment gets before the board covers it
@@ -180,7 +181,8 @@ function app.practice(gameId: string, warmup: string?)
 		return
 	end
 	Router.dismiss()
-	openMatch(Session.solo(gameId), warmup)
+	local rounds = if Settings.practised[gameId] then GamePage.rounds(gameId) else nil
+	openMatch(Session.solo(gameId, rounds), warmup)
 end
 
 -- `level` is ignored for games you practise instead.

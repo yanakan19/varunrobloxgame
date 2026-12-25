@@ -226,7 +226,7 @@ local function here(gameId: string, level: Types.Level?, rounds: number?): Sessi
 	end
 	local rng = Rng.new(seed + 7)
 	local state = if solo
-		then rules.new(seed, 1, { solo = true })
+		then rules.new(seed, 1, { solo = true, rounds = rounds })
 		else rules.new(seed, random:NextInteger(1, 2), if rounds then { rounds = rounds } else nil)
 
 	local profile: Types.Profile? = Store.get("profile")
@@ -312,6 +312,7 @@ local function here(gameId: string, level: Types.Level?, rounds: number?): Sessi
 					gameId = gameId,
 					seconds = math.floor(seconds),
 					value = session.value,
+					rounds = rounds,
 				})
 				else Net.call("CpuResult", {
 					gameId = gameId,
@@ -523,8 +524,8 @@ function Session.cpu(gameId: string, level: Types.Level, rounds: number?): Sessi
 	return here(gameId, level, rounds)
 end
 
-function Session.solo(gameId: string): Session
-	return here(gameId, nil)
+function Session.solo(gameId: string, rounds: number?): Session
+	return here(gameId, nil, rounds)
 end
 
 return Session

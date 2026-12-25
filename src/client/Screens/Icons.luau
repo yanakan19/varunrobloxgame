@@ -421,6 +421,20 @@ function drawings.NameThemAll(root)
 	end
 end
 
+function drawings.Sudoku(root)
+	-- a small grid with one square being filled
+	box(root, 50, 50, 84, 84, "card", 0.1)
+	box(root, 50, 50, 26, 26, "accent")
+	for _, at in { 36, 64 } do
+		box(root, at, 50, 3, 80, "line")
+		box(root, 50, at, 80, 3, "line")
+	end
+	for _, spot in { { 22, 22 }, { 78, 22 }, { 22, 78 }, { 50, 22 }, { 78, 78 } } do
+		dot(root, spot[1], spot[2], 12, "text")
+	end
+	dot(root, 50, 50, 12, "you")
+end
+
 function drawings.Darts(root, s)
 	-- the board's rings, and a dart in the middle
 	dot(root, 50, 50, 88, "text")

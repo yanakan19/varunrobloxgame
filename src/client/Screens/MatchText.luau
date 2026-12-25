@@ -67,6 +67,15 @@ function MatchText.reason(why: string, outcome: Outcome, them: string): string
 		return if won then "You used fewer guesses" else them .. " used fewer guesses"
 	elseif why == "closest" and outcome ~= "draw" then
 		return if won then "Your pins were closer" else them .. "'s pins were closer"
+	elseif why == "solved" then
+		return if won then "You solved it first" else them .. " solved it first"
+	elseif why == "lives" then
+		return if won then them .. " ran out of lives" else "You ran out of lives"
+	elseif why == "squares" then
+		return if outcome == "draw"
+			then "The same number of right squares"
+			elseif won then "You had more right squares"
+			else them .. " had more right squares"
 	elseif why == "faster" then
 		return if won then "You were faster" else them .. " was faster"
 	elseif PLAIN[why] then
