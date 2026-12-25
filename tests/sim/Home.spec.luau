@@ -118,6 +118,41 @@ return function(t)
 		t.ok(a:findText("Quick Match"))
 	end)
 
+	t.test("nothing is cut off at the right edge, or left showing under a screen", function()
+		for _, size in { PHONE, Vector2.new(360, 740), Vector2.new(1365, 768), Vector2.new(1100, 700), PC } do
+			local world, _, a = boot(size)
+			tap(world, a, "SeeAll", 1)
+			local arcade = a:find({ Name = "Arcade", ClassName = "TextButton" })
+			local right = arcade.AbsolutePosition.X + arcade.AbsoluteSize.X
+			t.ok(right + 3 <= size.X - 13, `Arcade ends at {right} of {size.X}`)
+			a:shot(`release-all-{size.X}`)
+			tap(world, a, "Back", 1)
+			tap(world, a, "QuickMatch", 1)
+			a:shot(`release-quick-{size.X}`)
+			local grid = a:find({ Name = "Quick" }):FindFirstChildWhichIsA("ScrollingFrame", true)
+			local edge = grid.AbsolutePosition.X + grid.AbsoluteSize.X
+			for _, item in grid:GetDescendants() do
+				if item:IsA("Frame") and item.Visible then
+					local stop = item.AbsolutePosition.X
+						+ item.AbsoluteSize.X
+						+ (if item:FindFirstChildWhichIsA("UIStroke") then 3 else 0)
+					t.ok(stop <= edge + 0.5, `{item:GetFullName()} ends at {stop} of {edge}`)
+				end
+			end
+		end
+	end)
+
+	t.test("a match hides the screens under it, and they come back", function()
+		local world, _, a = boot()
+		tap(world, a, "SeeAll", 1)
+		tap(world, a, "TicTacToe", 1)
+		tap(world, a, "Medium", 5)
+		local match = a:find({ Name = "Match" })
+		t.ok(match, a:tree())
+		local under = match.Parent:FindFirstChild("AllGames")
+		t.ok(not under or not under.Visible, "All Games does not render under a match")
+	end)
+
 	t.test("the game page: rounds go with the room, and only the host can change them", function()
 		local world, _, a, b = boot(PHONE, { "Robin", "Sam" })
 		tap(world, a, "TicTacToe")

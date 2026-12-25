@@ -20,6 +20,7 @@ export type Transition = "side" | "up" | "none"
 local Router = {}
 
 local screens: { Screen } = {}
+local arrived: { [Screen]: boolean } = {} -- slid in all the way
 local sheet: Screen? = nil
 local shell: GuiObject
 local screenLayer: Frame
@@ -37,9 +38,16 @@ local function blocker(props: Kit.Props): TextButton
 	return Kit.new("TextButton", props)
 end
 
--- The tabs only need to render when nothing covers them.
+-- Only what can be seen renders: nothing under a screen that has slid in, so not
+-- even its edge shows on displays with uneven pixels.
 local function settle()
 	shell.Visible = #screens == 0
+	local covered = false
+	for i = #screens, 1, -1 do
+		local screen = screens[i]
+		screen.frame.Visible = not covered
+		covered = covered or arrived[screen] == true
+	end
 end
 
 function Router.find(name: string): Screen?
@@ -88,6 +96,7 @@ function Router.push(name: string, transition: Transition, build: (Screen) -> ()
 		if index then
 			table.remove(screens, index)
 		end
+		arrived[screen] = nil
 		settle()
 		if #screens == 0 then
 			Router.dismiss()
@@ -112,6 +121,7 @@ function Router.push(name: string, transition: Transition, build: (Screen) -> ()
 	end
 	task.delay(0.28, function()
 		if screen.alive then
+			arrived[screen] = true
 			settle()
 		end
 	end)

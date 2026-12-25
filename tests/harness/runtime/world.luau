@@ -49,14 +49,15 @@ function W.new(opts)
 			files[rel] = { path = rel, source = src }
 		end
 	end
-	-- `pictures = true` gives the icon sheets in Ui/Images ids the screenshots can draw.
+	-- `pictures = true` gives the icon sheets in Ui/Images ids the screenshots can draw;
+	-- otherwise they have none, which tests what shows when pictures cannot load.
 	local images = "client/Ui/Images.luau"
-	if opts.pictures and files[images] then
+	if files[images] then
 		files = table.clone(files)
 		local source = string.gsub(
 			files[images].source,
-			'%["(%a+%-%d)"%] = ""',
-			'["%1"] = "rbxasset://harness/%1.png"'
+			'%["(%a+%-%w+)"%] = "[^"]*"',
+			if opts.pictures then '["%1"] = "rbxasset://harness/%1.png"' else '["%1"] = ""'
 		)
 		files[images] = { path = files[images].path, source = source }
 	end

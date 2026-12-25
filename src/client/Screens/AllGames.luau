@@ -80,17 +80,22 @@ function AllGames.open(app: any, group: string?, sort: string?)
 			end, nil, wide)
 			if wide then
 				-- Field on the left, the two sets of choices on the right.
-				local narrow = Layout.size().X < 1140 -- no room for one line
+				local function across(row: Frame): number
+					return (row:FindFirstChildWhichIsA("Frame") :: Frame).Size.X.Offset
+				end
+				local sortsWide, groupsWide = across(sorts), across(groups)
+				local width = math.min(Layout.size().X, Layout.PAGE + 32) - 32
+				local narrow = width < 320 + sortsWide + groupsWide + 64 -- no room for one line
 				field.Size = UDim2.fromOffset(if narrow then 200 else 320, 44)
-				sorts.Size, groups.Size = UDim2.fromOffset(413, 44), UDim2.fromOffset(323, 44)
+				sorts.Size, groups.Size = UDim2.fromOffset(sortsWide, 44), UDim2.fromOffset(groupsWide, 44)
 				groups.AnchorPoint, sorts.AnchorPoint = Vector2.new(1, 0), Vector2.new(1, 0)
 				groups.Position = UDim2.new(1, -Theme.Outline, 0, if narrow then 56 else 0)
 				sorts.Position = if narrow
 					then UDim2.new(1, -Theme.Outline, 0, 0)
-					else UDim2.new(1, -Theme.Outline - 356, 0, 0)
+					else UDim2.new(1, -Theme.Outline - groupsWide - 33, 0, 0)
 				if not narrow then
 					pills:add(Kit.new("Frame", {
-						Position = UDim2.new(1, -Theme.Outline - 341, 0, 6),
+						Position = UDim2.new(1, -Theme.Outline - groupsWide - 18, 0, 6),
 						Size = UDim2.fromOffset(3, 32),
 						Theme = { BackgroundColor3 = "line" },
 						Parent = tools,

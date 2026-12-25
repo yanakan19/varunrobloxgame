@@ -23,7 +23,7 @@ function QuickMatch.open(app: any)
 			Position = UDim2.fromScale(0.5, 0),
 			Parent = frame,
 		})
-		local head = Common.titleBar(holder, "Quick Match", screen.close, nil, 140)
+		local head = Common.titleBar(holder, "Quick Match", screen.close, nil, 126)
 		head.Position = UDim2.fromOffset(0, 8)
 		local toggle: TextButton
 		local find: TextButton
@@ -84,7 +84,7 @@ function QuickMatch.open(app: any)
 			Name = "SelectAll",
 			AnchorPoint = Vector2.new(1, 0),
 			Position = UDim2.new(1, -3, 0, 2),
-			Size = UDim2.fromOffset(128, 44),
+			Size = UDim2.fromOffset(118, 44),
 			TextSize = 16,
 			Parent = head,
 		})
@@ -109,11 +109,13 @@ function QuickMatch.open(app: any)
 			local wide = Layout.wide()
 			local width = math.min(Layout.size().X - Theme.Gap.l * 2, 1424)
 			holder.Size = UDim2.new(0, width, 1, 0)
+			local title = head:FindFirstChildWhichIsA("TextLabel") :: TextLabel
+			title.TextSize = if width < 350 then 24 else Theme.Size.Title
 			find.Size = UDim2.fromOffset(if wide then 400 else width - 6, 52)
 			-- Big tiles on wide screens, bigger still on tall ones.
 			local big = if Layout.size().Y > 900 then 176 else 128
 			local cell = if wide then big + 40 else (width - 36) // 4
-			local size = if wide then big else math.min(64, cell - 12)
+			local size = if wide then big else math.min(64, cell - 16)
 			-- The name sits 8 px under the ring round the picture.
 			layout.CellSize = UDim2.fromOffset(cell, size + 52)
 			layout.HorizontalAlignment = if wide
@@ -145,7 +147,7 @@ function QuickMatch.open(app: any)
 				Icons.draw(info.id, size, { Position = UDim2.fromOffset(4, 4), Parent = ring })
 				local badge = Kit.new("Frame", {
 					AnchorPoint = Vector2.new(1, 0),
-					Position = UDim2.new(1, 4, 0, -4),
+					Position = UDim2.new(1, 1, 0, 0), -- its outline stays inside the grid
 					Size = UDim2.fromOffset(20, 20),
 					Corner = 1,
 					Theme = { BackgroundColor3 = "accent" },

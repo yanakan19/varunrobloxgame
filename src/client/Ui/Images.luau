@@ -5,12 +5,12 @@
 local Images = {}
 
 Images.sheets = {
-	["games-1"] = "",
-	["games-2"] = "",
-	["play-cup"] = "",
-	["play-golf"] = "",
-	["play-pool"] = "",
-	["flairs-1"] = "",
+	["games-1"] = "rbxassetid://82913098771104",
+	["games-2"] = "rbxassetid://112203540470543",
+	["play-cup"] = "rbxassetid://110296095023053",
+	["play-golf"] = "rbxassetid://72133928057089",
+	["play-pool"] = "rbxassetid://102577867477063",
+	["flairs-1"] = "rbxassetid://139346256787720",
 }
 
 Images.cell = 256
