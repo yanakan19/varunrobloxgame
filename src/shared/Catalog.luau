@@ -596,7 +596,13 @@ local games: { Types.GameInfo } = {
 		category = "brain",
 		blurb = "Name the element",
 		solo = true,
-		howTo = { "Pick the element for each symbol." },
+		best = "high",
+		unit = "points",
+		howTo = {
+			"Pick the element for each symbol, or the symbol for each name.",
+			"Faster right answers score more.",
+			"Ten questions.",
+		},
 	},
 }
 

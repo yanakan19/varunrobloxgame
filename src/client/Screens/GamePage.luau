@@ -37,6 +37,7 @@ local COUNTED = {
 	Anagrams = "Rounds",
 	NameThemAll = "Categories",
 	Sudoku = "Grid: 4x4, 6x6 or 9x9",
+	ElementSymbols = "Questions",
 }
 -- Choices that are named rather than counted.
 local NAMED: { [string]: { [number]: string } } = {

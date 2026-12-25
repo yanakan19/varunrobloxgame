@@ -446,6 +446,22 @@ function drawings.Sudoku(root)
 	dot(root, 50, 50, 12, "you")
 end
 
+function drawings.ElementSymbols(root)
+	-- one tile of the periodic table
+	box(root, 50, 50, 76, 84, "card", 0.14)
+	box(root, 50, 16, 76, 10, "you", 0.5)
+	Kit.text("Au", math.floor(34 * root.Size.X.Offset / 100), {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.56),
+		Size = UDim2.fromScale(0.7, 0.5),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextTruncate = Enum.TextTruncate.None,
+		FontFace = Theme.Bold,
+		Theme = { TextColor3 = "text" },
+		Parent = root,
+	})
+end
+
 function drawings.Bowling(root)
 	-- three pins and a ball
 	for _, at in { { 24, 40 }, { 76, 40 }, { 50, 34 } } do

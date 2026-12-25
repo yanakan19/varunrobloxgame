@@ -97,12 +97,16 @@ local function rounds(usual: number, choices: { number }, ids: { string })
 end
 
 rounds(3, { 1, 3, 5 }, { "MathBattle", "TicTacToe" })
-rounds(
-	10,
-	{ 5, 10, 15 },
-	{ "Flags", "Capitals", "CountryShapes", "EmojiRiddles", "MysteryAnimal", "HigherLower" }
-)
-rounds(10, { 5, 10, 15 }, { "OddOneOut" })
+rounds(10, { 5, 10, 15 }, {
+	"Flags",
+	"Capitals",
+	"CountryShapes",
+	"EmojiRiddles",
+	"MysteryAnimal",
+	"HigherLower",
+	"OddOneOut",
+	"ElementSymbols",
+})
 rounds(5, { 3, 5, 10 }, { "MapPin", "Bowling", "Archery", "PenaltyShootout" })
 rounds(1, { 1, 3 }, { "Darts" })
 rounds(1, { 1, 3 }, { "TankDuel" })

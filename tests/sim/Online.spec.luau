@@ -26,7 +26,7 @@ return function(t)
 		{ "UltimateTicTacToe", "ColourConnect", "PenaltyShootout", "MapPin", "CountryShapes" },
 		{ "Darts", "HigherLower", "Capitals", "TankDuel", "NameThemAll" },
 		{ "Sudoku", "Bowling" },
-		{ "OddOneOut" },
+		{ "OddOneOut", "ElementSymbols" },
 	}
 
 	local function play(IDS)
