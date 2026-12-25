@@ -2,6 +2,15 @@
 
 Written by `tools/release.py` from `src/shared/Versions.json`.
 
+## 1.3: Quick Play Games
+
+26 December 2026
+
+- New name: Quick Play Games
+- 13 new games, including Darts, Bowling, Sudoku, Capitals, Tank Duel and Backwords
+- More realistic looks for the new action games
+- See which games are coming soon
+
 ## 1.2: Party Lobby
 
 26 December 2026
