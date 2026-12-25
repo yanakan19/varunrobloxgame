@@ -63,6 +63,8 @@ function MatchText.reason(why: string, outcome: Outcome, them: string): string
 		return if won then "Only you solved it" else "Only " .. them .. " solved it"
 	elseif why == "fewer guesses" then
 		return if won then "You used fewer guesses" else them .. " used fewer guesses"
+	elseif why == "closest" and outcome ~= "draw" then
+		return if won then "Your pins were closer" else them .. "'s pins were closer"
 	elseif why == "faster" then
 		return if won then "You were faster" else them .. " was faster"
 	elseif PLAIN[why] then

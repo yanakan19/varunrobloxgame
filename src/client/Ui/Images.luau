@@ -11,6 +11,7 @@ Images.sheets = {
 	["play-cup"] = "rbxassetid://110296095023053",
 	["play-goal"] = "",
 	["play-golf"] = "rbxassetid://72133928057089",
+	["play-map"] = "",
 	["play-pool"] = "rbxassetid://102577867477063",
 	["play-sea"] = "",
 	["flairs-1"] = "rbxassetid://139346256787720",
@@ -43,6 +44,7 @@ Images.map = {
 	UltimateTicTacToe = { sheet = "games-2", cell = 3 },
 	ColourConnect = { sheet = "games-2", cell = 4 },
 	PenaltyShootout = { sheet = "games-3", cell = 1 },
+	MapPin = { sheet = "games-3", cell = 2 },
 	-- Plain white interface icons, tinted with ImageColor3.
 	["ui:play"] = { sheet = "games-2", cell = 5 },
 	["ui:social"] = { sheet = "games-2", cell = 6 },

@@ -150,7 +150,10 @@ function MatchBars.new(
 	})
 	-- With no score, the name may use the room it would take.
 	local function reserve()
-		local right = if score.Text == "" then 12 else 52
+		-- Four figures and more (Map Pin, 2048) need a wider place than the usual.
+		local width = if #score.Text < 4 then 56 else 19 * #score.Text + 8
+		score.Size = UDim2.fromOffset(width, 36)
+		local right = if score.Text == "" then 12 else width - 4
 		row.Size = UDim2.new(1, -left - right, 0, 24)
 	end
 	score:GetPropertyChangedSignal("Text"):Connect(reserve)

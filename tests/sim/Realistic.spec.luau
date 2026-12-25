@@ -28,7 +28,7 @@ return function(t)
 		local shared = globals.game:GetService("ReplicatedStorage").Shared
 		local scripts = client.ctx.playerScripts.Client
 		local Images = client:require(scripts.Ui.Images)
-		for _, sheet in { "play-cup", "play-golf", "play-pool", "play-sea", "play-goal" } do
+		for _, sheet in { "play-cup", "play-golf", "play-pool", "play-sea", "play-goal", "play-map" } do
 			t.eq(Images.sheets[sheet], "", sheet .. " is for the owner to upload")
 			if pictures then
 				Images.sheets[sheet] = "rbxasset://harness/" .. sheet .. ".png"
@@ -220,6 +220,13 @@ return function(t)
 					t.eq(piece:FindFirstChildWhichIsA("ImageLabel") ~= nil, pictures, name)
 				end
 				s.client:shot("real_penalty_" .. tag)
+			end)
+
+			t.test("map " .. tag, function()
+				local s = stage(screen, "MapPin", pictures, theme)
+				t.eq(s.find("Land") ~= nil, pictures)
+				t.eq(s.find("LandBars") ~= nil, not pictures)
+				s.client:shot("real_map_" .. tag)
 			end)
 
 			t.test("golf " .. tag, function()

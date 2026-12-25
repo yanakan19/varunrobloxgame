@@ -330,6 +330,19 @@ function drawings.PenaltyShootout(root, s)
 	dot(root, 36, 76, 11, "text")
 end
 
+function drawings.MapPin(root, s)
+	-- a map, a few lands, and a pin in them
+	box(root, 50, 56, 94, 68, "well", 0.14)
+	box(root, 27, 43, 30, 22, "good", 0.4)
+	box(root, 36, 68, 14, 26, "good", 0.5)
+	box(root, 68, 46, 36, 24, "good", 0.4)
+	box(root, 76, 72, 18, 12, "good", 0.5)
+	box(root, 58, 45, 6, 30, "text", 0.5)
+	dot(root, 58, 27, 30, "opp")
+	ring(root, 58, 27, 30, "text", 2 * s)
+	dot(root, 58, 27, 10, "card")
+end
+
 function drawings.Filler(root)
 	local rows: { { Theme.Token } } = {
 		{ "near", "good", "well", "opp" },

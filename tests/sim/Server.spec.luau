@@ -402,6 +402,7 @@ return function(t)
 				"WordHunt",
 				"MathBattle",
 				"Flags",
+				"MapPin",
 				"CupPong",
 				"Game2048",
 			}
