@@ -195,7 +195,8 @@ All Sonnet, never more than two at once. You approve after step 1, and can test 
 | 5. Games | Realistic Cup Pong, Pool and Mini Golf (alone) | |
 | 6. Games | 21 Race, Four and Five in a Row, Filler | |
 | 7. Shop | Supporter pass, themes, styles, paid reset | |
-| 8. New games | One agent, one game at a time, stopping whenever you say | |
+| 8. Ready for under-16s | Word list check, wording, and video demo mode (`LAUNCH-PLAN.md`) | |
+| 9. New games | One agent, one game at a time, stopping whenever you say | |
 
 Past agents used roughly 140,000 to 200,000 tokens and 6 to 15 minutes per game. The nine games in the next batch are therefore the largest part.
 
