@@ -4,7 +4,7 @@ What each part is responsible for and how they connect. `docs/PLAN.md` says what
 
 ```
 src/shared/            both sides; no Roblox services, so it runs in plain Luau
-  Types, Remotes, Catalog, Rng, Check, Xp
+  Types, Remotes, Catalog, Rng, Check, Xp, Breathe
   Games/<Id>/Rules     the game itself
   Games/<Id>/Cpu       the computer player
 src/server/            the only authority in matches between people
@@ -28,6 +28,7 @@ One engine runs every game through the `Rules` interface.
 - **Turn games** set `turnSeconds` and `timeout`. **Race games** set `duration` and `finish`, and `turn` returns 0. Games where both players answer in step also use `tick`.
 - `view(state, seat)` is all a client ever gets. Leave out anything that would help a cheater (hidden words, answers, the opponent's typing).
 - Events describe what to animate. Give an event `pause` when its animation eats into the next player's time.
+- A CPU that needs more than a few milliseconds calls `Breathe()` as it goes, so phones keep drawing.
 - Shared modules use relative string requires. Client and server modules use instance requires.
 
 ## Who runs a match

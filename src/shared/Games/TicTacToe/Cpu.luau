@@ -1,5 +1,6 @@
 --!strict
 -- easy: mostly random. medium: wins and blocks. hard: never loses.
+local Breathe = require("../../Breathe")
 local Rules = require("./Rules")
 
 local Cpu = {}
@@ -61,6 +62,7 @@ function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, _no
 	end
 	local best, choices = -math.huge, {}
 	for _, cell in open do
+		Breathe()
 		cells[cell] = seat
 		local score = search(cells, 3 - seat, seat, 1)
 		cells[cell] = 0
