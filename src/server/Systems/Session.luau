@@ -6,15 +6,19 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Counts = require(script.Parent.Counts)
 local Games = require(script.Parent.Games)
 local Invites = require(script.Parent.Invites)
+local Leaderboards = require(script.Parent.Leaderboards)
 local Matches = require(script.Parent.Matches)
 local Matchmaking = require(script.Parent.Matchmaking)
 local Net = require(script.Parent.Net)
+local Popularity = require(script.Parent.Popularity)
 local Profiles = require(script.Parent.Profiles)
 local Records = require(script.Parent.Records)
 local Rooms = require(script.Parent.Rooms)
 local Travel = require(script.Parent.Travel)
 local Catalog = require(ReplicatedStorage.Shared.Catalog)
 local Check = require(ReplicatedStorage.Shared.Check)
+local Flairs = require(ReplicatedStorage.Shared.Flairs)
+local Settings = require(ReplicatedStorage.Shared.Settings)
 local Types = require(ReplicatedStorage.Shared.Types)
 
 local PROFILE_WAIT = 8
@@ -22,6 +26,7 @@ local ARRIVAL_WAIT = 1
 local CPU_MIN_SECONDS = 5
 local CPU_GAP = 5
 local MAX_VALUE = 100000 -- far above any real score
+local MAX_FAVOURITES = 60
 
 type Visit = {
 	arrived: boolean,
@@ -62,6 +67,7 @@ local function removing(player: Player)
 	Travel.forget(player)
 	Matchmaking.leave(userId)
 	Invites.forget(userId)
+	Leaderboards.forget(userId)
 	Rooms.disconnect(userId)
 	Profiles.release(userId)
 end
@@ -82,11 +88,14 @@ local function bootstrap(player: Player): (any, string?)
 		return nil, "Still joining. Try again."
 	end
 	local room = Rooms.of(userId)
+	-- Flair progress is worked out here, not saved.
+	profile.flairStatus = Flairs.status(data, Games.ids())
 	local reply: Types.Bootstrap = {
 		profile = profile,
 		settings = table.clone(data.settings),
 		room = if room then Rooms.snapshot(room) else nil,
 		counts = Counts.get(),
+		popular = Popularity.order(),
 		notice = visit.notice,
 	}
 	visit.notice = nil
@@ -142,7 +151,11 @@ local function cpuResult(player: Player, payload: any): (any, string?)
 		clean = if #list > 0 then list else nil
 	end
 	local fine, value = reported(gameId, payload.value)
-	if not fine then
+	local allowed, rounds = Settings.round(gameId, payload.rounds)
+	if rounds then
+		value = nil -- bests only count at the usual length
+	end
+	if not fine or not allowed then
 		return nil, "That game didn't count"
 	end
 	if visit.cpuAt and os.clock() - visit.cpuAt < CPU_GAP then
@@ -161,7 +174,16 @@ local function practiceResult(player: Player, payload: any): (any, string?)
 	end
 	local info = Catalog.byId[gameId]
 	local fine, value = reported(gameId, payload.value)
-	if not info.solo or not fine or not Check.number(payload.seconds, CPU_MIN_SECONDS, 7200) then
+	local allowed, rounds = Settings.round(gameId, payload.rounds)
+	if rounds then
+		value = nil
+	end
+	if
+		not info.solo
+		or not fine
+		or not allowed
+		or not Check.number(payload.seconds, CPU_MIN_SECONDS, 7200)
+	then
 		return nil, "That game didn't count"
 	end
 	if visit.practiceAt and os.clock() - visit.practiceAt < CPU_GAP then
@@ -186,23 +208,86 @@ function Session.init()
 		if not profile then
 			return nil, "No profile to show yet"
 		end
-		if userId ~= player.UserId then
+		if userId == player.UserId then
+			local data = Profiles.data(userId)
+			profile.flairStatus = if data then Flairs.status(data, Games.ids()) else nil
+		else
 			profile.versus = Records.versus(player.UserId, userId)
 		end
 		return profile
 	end)
 
 	Net.handle("Settings", function(player, payload)
-		local theme, sound, haptics = payload.theme, payload.sound, payload.haptics
-		if
-			(theme ~= "light" and theme ~= "dark")
-			or type(sound) ~= "boolean"
-			or type(haptics) ~= "boolean"
-		then
+		local change = Settings.check(payload, function(gameId)
+			return Catalog.byId[gameId] ~= nil
+		end)
+		if not change then
 			return nil, "Bad request"
 		end
-		Profiles.setSettings(player.UserId, { theme = theme, sound = sound, haptics = haptics })
+		local userId = player.UserId
+		local data = Profiles.data(userId)
+		if not data then
+			return nil, "Still joining. Try again."
+		end
+		local shown = data.settings.leaderboards
+		Profiles.changeSettings(userId, change)
+		if Profiles.loaded(userId) and data.settings.leaderboards ~= shown then
+			if shown then
+				Leaderboards.remove(userId, data)
+			else
+				Leaderboards.publish(userId, data)
+			end
+		end
 		return nil
+	end)
+
+	Net.handle("Favourite", function(player, payload)
+		local gameId: any, on = payload.gameId, payload.on
+		if type(gameId) ~= "string" or not Catalog.byId[gameId] or type(on) ~= "boolean" then
+			return nil, "Bad request"
+		end
+		local data = Profiles.data(player.UserId)
+		if not data or not Profiles.loaded(player.UserId) then
+			return nil, "Still joining. Try again."
+		end
+		local at = table.find(data.favourites, gameId)
+		if on and not at then
+			if #data.favourites >= MAX_FAVOURITES then
+				return nil, "That's as many favourites as you can have"
+			end
+			table.insert(data.favourites, gameId)
+		elseif not on and at then
+			table.remove(data.favourites, at)
+		end
+		return { favourites = table.clone(data.favourites) }
+	end)
+
+	Net.handle("SetFlairs", function(player, payload)
+		local userId = player.UserId
+		local data = Profiles.data(userId)
+		if not data or not Profiles.loaded(userId) then
+			return nil, "Still joining. Try again."
+		end
+		local chosen = Flairs.choice(payload.flairs, Flairs.status(data, Games.ids()))
+		if not chosen then
+			return nil, "Bad request"
+		end
+		data.flairs = chosen
+		Records.earn(data)
+		Leaderboards.summary(userId, data)
+		Rooms.refresh(userId)
+		return { flairs = table.clone(chosen) }
+	end)
+
+	Profiles.onLoaded(function(userId, data)
+		Records.earn(data)
+		if data.published then
+			Leaderboards.summary(userId, data)
+		else
+			-- Once: what an older save already had.
+			data.published = true
+			Leaderboards.publish(userId, data)
+		end
 	end)
 end
 
@@ -220,6 +305,8 @@ function Session.shutdown()
 	Rooms.shutdown()
 	Counts.shutdown()
 	Records.flush(20)
+	Leaderboards.flush()
+	Popularity.flush()
 end
 
 return Session

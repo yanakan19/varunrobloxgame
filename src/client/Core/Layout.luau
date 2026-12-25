@@ -3,6 +3,7 @@
 local Layout = {}
 
 Layout.COLUMN = 880
+Layout.PAGE = 1600 -- menu pages on wide screens
 Layout.WIDE = 760
 
 local root: GuiObject? = nil

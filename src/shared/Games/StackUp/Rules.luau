@@ -2,6 +2,7 @@
 -- Stack Up: both build their own tower at once by dropping a sliding block.
 -- Action: { at = match time of the press }. The block's position is recomputed
 -- from that time, so what the player saw is what counts.
+local Rounds = require("../../Rounds")
 local Check = require("../../Check")
 local Types = require("../../Types")
 
@@ -195,4 +196,4 @@ function Rules.view(state: State, _seat: number): any
 	}
 end
 
-return Rules
+return Rounds.wrap(Rules, { choices = { 1, 3 }, usual = 1 })

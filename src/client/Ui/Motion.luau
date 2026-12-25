@@ -5,8 +5,11 @@ local TweenService = game:GetService("TweenService")
 
 local Motion = {}
 
+-- The player's own "Less movement" switch, on top of Roblox's setting.
+Motion.less = false
+
 function Motion.reduced(): boolean
-	return GuiService.ReducedMotionEnabled
+	return Motion.less or GuiService.ReducedMotionEnabled
 end
 
 -- Tween to `goal`. Default is a quick, soft landing. With reduced motion it is near instant.

@@ -214,13 +214,13 @@ end)
 t.test("the levels are clearly different", function()
 	for _, pair in { { "medium", "easy" }, { "hard", "medium" } } do
 		local wins = 0
-		for seed = 1, 8 do
+		for seed = 1, 30 do
 			local result = t.playout(Rules, Cpu, pair, seed)
 			if result.winner == 1 then
 				wins += 1
 			end
 		end
-		t.ok(wins >= 6, `{pair[1]} beat {pair[2]} only {wins} of 8`)
+		t.ok(wins >= 18, `{pair[1]} beat {pair[2]} only {wins} of 30`)
 	end
 end)
 

@@ -13,6 +13,7 @@ local Types = require(ReplicatedStorage.Shared.Types)
 local TICK = 0.2
 local BACKLOG = 4
 local COUNTDOWN = 3
+local CAP = 30 * 60 -- no game with its own clock runs longer
 
 export type Handlers = {
 	update: (state: any, events: { Types.Event }) -> (), -- may yield while animating
@@ -38,6 +39,9 @@ export type Session = {
 	now: () -> number,
 	act: (action: any) -> (),
 	run: (handlers: Handlers) -> (),
+	-- Against the device only: keeps the start countdown waiting while something is
+	-- being read. A match already running is not stopped; online never is.
+	hold: (on: boolean) -> (),
 	destroy: () -> (),
 }
 
@@ -123,6 +127,8 @@ local function base(): (Session, (Item) -> (), () -> boolean)
 		return serverNow() - session.startedAt
 	end
 
+	function session.hold(_on: boolean) end
+
 	local function push(item: Item)
 		if self.alive then
 			table.insert(queue, item)
@@ -206,7 +212,7 @@ end
 
 -- The engine loop from docs/ARCHITECTURE.md, run here. The player is seat 1.
 -- Without a level there is nobody in seat 2: practice.
-local function here(gameId: string, level: Types.Level?): Session
+local function here(gameId: string, level: Types.Level?, rounds: number?): Session
 	local session, push, idle = base()
 	local rules = Games.rules(gameId)
 	local solo = level == nil
@@ -221,7 +227,7 @@ local function here(gameId: string, level: Types.Level?): Session
 	local rng = Rng.new(seed + 7)
 	local state = if solo
 		then rules.new(seed, 1, { solo = true })
-		else rules.new(seed, random:NextInteger(1, 2))
+		else rules.new(seed, random:NextInteger(1, 2), if rounds then { rounds = rounds } else nil)
 
 	local profile: Types.Profile? = Store.get("profile")
 	session.online = false
@@ -244,9 +250,15 @@ local function here(gameId: string, level: Types.Level?): Session
 	session.turn = rules.turn(state)
 
 	local deadline: number? = nil
+	-- When a race game's running clock runs out, in match seconds.
+	local clock: ((any) -> number)? = rules.clock
+	local function limitOf(): number
+		return if clock then clock(state) else rules.duration :: number
+	end
+	local expired = -math.huge -- the last clock reading that has been finished
 	local function setDeadline(now: number, pause: number)
 		if rules.duration then
-			deadline = session.startedAt + rules.duration
+			deadline = session.startedAt + limitOf()
 		elseif rules.turnSeconds and rules.turn(state) ~= 0 then
 			deadline = session.startedAt + math.max(now, 0) + rules.turnSeconds + pause
 		else
@@ -272,6 +284,22 @@ local function here(gameId: string, level: Types.Level?): Session
 		end
 	end
 
+	local held = false
+	local running = session.now
+	function session.now(): number
+		return if held then -COUNTDOWN else running()
+	end
+	function session.hold(on: boolean)
+		if on and session.now() < 0 then
+			held = true
+		elseif not on and held then
+			held = false
+			session.startedAt = serverNow() + COUNTDOWN
+			setDeadline(0, 0)
+			session.deadline = deadline
+		end
+	end
+
 	local function report(result: Types.Result, seconds: number)
 		local outcome: "win" | "loss" | "draw" = if solo or result.winner == 0
 			then "draw"
@@ -292,6 +320,7 @@ local function here(gameId: string, level: Types.Level?): Session
 					seconds = math.floor(seconds),
 					score = result.score,
 					value = session.value,
+					rounds = rounds,
 				})
 			local data: any = if reply.ok then reply.data else nil
 			local mine: Types.Profile? = Store.get("profile")
@@ -406,7 +435,9 @@ local function here(gameId: string, level: Types.Level?): Session
 		if now < 0 then
 			return
 		end
-		cpuStep(now)
+		if not clock or now < limitOf() then
+			cpuStep(now)
+		end
 		elapsed += delta
 		if done or elapsed < TICK then
 			return
@@ -415,14 +446,36 @@ local function here(gameId: string, level: Types.Level?): Session
 		if rules.tick then
 			local before = rules.turn(state)
 			local events = (rules.tick :: any)(state, now)
-			if rules.turn(state) ~= before then
+			local was = deadline
+			if rules.turn(state) ~= before or (clock and #events > 0) then
 				setDeadline(now, 0)
 			end
-			if #events > 0 or rules.result(state) then
+			-- A clock of its own can move without anything to animate.
+			if #events > 0 or rules.result(state) or (clock and deadline ~= was) then
 				send(events)
 			end
 		end
 		if done then
+			return
+		end
+		if rules.duration and clock then
+			if now >= CAP then
+				local events = rules.finish(state, now)
+				send(events, rules.result(state) or { winner = 0, reason = "time" })
+				return
+			end
+			-- Several clocks may have run out at once. Each is finished once, and only
+			-- a clock that has moved on is looked at again.
+			while not done do
+				local limit = clock(state)
+				if not (limit > expired and now >= limit) then
+					break
+				end
+				expired = limit
+				local events = rules.finish(state, limit)
+				setDeadline(now, 0)
+				send(events)
+			end
 			return
 		end
 		if rules.duration and now >= rules.duration then
@@ -448,7 +501,7 @@ local function here(gameId: string, level: Types.Level?): Session
 		if done then
 			return
 		end
-		if now >= 0 and rules.validate(state, 1, action, now) then
+		if now >= 0 and not (clock and now >= limitOf()) and rules.validate(state, 1, action, now) then
 			misses[1] = 0
 			apply(1, action, now)
 		else
@@ -465,8 +518,9 @@ local function here(gameId: string, level: Types.Level?): Session
 	return session
 end
 
-function Session.cpu(gameId: string, level: Types.Level): Session
-	return here(gameId, level)
+-- `rounds`: a chosen length, nil for the usual one.
+function Session.cpu(gameId: string, level: Types.Level, rounds: number?): Session
+	return here(gameId, level, rounds)
 end
 
 function Session.solo(gameId: string): Session

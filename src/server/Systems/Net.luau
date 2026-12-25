@@ -21,6 +21,9 @@ local RATES: { [string]: { number } } = {
 	RoomInvite = { 1, 6 },
 	QueueJoin = { 2, 5 },
 	React = { 1, 3 },
+	SetFlairs = { 1, 5 },
+	Summaries = { 0.5, 5 },
+	Leaderboard = { 0.5, 8 },
 	CpuResult = { 1, 3 },
 	PracticeResult = { 1, 3 },
 	Act = { 30, 40 },
@@ -55,9 +58,12 @@ local function allow(player: Player, key: string): boolean
 	return true
 end
 
+-- Ops that carry a list of people, or the whole of the settings.
+local ROOMY: { [string]: number } = { Leaderboard = 450, Summaries = 150, Settings = 450 }
+
 -- Real payloads are tiny. Refuse anything big or deep before looking at it further.
-local function small(value: unknown): boolean
-	local left = 200
+local function small(value: unknown, limit: number?): boolean
+	local left = limit or 200
 	local function walk(item: unknown, depth: number): boolean
 		left -= 1
 		if left < 0 or depth > 5 then
@@ -84,7 +90,7 @@ local function call(player: Player, op: unknown, payload: unknown): Types.Reply
 	if not allow(player, op) then
 		return { ok = false, err = "Slow down a little" }
 	end
-	if (payload ~= nil and type(payload) ~= "table") or not small(payload) then
+	if (payload ~= nil and type(payload) ~= "table") or not small(payload, ROOMY[op]) then
 		return { ok = false, err = "Bad request" }
 	end
 	local ran, data, err = pcall(handlers[op], player, payload or {})

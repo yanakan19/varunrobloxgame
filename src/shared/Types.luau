@@ -18,7 +18,9 @@ export type Result = { winner: number, reason: string, score: { number }? }
 
 -- solo: one person practising, always seat 1. Seat 2 never acts, so the match must
 -- be able to end without it, and `view` includes `solo = true`.
-export type Options = { solo: boolean? }
+-- rounds: a chosen length (see shared/Settings), nil for the usual one. A game may ignore
+-- it. Practice (solo) is always one round.
+export type Options = { solo: boolean?, rounds: number? }
 
 -- `now` is always seconds since the match started. States are plain tables:
 -- string keys or gapless arrays only, no functions, no Instances.
@@ -32,6 +34,9 @@ export type Rules = {
 	tick: ((state: any, now: number) -> { Event })?, -- called about 5x a second
 	timeout: ((state: any, seat: Seat) -> any)?, -- turn games: the move made for a player who ran out of time
 	finish: ((state: any, now: number) -> { Event })?, -- race games: duration ran out
+	-- Race games with timed rounds: the match time at which the clock running now runs
+	-- out. `finish` is called then; the match goes on unless `result` says it is over.
+	clock: ((state: any) -> number)?,
 	result: (state: any) -> Result?,
 	best: ((state: any, seat: Seat) -> number?)?, -- finished games with GameInfo.best: the number to keep, nil if none was earned
 	view: (state: any, seat: Seat) -> any, -- what this seat may see. Set `score = {a, b}` if there is one
@@ -59,7 +64,7 @@ export type GameInfo = {
 
 -- People --------------------------------------------------------------------
 
-export type PlayerInfo = { userId: number, name: string, level: number, cpu: Level? }
+export type PlayerInfo = { userId: number, name: string, level: number, cpu: Level?, flairs: { string }? }
 export type Tally = { w: number, l: number, d: number }
 export type GameRecord =
 	{ w: number, l: number, d: number, streak: number, bestStreak: number, best: number? }
@@ -81,7 +86,31 @@ export type Best = {
 	all: number?,
 	fresh: ("today" | "all")?,
 }
-export type Settings = { theme: "light" | "dark", sound: boolean, haptics: boolean }
+export type Settings = {
+	theme: "light" | "dark" | "device",
+	sound: boolean,
+	music: boolean,
+	haptics: boolean, -- vibration
+	lessMovement: boolean,
+	colourBlind: boolean,
+	invites: "everyone" | "friends" | "nobody", -- who can invite me
+	leaderboards: boolean, -- show me on them
+	quickMessages: boolean, -- from opponents
+	howToSeen: { [string]: boolean }, -- by game id
+	whatsNew: string, -- last version of What's New seen
+}
+export type FlairStatus = { unlocked: boolean, have: number, need: number }
+-- Win rates are whole percentages, nil before the first match. `cpu` parts are
+-- only filled in on your own profile.
+export type Split = { matches: number, people: Tally, cpu: Tally, peopleRate: number?, cpuRate: number? }
+export type Stats = {
+	matches: number,
+	people: Tally,
+	cpu: Tally,
+	peopleRate: number?,
+	cpuRate: number?,
+	games: { [string]: Split },
+}
 export type Profile = {
 	userId: number,
 	name: string,
@@ -97,6 +126,10 @@ export type Profile = {
 	-- Someone else's profile only has the first kind. `day` is the UTC day of `today`.
 	marks: { [string]: { all: number?, today: number?, day: number?, run: number? } },
 	versus: HeadToHead?, -- present when looking at someone else
+	stats: Stats,
+	flairs: { string }, -- chosen, in order
+	favourites: { string }, -- your own only
+	flairStatus: { [string]: FlairStatus }?, -- your own only, by flair id
 }
 
 -- Rooms and matches ----------------------------------------------------------
@@ -111,6 +144,7 @@ export type Room = {
 	startsAt: number?, -- workspace:GetServerTimeNow() clock, when phase == "starting"
 	rematch: { number }, -- userIds who asked for another game
 	random: boolean, -- made by matchmaking
+	rounds: number?, -- nil = the usual number
 }
 export type MatchStart = {
 	matchId: string,
@@ -145,9 +179,28 @@ export type Bootstrap = {
 	settings: Settings,
 	room: Room?,
 	counts: Counts,
+	popular: { string }, -- game ids, most played first
 	notice: string?, -- e.g. "That room has closed"
 }
 export type Counts = { [string]: { playing: number, waiting: number } }
+export type LeaderboardRow = {
+	rank: number,
+	userId: number,
+	name: string,
+	level: number,
+	flairs: { string },
+	value: number,
+}
+export type Leaderboard = {
+	board: string, -- "all" or a game id
+	period: "today" | "week" | "all",
+	scope: "everyone" | "friends",
+	kind: "xp" | "score" | "wins",
+	low: boolean, -- lowest is best
+	rows: { LeaderboardRow },
+	-- No rank: outside the rows. hidden: they have switched leaderboards off.
+	me: { rank: number?, value: number?, hidden: boolean? },
+}
 export type Reply = { ok: boolean, data: any?, err: string? } -- err is player-facing text
 
 -- Views ----------------------------------------------------------------------
@@ -158,6 +211,7 @@ export type ViewContext = {
 	state: any, -- first view of the state
 	act: (action: any) -> (), -- send a move
 	now: () -> number, -- match seconds
+	colourBlind: boolean?, -- the "Colour-blind symbols" setting
 }
 export type GameView = {
 	-- May yield to animate. Keep it under 2.5 s, or under 8 s for a shot whose event

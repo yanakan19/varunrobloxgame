@@ -4,6 +4,7 @@
 -- Board is 8 wide by 7 high, numbered left to right, top to bottom. Seat 1 starts
 -- bottom left, seat 2 top right, so turning the board round is cell -> 57 - cell.
 -- Action: { colour = 1..6 }, neither player's current colour.
+local Rounds = require("../../Rounds")
 local Check = require("../../Check")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
@@ -195,4 +196,4 @@ function Rules.view(state: State, _seat: number): any
 	}
 end
 
-return Rules
+return Rounds.wrap(Rules, { choices = { 1, 3, 5 }, usual = 1 })

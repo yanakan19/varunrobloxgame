@@ -76,6 +76,10 @@ return function(t)
 				t.eq(#sent, i)
 				if i < 5 then
 					act(2, (8 - 1) * 13 + 2 + i)
+					-- The second player's first turn is two stones.
+					if i == 1 then
+						act(2, (10 - 1) * 13 + 3)
+					end
 					world:advance(0.6)
 				end
 				if i == 4 then

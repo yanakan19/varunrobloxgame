@@ -24,7 +24,7 @@ function Banner.show(layer: Instance, invite: Types.Invite, onReply: (accept: bo
 		Parent = layer,
 	}, {
 		Kit.new("UISizeConstraint", { MaxSize = Vector2.new(420, math.huge) }),
-		Kit.new("UIStroke", { Thickness = 1.5, Theme = { Color = "line" } }),
+		Kit.new("UIStroke", { Thickness = 3, Theme = { Color = "edge" } }),
 	})
 	Kit.avatar(invite.from.userId, 44, { Position = UDim2.fromOffset(14, 14), Parent = panel })
 	Kit.text(invite.from.name, 20, {
@@ -32,7 +32,7 @@ function Banner.show(layer: Instance, invite: Types.Invite, onReply: (accept: bo
 		Size = UDim2.new(1, -84, 0, 24),
 		Parent = panel,
 	})
-	Kit.text("Invited you to play " .. Games.name(invite.gameId), 13, {
+	Kit.text("Invited you to play " .. Games.name(invite.gameId), 14, {
 		Position = UDim2.fromOffset(70, 40),
 		Size = UDim2.new(1, -84, 0, 18),
 		Theme = { TextColor3 = "quiet" },

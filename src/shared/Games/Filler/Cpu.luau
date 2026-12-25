@@ -1,6 +1,7 @@
 --!strict
 -- easy: mostly any colour. medium: takes the biggest gain now. hard: looks four
 -- moves ahead and counts the ground it is closer to. The whole board is public.
+local Rounds = require("../../Rounds")
 local Breathe = require("../../Breathe")
 local Rules = require("./Rules")
 
@@ -140,4 +141,4 @@ function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, _no
 	return wait, { colour = rng:pick(choices) }
 end
 
-return Cpu
+return Rounds.cpu(Cpu)

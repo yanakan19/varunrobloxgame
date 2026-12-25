@@ -390,8 +390,7 @@ local function keyEvent(ctx, code)
 	local cas = data(ctx.services.ContextActionService).state
 	local typing = ctx.input.focused ~= nil
 	-- Roblox's own camera script takes these four, and bound actions take theirs.
-	local processed = typing
-		or table.find({ "I", "O", "Left", "Right" }, code.Name) ~= nil
+	local processed = typing or table.find({ "I", "O", "Left", "Right" }, code.Name) ~= nil
 	for _, a in cas and cas.actions or {} do
 		processed = processed or table.find(a.inputs, code) ~= nil
 	end

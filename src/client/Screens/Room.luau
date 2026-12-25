@@ -4,9 +4,11 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
 local Common = require(script.Parent.Common)
+local GamePage = require(script.Parent.GamePage)
 local Icons = require(script.Parent.Icons)
 local Friends = require(script.Parent.Parent.Core.Friends)
 local Games = require(script.Parent.Parent.Core.Games)
+local Layout = require(script.Parent.Parent.Core.Layout)
 local Router = require(script.Parent.Parent.Core.Router)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
@@ -21,39 +23,56 @@ local Room = {}
 
 export type RoomScreen = { screen: Router.Screen, update: (Types.Room) -> () }
 
-local function playerCard(parent: Instance, player: Types.PlayerInfo?, mine: boolean, props: Kit.Props): Frame
-	props.Corner = 18
-	props.Theme = {
-		BackgroundColor3 = if not player then "card" elseif mine then "youSoft" else "oppSoft",
-	}
+-- One of the two seats. `state` is the line under it: "Ready", "Not ready" or nothing.
+local function playerCard(
+	parent: Instance,
+	player: Types.PlayerInfo?,
+	mine: boolean,
+	state: string?,
+	props: Kit.Props
+): Frame
+	props.Size = props.Size or UDim2.fromOffset(148, 208)
+	props.AutomaticSize = Enum.AutomaticSize.None
 	props.Parent = parent
-	local card = Kit.new("Frame", props)
-	if player then
-		Kit.avatar(player.userId, 56, {
-			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.new(0.5, 0, 0, 14),
-			Parent = card,
-		})
-		Common.centered(if mine then "You" else player.name, 16, nil, {
-			Position = UDim2.fromOffset(6, 78),
-			Size = UDim2.new(1, -12, 0, 22),
-			AutomaticSize = Enum.AutomaticSize.None,
-			TextWrapped = false,
-			TextTruncate = Enum.TextTruncate.AtEnd,
-			FontFace = Theme.Bold,
-			Parent = card,
-		})
-		Common.centered("Level " .. player.level, 13, "quiet", {
-			Position = UDim2.fromOffset(0, 101),
-			Parent = card,
-		})
-	else
-		Kit.new("UIStroke", { Thickness = 2, Theme = { Color = "line" }, Parent = card })
+	local card = Common.card(props)
+	Theme.bind(card:FindFirstChildOfClass("UIStroke") :: UIStroke, { Color = if mine then "you" else "opp" })
+	if not player then
 		Common.centered("Waiting for\na friend", 16, "quiet", {
 			AnchorPoint = Vector2.new(0, 0.5),
 			Position = UDim2.fromScale(0, 0.5),
 			Parent = card,
 		})
+		return card
+	end
+	Kit.avatar(player.userId, 64, {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 16),
+		Parent = card,
+	})
+	local function line(text: string, size: number, y: number, token: Theme.Token, props_: Kit.Props)
+		props_.Position = UDim2.fromOffset(Theme.Gap.s, y)
+		props_.Size = UDim2.new(1, -Theme.Gap.l, 0, math.ceil(size * 1.3))
+		props_.TextXAlignment = Enum.TextXAlignment.Center
+		props_.Theme = { TextColor3 = token }
+		props_.Parent = card
+		Kit.text(text, size, props_)
+	end
+	line(if mine then "You" else player.name, 20, 92, "text", {})
+	line("Level " .. player.level, 14, 122, "quiet", {})
+	local flairs = player.flairs or {}
+	if #flairs > 0 then
+		local row = Kit.group(
+			{ Position = UDim2.fromOffset(0, 144), Size = UDim2.new(1, 0, 0, 24), Parent = card },
+			{
+				Kit.stack("x", 4, Enum.HorizontalAlignment.Center),
+			}
+		)
+		for i = 1, math.min(#flairs, 3) do
+			Common.flair(flairs[i], 24, { LayoutOrder = i, Parent = row })
+		end
+	end
+	if state then
+		line(state, 14, 176, if state == "Ready" then "good" else "quiet", { Name = "State" })
 	end
 	return card
 end
@@ -67,40 +86,54 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 		screen.back = function()
 			app.confirmLeaveRoom()
 		end
-		local column = Common.page(screen.frame, 520, 12)
-		Common.header(column, "Your room", screen.back :: any, 1)
+		local column, scroll = Common.page(screen.frame, 592, 16, 8)
+		Common.titleBar(column, "Lobby", screen.back :: any, 1)
+		Common.centreColumn(column, scroll, screen.maid)
 
-		local codeCard = Common.panel(column, 8, 2)
-		Common.centered("Room code", 13, "quiet", { LayoutOrder = 1, Parent = codeCard })
-		local codeRow = Kit.group({ Size = UDim2.new(1, 0, 0, 60), LayoutOrder = 2, Parent = codeCard }, {
-			Kit.stack("x", 8, Enum.HorizontalAlignment.Center),
-		})
-		for i = 1, #room.code do
-			local tile = Kit.new("Frame", {
-				Size = UDim2.fromOffset(48, 60),
-				LayoutOrder = i,
-				Corner = 12,
-				Theme = { BackgroundColor3 = "well" },
-				Parent = codeRow,
-			})
-			Kit.text(string.sub(room.code, i, i), 44, {
-				Name = "Code" .. i,
-				Size = UDim2.fromScale(1, 1),
-				TextXAlignment = Enum.TextXAlignment.Center,
-				TextTruncate = Enum.TextTruncate.None,
-				Parent = tile,
-			})
+		local function invite()
+			if not Friends.prompt(room.code) then
+				app.toast("Roblox invites are not available here. Share the code instead.")
+			end
 		end
 
-		local gameRow = Common.card({
-			Size = UDim2.new(1, 0, 0, 72),
+		local codeCard = Common.card({
+			Size = UDim2.new(1, 0, 0, 96),
 			AutomaticSize = Enum.AutomaticSize.None,
-			LayoutOrder = 3,
+			LayoutOrder = 2,
 			Parent = column,
 		})
-		local players = Kit.group({ Size = UDim2.new(1, 0, 0, 132), LayoutOrder = 4, Parent = column })
+		Kit.text("Room code", 14, {
+			Position = UDim2.fromOffset(16, 14),
+			Size = UDim2.new(1, -144, 0, 18),
+			Theme = { TextColor3 = "quiet" },
+			Parent = codeCard,
+		})
+		-- Roblox cannot write to the clipboard, so the code can be selected instead.
+		Kit.new("TextBox", {
+			Name = "RoomCode",
+			Text = room.code,
+			TextEditable = false,
+			BackgroundTransparency = 1,
+			TextSize = 40,
+			FontFace = Theme.Title,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Position = UDim2.fromOffset(16, 36),
+			Size = UDim2.new(1, -144, 0, 48),
+			Theme = { TextColor3 = "text" },
+			Parent = codeCard,
+		})
+		Common.button("Invite", "brand", invite, {
+			Name = "InviteMore",
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -16, 0.5, 0),
+			Size = UDim2.fromOffset(104, 52),
+			Parent = codeCard,
+		})
+
+		local players = Kit.group({ Size = UDim2.new(1, 0, 0, 208), LayoutOrder = 3, Parent = column })
+		local gameCard = Common.panel(column, 16, 4)
 		local note = Common.centered("", 16, "quiet", { LayoutOrder = 5, Parent = column })
-		local action = Common.button("", "primary", function()
+		local action = Common.button("", "main", function()
 			if room.phase == "after" and #room.members == 2 then
 				app.rematch()
 			else
@@ -110,12 +143,40 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 
 		local inviteHead = Common.section(column, "Invite a friend", 7)
 		local list = Common.panel(column, 4, 8)
-		local more = Common.button("Invite more", "soft", function()
-			if not Friends.prompt(room.code) then
-				app.toast("Roblox invites are not available here. Share the code instead.")
+		local leave =
+			Common.button("Leave room", "text", screen.back :: any, { LayoutOrder = 9, Parent = column })
+
+		-- Wide screens: the code, players and start on the left, the game and who to
+		-- invite on the right. Phones: one column in LayoutOrder.
+		local split = Kit.group({
+			Name = "Split",
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			LayoutOrder = 2,
+			Parent = column,
+		})
+		local function side(name: string, x: number): Frame
+			return Kit.group({
+				Name = name,
+				Position = UDim2.new(x, x * Theme.Gap.xl, 0, 0),
+				Size = UDim2.new(0.5, -Theme.Gap.xl / 2, 0, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				Parent = split,
+			}, { Kit.stack("y", 16) })
+		end
+		local left, right = side("Left", 0), side("Right", 0.5)
+		local limit = column:FindFirstChildOfClass("UISizeConstraint") :: UISizeConstraint
+		screen.maid:add(Layout.watch(function()
+			local wide = Layout.wide()
+			limit.MaxSize = Vector2.new(if wide then 1104 else 592, math.huge)
+			split.Visible = wide
+			for _, part in { codeCard, players, note, action } :: { GuiObject } do
+				part.Parent = if wide then left else column
 			end
-		end, { LayoutOrder = 9, Parent = column })
-		Common.button("Leave room", "plain", screen.back :: any, { LayoutOrder = 10, Parent = column })
+			for _, part in { gameCard, inviteHead, list, leave } :: { GuiObject } do
+				part.Parent = if wide then right else column
+			end
+		end))
 
 		local friends: { Friends.Friend }? = nil
 		local loaded = false
@@ -136,7 +197,7 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 				return
 			end
 			if #friends == 0 then
-				message("No friends online. Share the code, or invite more.")
+				message("No friends online. Share the code, or tap Invite.")
 				return
 			end
 			local status: { [number]: Types.InviteStatus } = {}
@@ -165,7 +226,7 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 					elseif prompted[friend.userId] then "Invited"
 					elseif friend.inGame then "In this game"
 					else "Online"
-				Kit.text(detail, 13, {
+				Kit.text(detail, 14, {
 					Name = "Status",
 					Position = UDim2.fromOffset(52, 28),
 					Size = UDim2.new(1, -176, 0, 18),
@@ -196,7 +257,7 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 							AnchorPoint = Vector2.new(1, 0.5),
 							Position = UDim2.fromScale(1, 0.5),
 							Size = UDim2.fromOffset(92, 44),
-							TextSize = 15,
+							TextSize = 16,
 							Parent = row,
 						}
 					)
@@ -210,6 +271,56 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 		local meetingShown = false
 		local shownGame = ""
 
+		-- The host made the room and chooses how long it lasts.
+		local function drawGame()
+			local host = room.members[1] ~= nil and room.members[1].userId == myId
+			local choosing = host and not room.random and (room.phase == "waiting" or room.phase == "after")
+			local signature = `{room.gameId} {room.rounds} {choosing}`
+			if signature == shownGame then
+				return
+			end
+			shownGame = signature
+			gameMaid:clean()
+			local info = Games.info(room.gameId)
+			local top =
+				gameMaid:add(Kit.group({ Size = UDim2.new(1, 0, 0, 56), LayoutOrder = 1, Parent = gameCard }))
+			Icons.draw(room.gameId, 56, { Parent = top })
+			Kit.text(Games.name(room.gameId), 20, {
+				Position = UDim2.fromOffset(68, 6),
+				Size = UDim2.new(1, -180, 0, 26),
+				FontFace = Theme.Title,
+				Parent = top,
+			})
+			Kit.text(if info then info.blurb else "", 14, {
+				Position = UDim2.fromOffset(68, 34),
+				Size = UDim2.new(1, -180, 0, 18),
+				Theme = { TextColor3 = "quiet" },
+				Parent = top,
+			})
+			Common.button("Change", "plain", app.changeGame, {
+				AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, -3, 0.5, 0),
+				Size = UDim2.fromOffset(100, 44),
+				TextSize = 16,
+				Parent = top,
+			})
+			local gameId = room.gameId
+			local rounds = GamePage.roundsPicker(
+				gameCard,
+				gameId,
+				room.rounds,
+				if choosing
+					then function(value: number)
+						app.setRoomRounds(gameId, value)
+					end
+					else nil,
+				2
+			)
+			if rounds then
+				gameMaid:add(rounds)
+			end
+		end
+
 		-- Two cards slide in from the sides and meet, then 3-2-1.
 		local function meet()
 			meetingShown = true
@@ -222,7 +333,7 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 			}))
 			Common.centered(Games.name(room.gameId), 28, nil, {
 				AnchorPoint = Vector2.new(0, 1),
-				Position = UDim2.new(0, 0, 0.5, -96),
+				Position = UDim2.new(0, 0, 0.5, -112),
 				Parent = overlay,
 			})
 			local mine, theirs = room.members[1], room.members[2]
@@ -231,10 +342,10 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 			end
 			for i, player in { mine, theirs } do
 				local side = if i == 1 then -1 else 1
-				local card = playerCard(overlay, player, i == 1, {
+				local card = playerCard(overlay, player, i == 1, nil, {
 					AnchorPoint = Vector2.new(0.5, 0.5),
 					Position = UDim2.new(0.5, side * 700, 0.5, 0),
-					Size = UDim2.fromOffset(132, 132),
+					Size = UDim2.fromOffset(148, 176),
 				})
 				Motion.to(card, 0.6, { Position = UDim2.new(0.5, side * 90, 0.5, 0) }, Enum.EasingStyle.Back)
 			end
@@ -245,7 +356,7 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 				Parent = overlay,
 			})
 			Motion.pop(vs, 0, 0.5)
-			local count = Common.centered("", 44, nil, {
+			local count = Common.centered("", 40, nil, {
 				Position = UDim2.new(0, 0, 0.5, 100),
 				Parent = overlay,
 			})
@@ -262,25 +373,7 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 		end
 
 		function render()
-			if shownGame ~= room.gameId then
-				shownGame = room.gameId
-				gameMaid:clean()
-				gameMaid:add(
-					Icons.draw(room.gameId, 48, { Position = UDim2.fromOffset(14, 12), Parent = gameRow })
-				)
-				gameMaid:add(Kit.text(Games.name(room.gameId), 20, {
-					Position = UDim2.fromOffset(74, 0),
-					Size = UDim2.new(1, -180, 1, 0),
-					Parent = gameRow,
-				}))
-				gameMaid:add(Common.button("Change", "soft", app.changeGame, {
-					AnchorPoint = Vector2.new(1, 0.5),
-					Position = UDim2.new(1, -12, 0.5, 0),
-					Size = UDim2.fromOffset(92, 44),
-					TextSize = 15,
-					Parent = gameRow,
-				}))
-			end
+			drawGame()
 
 			playerMaid:clean()
 			local mine: Types.PlayerInfo?, theirs: Types.PlayerInfo? = nil, nil
@@ -291,17 +384,26 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 					theirs = member
 				end
 			end
-			playerMaid:add(playerCard(players, mine, true, { Size = UDim2.new(0.5, -6, 1, 0) }))
-			playerMaid:add(playerCard(players, theirs, false, {
-				Position = UDim2.new(0.5, 6, 0, 0),
-				Size = UDim2.new(0.5, -6, 1, 0),
+			local function state(player: Types.PlayerInfo?): string?
+				if not player or room.phase == "waiting" then
+					return nil
+				end
+				if room.phase == "after" and not table.find(room.rematch, player.userId) then
+					return "Not ready"
+				end
+				return "Ready"
+			end
+			playerMaid:add(playerCard(players, mine, true, state(mine), { Size = UDim2.new(0.5, -8, 1, 0) }))
+			playerMaid:add(playerCard(players, theirs, false, state(theirs), {
+				Position = UDim2.new(0.5, 8, 0, 0),
+				Size = UDim2.new(0.5, -8, 1, 0),
 			}))
 
 			local asked = theirs and table.find(room.rematch, theirs.userId)
 			local waiting = table.find(room.rematch, myId)
 			if room.phase == "after" and theirs then
 				note.Text = if asked then `{theirs.name} wants to play` else "Ready when you both are."
-				action.Text = if waiting then "Waiting for them..." else "Play"
+				action.Text = if waiting then "Waiting for them..." else "Ready"
 				action.Interactable = not waiting
 			else
 				note.Text = "The match starts as soon as your friend arrives."
@@ -313,7 +415,7 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 			local warm = Games.solo(room.gameId) or Games.hasCpu(room.gameId)
 			action.Visible = (room.phase == "after" and theirs ~= nil) or warm
 			local alone = theirs == nil
-			inviteHead.Visible, list.Visible, more.Visible = alone, alone, alone
+			inviteHead.Visible, list.Visible = alone, alone
 
 			if room.phase == "starting" and #room.members == 2 then
 				if not meetingShown then

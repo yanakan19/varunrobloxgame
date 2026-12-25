@@ -1,5 +1,5 @@
 --!strict
--- Flags: ten rounds, both see the same flag and four names, in step.
+-- Flags: ten questions (or five, or fifteen), both see the same flag and four names, in step.
 -- Action: { round = current round, choice = 1..4 }
 -- Solo (practice): seat 1 alone, so its answer is what ends a round.
 local Check = require("../../Check")
@@ -23,7 +23,8 @@ export type State = {
 }
 
 local Rules = {
-	ROUNDS = 10,
+	ROUNDS = 10, -- questions, unless the options say otherwise
+	CHOICES = { 5, 10, 15 },
 	ASK = 8,
 	GRACE = 0.3, -- for the trip from the screen to the server
 	REVEAL = 1.5,
@@ -167,8 +168,11 @@ function Rules.new(seed: number, _first: number, options: Types.Options?): State
 	for _, pool in byDifficulty do
 		rng:shuffle(pool)
 	end
+	local wanted = options and (options :: any).rounds
+	local total: number = if table.find(Rules.CHOICES, wanted) then wanted :: number else Rules.ROUNDS
+	local split = if total == 5 then { 2, 2, 1 } elseif total == 15 then { 6, 5, 4 } else { 4, 3, 3 }
 	local rounds: { Round } = {}
-	for difficulty, count in { 4, 3, 3 } do
+	for difficulty, count in split do
 		for i = 1, count do
 			local id = byDifficulty[difficulty][i]
 			local choices = Rules.distractors(id, rng)
@@ -250,7 +254,7 @@ function Rules.tick(state: State, now: number): { Types.Event }
 	if now - state.phaseAt < Rules.REVEAL then
 		return {}
 	end
-	if state.round >= Rules.ROUNDS then
+	if state.round >= #state.rounds then
 		state.done = true
 		return { { kind = "done" } }
 	end
@@ -272,7 +276,9 @@ function Rules.result(state: State): Types.Result?
 end
 
 function Rules.best(state: State, seat: number): number?
-	return if state.score[seat] > 0 then state.score[seat] else nil
+	-- Only the usual length compares fairly.
+	local usual = #state.rounds == Rules.ROUNDS
+	return if usual and state.score[seat] > 0 then state.score[seat] else nil
 end
 
 function Rules.view(state: State, seat: number): any
@@ -282,9 +288,23 @@ function Rules.view(state: State, seat: number): any
 		names[i] = Countries.byId[id].name
 	end
 	local shown = state.phase == "reveal"
+	local right = { 0, 0 }
+	for s = 1, 2 do
+		for _, mark in state.marks[s] do
+			right[s] += if mark then 1 else 0
+		end
+	end
 	return {
 		round = state.round,
-		rounds = Rules.ROUNDS,
+		rounds = #state.rounds,
+		series = {
+			mode = "questions",
+			round = state.round,
+			total = #state.rounds,
+			wins = right,
+			over = false,
+			winner = 0,
+		},
 		phase = state.phase,
 		phaseAt = state.phaseAt,
 		flag = Countries.byId[round.id].spec, -- shapes only, never the name

@@ -132,7 +132,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	-- Placement controls -------------------------------------------------------
 	local controls = Kit.group({ Name = "Controls", Parent = root })
-	local hint = Kit.text("Drag a ship to move it. Tap to turn it.", 13, {
+	local hint = Kit.text("Drag to move, tap to turn. No touching.", 13, {
 		Size = UDim2.new(1, 0, 0, 18),
 		TextXAlignment = Enum.TextXAlignment.Center,
 		Theme = { TextColor3 = "quiet" },
@@ -156,6 +156,18 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		return which, squares
 	end
 
+	-- While placing, shade where no other ship may go (not the ship in hand).
+	local function shade(skip: number?)
+		local cells: { [number]: boolean } = {}
+		if placing and not sent then
+			cells = Rules.blocked(layout, skip)
+			for cell in Rules.occupied(layout) do
+				cells[cell] = nil
+			end
+		end
+		seas[seat].block(cells)
+	end
+
 	local function drawSea(owner: number)
 		local sea = seas[owner]
 		sea.clear()
@@ -173,9 +185,14 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			end
 		end
 		for cell, shot in state.shots[3 - owner] do
-			if shot ~= 0 then
+			if shot == 3 then
+				sea.smoke(cell, false)
+			elseif shot ~= 0 then
 				sea.mark(cell, shot == 2, squares[cell] == true)
 			end
+		end
+		if owner == seat then
+			shade()
 		end
 	end
 
@@ -323,6 +340,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			drawSea(seat)
 		end
 		Sound.play("place")
+		shade()
 		ctx.act({ ships = layout })
 		shuffleButton.Visible = false
 		readyButton.Visible = false
@@ -334,7 +352,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		sent = false
 		shuffleButton.Visible = true
 		readyButton.Visible = true
-		hint.Text = "Drag a ship to move it. Tap to turn it."
+		hint.Text = "Drag to move, tap to turn. No touching."
+		shade()
 	end
 
 	shuffleButton = Kit.button("Shuffle", "soft", function()
@@ -396,6 +415,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if best then
 			layout[i] = { c = best, v = v }
 			Motion.pop(seas[seat].ship(i, layout[i], "afloat"), 0.85)
+			shade()
 			Sound.play("tap")
 		else
 			Motion.shake(seas[seat].ship(i, ship, "afloat"))
@@ -458,6 +478,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			FLEET[held.i]
 		)
 		local ok = Rules.fits(layout, held.i, c, ship.v)
+		shade(held.i)
 		if c == held.c and ok == held.ok then
 			return
 		end
@@ -548,7 +569,14 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				layout[held.i] = { c = held.c, v = layout[held.i].v }
 				Sound.play("place")
 			end
-			seas[seat].ship(held.i, layout[held.i], "afloat")
+			local hull = seas[seat].ship(held.i, layout[held.i], "afloat")
+			shade()
+			if not held.ok then
+				-- It goes back, and says why.
+				Motion.shake(hull)
+				say("Ships can't touch each other", "opp")
+				Sound.play("bad")
+			end
 		end
 	end))
 
@@ -622,6 +650,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				sea.mark(square, true, true)
 			end
 			Motion.pop(hull, 1.35, 0.4)
+			for _, square in event.smoke or {} do
+				sea.smoke(square, true)
+			end
 			local icon = strips[owner].icons[ship.i]
 			icon.BackgroundTransparency = 1
 			(icon:FindFirstChild("Strike") :: Frame).Visible = true
@@ -734,4 +765,4 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	}
 end
 
-return View
+return require(script.Parent.RoundRestart)(View)

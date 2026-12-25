@@ -8,19 +8,23 @@
 export type Op =
 	"Bootstrap" -- {} -> Bootstrap
 	| "Profile" -- {userId} -> Profile
-	| "Settings" -- Settings -> nil
-	| "RoomCreate" -- {gameId} -> Room
+	| "Settings" -- any of Settings, or {seen: gameId}, or {clearSeen: true} -> nil
+	| "Favourite" -- {gameId, on: boolean} -> {favourites: {string}}
+	| "SetFlairs" -- {flairs: {id}} (0 to 3, in order) -> {flairs: {id}}
+	| "Summaries" -- {userIds: {number}} (at most 50) -> {players: {PlayerInfo}}, those seen lately
+	| "Leaderboard" -- {board: "all"|gameId, period, scope, friends: {userId}?} -> Leaderboard
+	| "RoomCreate" -- {gameId, rounds?} -> Room
 	| "RoomJoin" -- {code} -> {room: Room?, moving: boolean}
 	| "RoomLeave" -- {} -> nil. During a match this forfeits
-	| "RoomGame" -- {gameId} -> nil. Phases waiting/after. In "after" it also counts as asking for a rematch
+	| "RoomGame" -- {gameId, rounds?} -> nil. Phases waiting/after. In "after" it also counts as asking for a rematch
 	| "RoomInvite" -- {userId} -> nil. For someone already in the game, on any server
 	| "InviteReply" -- {id, accept} -> {room: Room?, moving: boolean}
 	| "Rematch" -- {} -> nil
 	| "QueueJoin" -- {gameIds: {string}} -> nil
 	| "QueueLeave" -- {} -> nil
 	| "React" -- {emoji: number 1..6} -> nil
-	| "CpuResult" -- {gameId, level, outcome, seconds, score?, value: number?} -> {xp: XpGain, best: Best?}
-	| "PracticeResult" -- {gameId, seconds, value: number?} -> {xp: XpGain, best: Best?}
+	| "CpuResult" -- {gameId, level, outcome, seconds, score?, value: number?, rounds?} -> {xp: XpGain, best: Best?}
+	| "PracticeResult" -- {gameId, seconds, value: number?, rounds?} -> {xp: XpGain, best: Best?}
 
 export type PushKind =
 	"room" -- {room: Room?}  nil = you are no longer in a room

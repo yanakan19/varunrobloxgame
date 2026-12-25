@@ -13,6 +13,7 @@ local Keys = require(script.Parent.Parent.Ui.Keys)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
+local Pictures = require(script.Parent.Pictures)
 local Sound = require(script.Parent.Parent.Ui.Sound)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 local Physics = require(ReplicatedStorage.Shared.Games.CupPong.Physics)
@@ -93,6 +94,7 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 
 	local width, height, unit, depthScale, bottom = 358, 430, 24, 1, 424
 
+	local pictures = Pictures.has("play-cup")
 	local root = maid:add(Kit.group({ Name = "CupPong", ClipsDescendants = true, Parent = ctx.parent }))
 	local tableLayer = Kit.group({ Name = "Table", ZIndex = 1, Parent = root })
 	local field = Kit.group({ Name = "Field", ZIndex = 2, Parent = root })
@@ -117,12 +119,33 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 		return if owner == seat then "you" else "opp"
 	end
 
+	-- the table picture and the floor it stands on, made once
+	local tablePicture: ImageLabel? = nil
+	if pictures then
+		Kit.new("Frame", {
+			Name = "Floor",
+			Size = UDim2.fromScale(1, 1),
+			Corner = 16,
+			Theme = { BackgroundColor3 = "well" },
+			Parent = tableLayer,
+		})
+		tablePicture = Pictures.new("cupTable", { ZIndex = 2, Parent = tableLayer })
+	end
+
 	local function drawTable()
-		tableLayer:ClearAllChildren()
 		local _, _, farScale, top = project(0, FAR_EDGE, 0)
 		local _, _, nearScale, low = project(0, NEAR_EDGE, 0)
 		local _, _, middleScale, middle = project(0, MIRROR / 2, 0)
 		local half = HALF_TABLE * unit
+		if tablePicture then
+			-- on the sheet the surface runs from y 20 to 900 around x 300, and its
+			-- near end is 560 wide; the far end keeps the view's perspective
+			local sx, sy = half / 280, (low - top) / 880
+			tablePicture.Position = UDim2.fromOffset(width / 2 - 300 * sx, top - 20 * sy)
+			tablePicture.Size = UDim2.fromOffset(600 * sx, 960 * sy)
+			return
+		end
+		tableLayer:ClearAllChildren()
 		Art.table(
 			tableLayer,
 			width / 2,
@@ -152,16 +175,32 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 		cupArt[owner][index] = { root = art.root, tall = art.tall, rx = art.rx, x = sx, y = ground }
 	end
 
-	local function drawCups()
-		-- only the cups: the ball and its shadow share this layer
-		for _, child in field:GetChildren() do
-			if string.match(child.Name, "^Cup") then
-				child:Destroy()
+	local function clearCups()
+		for owner = 1, 2 do
+			for _, art in cupArt[owner] do
+				art.root:Destroy()
 			end
 		end
 		cupArt = { {}, {} }
+	end
+
+	-- Cups that are already drawn are only moved, so nothing blinks, and a cup
+	-- that is out is never drawn at all.
+	local function drawCups()
 		for owner = 1, 2 do
 			for index, cup in racks[owner] do
+				local art = cupArt[owner][index]
+				if art then
+					local sx, ground, rx = cupPlace(owner, cup)
+					if cup.up and math.floor(rx + 0.5) == art.rx then
+						art.x, art.y = sx, ground
+						art.root.Position = UDim2.fromOffset(sx, ground)
+						art.root.ZIndex = ground * 2
+						continue
+					end
+					art.root:Destroy()
+					cupArt[owner][index] = nil
+				end
 				if cup.up then
 					makeCup(owner, index)
 				end
@@ -189,7 +228,10 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 			painted = Theme.name
 			Art.repaint()
 			drawTable() -- which shade is the edge depends on the theme
-			drawCups()
+			if not pictures then
+				clearCups()
+				drawCups()
+			end
 		end
 	end))
 
@@ -218,7 +260,13 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 		shadow.Position = UDim2.fromOffset(sx + ox, sy + oy + r * 0.95 + (ground - sy - oy - r * 0.95) * away)
 		shadow.ZIndex = math.floor(ground) * 2
 		shadow.Size = UDim2.fromOffset(r * (2 - fade), r * (1.1 - 0.6 * fade))
-		shadow.BackgroundTransparency = (if Theme.name == "dark" then 0.45 else 0.78) + 0.15 * fade
+		if pictures then
+			-- the soft picture fades out at its edge, so it is drawn larger
+			shadow.Size = UDim2.fromOffset(r * (3 - fade), r * (1.7 - 0.9 * fade));
+			(shadow :: ImageLabel).ImageTransparency = 0.35 + 0.3 * fade
+		else
+			shadow.BackgroundTransparency = (if Theme.name == "dark" then 0.45 else 0.78) + 0.15 * fade
+		end
 		shadow.Visible = not inCup
 	end
 
@@ -600,6 +648,8 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 		end
 		local started = os.clock()
 		local knock = 1
+		-- the front of the cup the ball drops into, drawn over the ball
+		local lip: Frame? = nil
 		Sound.play("tap")
 		while alive and generation == run do
 			local t = math.min((os.clock() - started) * rate, flight.time)
@@ -624,6 +674,20 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 					and pz < Physics.CUP_HEIGHT
 			end
 			putBall(x, y, pz, offsetX * blend, offsetY * blend, sinking)
+			local into = if pictures and sinking then cupArt[owner][flight.hit] else nil
+			if into then
+				if not lip then
+					local name = if owner == seat then "lipYou" else "lipOpp"
+					local front = Art.cupPiece(name, into.rx)
+					front.Name = "Lip"
+					front.Position = into.root.Position
+					front.ZIndex = into.root.ZIndex + 2
+					Pictures.new(name, { Parent = front })
+					front.Parent = field
+					lip = front
+				end
+				ball.ZIndex = into.root.ZIndex + 1
+			end
 			if sinking and pz < Physics.CUP_HEIGHT - 0.3 then
 				hideBall()
 				break
@@ -632,6 +696,9 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 				break
 			end
 			task.wait()
+		end
+		if lip then
+			lip:Destroy()
 		end
 		if not alive or generation ~= run then
 			return
@@ -935,7 +1002,36 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 		restBall()
 	end
 
+	-- The cups that are left move to their new places, with the old places marked.
 	local function slide(owner: number, cups: { Cup })
+		local message = Kit.text("Reracking...", 16, {
+			Name = "Reracking",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(width / 2, middleY()),
+			Size = UDim2.fromOffset(150, 36),
+			FontFace = Theme.Bold,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			BackgroundTransparency = 0,
+			Theme = { BackgroundColor3 = "card", TextColor3 = "text" },
+			Parent = overlay,
+		})
+		Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = message })
+		local marks: { ImageLabel } = {}
+		if pictures then
+			for _, art in cupArt[owner] do
+				table.insert(
+					marks,
+					Pictures.new("ring", {
+						Name = "Mark",
+						AnchorPoint = Vector2.new(0.5, 0.5),
+						Position = UDim2.fromOffset(art.x, art.y),
+						Size = UDim2.fromOffset(art.rx * 1.6, art.rx * 1.6 * Art.TILT),
+						ZIndex = 1,
+						Parent = field,
+					})
+				)
+			end
+		end
 		for index, cup in cups do
 			racks[owner][index] = { x = cup.x, y = cup.y, up = cup.up }
 			local art = cupArt[owner][index]
@@ -945,7 +1041,11 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 			end
 		end
 		Sound.play("place")
-		Motion.wait(0.5)
+		Motion.wait(0.8)
+		message:Destroy()
+		for _, mark in marks do
+			mark:Destroy()
+		end
 		drawCups()
 	end
 
@@ -984,7 +1084,6 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 				Sound.play("turn")
 				Motion.wait(0.4)
 			elseif event.kind == "rerack" then
-				note("Rerack", "bad", width / 2, middleY(), 0.7)
 				slide(event.rack, event.cups)
 			end
 		end
@@ -1021,4 +1120,4 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 	}
 end
 
-return View
+return require(script.Parent.RoundRestart)(View)

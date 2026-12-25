@@ -10,6 +10,8 @@ local Cloud = require(script.Parent.Cloud)
 local Net = require(script.Parent.Net)
 local ProfileStore = require(script.Parent.Parent.Packages.ProfileStore)
 local Catalog = require(ReplicatedStorage.Shared.Catalog)
+local Flairs = require(ReplicatedStorage.Shared.Flairs)
+local Settings = require(ReplicatedStorage.Shared.Settings)
 local Types = require(ReplicatedStorage.Shared.Types)
 local Xp = require(ReplicatedStorage.Shared.Xp)
 
@@ -30,19 +32,40 @@ export type Data = {
 	marks: { [string]: Mark },
 	settings: Types.Settings,
 	daily: { day: number, first: boolean, cpuXp: number, versus: { [string]: number } },
+	favourites: { string },
+	flairs: { string }, -- chosen, in order
+	earned: { [string]: boolean }, -- flairs once unlocked stay unlocked
+	owned: { [string]: boolean }, -- bought; kept through a reset
+	firstPlayed: number, -- os.time()
+	founder: boolean,
+	peopleXp: number, -- XP from matches against people
+	run: number, -- wins in a row against people, any game
+	bestRun: number,
+	perfect21: number,
+	-- Leaderboard values of UTC day `day` and week `week`, by "xp" or game id.
+	boards: {
+		day: number,
+		week: number,
+		today: { [string]: number },
+		thisWeek: { [string]: number },
+	},
+	published: boolean, -- all-time values from before leaderboards have been sent
+	generation: number, -- which set of head-to-head records counts
+	resets: number,
+	backup: { expires: number, saved: any }?, -- from a reset; never sent to anyone
 }
 
 type Entry = {
 	data: Data,
 	session: any?, -- the ProfileStore profile, once loaded
 	holds: number, -- matches that still need to write to it
-	settingsChanged: boolean,
+	changes: { { [string]: any } }, -- settings changed before the data loaded
 }
 
 local Profiles = {}
 
 local TEMPLATE: Data = {
-	version = 1,
+	version = 2,
 	name = "",
 	xp = 0,
 	played = 0,
@@ -51,8 +74,22 @@ local TEMPLATE: Data = {
 	cpu = {},
 	history = {},
 	marks = {},
-	settings = { theme = "light", sound = true, haptics = true },
+	settings = Settings.defaults(),
 	daily = { day = 0, first = false, cpuXp = 0, versus = {} },
+	favourites = {},
+	flairs = {},
+	earned = {},
+	owned = {},
+	firstPlayed = 0,
+	founder = false,
+	peopleXp = 0,
+	run = 0,
+	bestRun = 0,
+	perfect21 = 0,
+	boards = { day = 0, week = 0, today = {}, thisWeek = {} },
+	published = false,
+	generation = 0,
+	resets = 0,
 }
 local LOOKUP_CACHE = 60
 local LOOKUP_TIMEOUT = 8
@@ -61,7 +98,8 @@ local store = ProfileStore.New("Players1", TEMPLATE :: any)
 local entries: { [number]: Entry } = {}
 local lookups: { [number]: { data: Data?, at: number, done: boolean } } = {}
 -- Applies something (a match result) that arrived for a player by message.
-local applier: ((Data, any) -> ())? = nil
+local applier: ((Data, any, number) -> ())? = nil
+local loadedListener: ((number, Data) -> ())? = nil
 
 local function fill(target: any, template: any)
 	for key, value in template do
@@ -83,6 +121,42 @@ local function copy(value: any): any
 		result[key] = copy(child)
 	end
 	return result
+end
+
+-- Brings a save made before version 2 up to date. Nothing is removed. Runs after
+-- the missing fields have been filled in.
+local function upgrade(data: any)
+	if (data.version or 1) < 2 then
+		data.version = 2
+		-- Everyone who was here already is a founder.
+		data.founder = true
+		-- XP from people was not kept apart: at most what their matches can have
+		-- paid without first-of-day bonuses.
+		data.peopleXp = math.min(data.xp, data.played * Xp.FINISH + data.total.w * Xp.WIN)
+		-- The history holds the last 50 matches, newest first.
+		local run = 0
+		for index = #data.history, 1, -1 do
+			local entry = data.history[index]
+			if entry.opponentId ~= 0 then
+				if entry.outcome == "win" then
+					run += 1
+				elseif entry.outcome == "loss" then
+					run = 0
+				end
+				data.bestRun = math.max(data.bestRun, run)
+			end
+		end
+		data.run = run
+	end
+	if data.firstPlayed == 0 then
+		data.firstPlayed = os.time()
+		if data.firstPlayed < Flairs.FOUNDER_BEFORE then
+			data.founder = true
+		end
+	end
+	if data.backup and os.time() >= data.backup.expires then
+		data.backup = nil
+	end
 end
 
 local function here(userId: number): boolean
@@ -118,15 +192,17 @@ local function load(userId: number, entry: Entry)
 	session:AddUserId(userId)
 	session:Reconcile()
 	local data = session.Data :: any
-	if entry.settingsChanged then
-		data.settings = entry.data.settings
+	upgrade(data)
+	for _, change in entry.changes do
+		Settings.apply(data.settings, change)
 	end
+	table.clear(entry.changes)
 	data.name = entry.data.name
 	entry.data = data
 	entry.session = session
 	session:MessageHandler(function(message: any, processed: () -> ())
 		if applier then
-			applier(session.Data :: any, message)
+			applier(session.Data :: any, message, userId)
 		end
 		processed()
 	end)
@@ -139,6 +215,12 @@ local function load(userId: number, entry: Entry)
 			end
 		end
 	end)
+	if loadedListener then
+		local ok, message = pcall(loadedListener, userId, data)
+		if not ok then
+			warn(`[Profiles] after load: {message}`)
+		end
+	end
 	finishSession(userId)
 end
 
@@ -151,7 +233,7 @@ function Profiles.add(player: Player)
 	end
 	local data: Data = copy(TEMPLATE)
 	data.name = player.DisplayName
-	local new: Entry = { data = data, session = nil, holds = 0, settingsChanged = false }
+	local new: Entry = { data = data, session = nil, holds = 0, changes = {} }
 	entries[userId] = new
 	lookups[userId] = nil
 	task.spawn(load, userId, new)
@@ -196,7 +278,17 @@ function Profiles.wait(userId: number, seconds: number)
 	end
 end
 
-function Profiles.onMessage(apply: (Data, any) -> ())
+function Profiles.onLoaded(listener: (number, Data) -> ())
+	loadedListener = listener
+end
+
+-- A match still has to write to it.
+function Profiles.held(userId: number): boolean
+	local entry = entries[userId]
+	return entry ~= nil and entry.holds > 0
+end
+
+function Profiles.onMessage(apply: (Data, any, number) -> ())
 	applier = apply
 end
 
@@ -209,11 +301,14 @@ function Profiles.message(userId: number, message: any)
 	end)
 end
 
-function Profiles.setSettings(userId: number, settings: Types.Settings)
+-- `change` has been through Settings.check.
+function Profiles.changeSettings(userId: number, change: { [string]: any })
 	local entry = entries[userId]
 	if entry then
-		entry.data.settings = settings
-		entry.settingsChanged = true
+		Settings.apply(entry.data.settings, change)
+		if not entry.session then
+			table.insert(entry.changes, change)
+		end
 	end
 end
 
@@ -223,7 +318,65 @@ function Profiles.level(userId: number): number
 end
 
 function Profiles.info(player: Player): Types.PlayerInfo
-	return { userId = player.UserId, name = player.DisplayName, level = Profiles.level(player.UserId) }
+	local data = Profiles.data(player.UserId)
+	return {
+		userId = player.UserId,
+		name = player.DisplayName,
+		level = Profiles.level(player.UserId),
+		flairs = if data then table.clone(data.flairs) else {},
+	}
+end
+
+local function rate(tally: Types.Tally): number?
+	local all = tally.w + tally.l + tally.d
+	return if all > 0 then math.floor(tally.w / all * 100 + 0.5) else nil
+end
+
+local function add(into: Types.Tally, from: any)
+	into.w += from.w
+	into.l += from.l
+	into.d += from.d
+end
+
+-- Against people and against the CPU, from what has always been saved.
+function Profiles.stats(data: Data, own: boolean?): Types.Stats
+	local people: Types.Tally = { w = 0, l = 0, d = 0 }
+	local cpu: Types.Tally = { w = 0, l = 0, d = 0 }
+	add(people, data.total)
+	local games: { [string]: Types.Split } = {}
+	local function game(gameId: string): Types.Split
+		local found: Types.Split = games[gameId]
+			or { matches = 0, people = { w = 0, l = 0, d = 0 }, cpu = { w = 0, l = 0, d = 0 } }
+		games[gameId] = found
+		return found
+	end
+	for gameId, record in data.games do
+		add(game(gameId).people, record)
+	end
+	if own then
+		for gameId, levels in data.cpu do
+			for _, tally in levels do
+				add(game(gameId).cpu, tally)
+				add(cpu, tally)
+			end
+		end
+	end
+	local function count(tally: Types.Tally): number
+		return tally.w + tally.l + tally.d
+	end
+	for _, each in games do
+		each.matches = count(each.people) + count(each.cpu)
+		each.peopleRate = rate(each.people)
+		each.cpuRate = rate(each.cpu)
+	end
+	return {
+		matches = count(people) + count(cpu),
+		people = people,
+		cpu = cpu,
+		peopleRate = rate(people),
+		cpuRate = rate(cpu),
+		games = games,
+	}
 end
 
 -- What others see is only results against people: everything else could be faked.
@@ -271,6 +424,9 @@ local function public(userId: number, data: Data, own: boolean?): Types.Profile
 		cpu = if own then copy(data.cpu) else {},
 		history = history,
 		marks = marks,
+		stats = Profiles.stats(data, own),
+		flairs = table.clone(data.flairs),
+		favourites = if own then table.clone(data.favourites) else {},
 	} :: any
 end
 
@@ -292,6 +448,7 @@ local function lookup(userId: number): Data?
 				if found then
 					local data = found.Data :: any
 					fill(data, TEMPLATE)
+					upgrade(data)
 					new.data = data
 				end
 			end)
@@ -304,6 +461,12 @@ local function lookup(userId: number): Data?
 		task.wait(0.1)
 	end
 	return entry.data
+end
+
+-- Which set of head-to-head records counts for someone.
+function Profiles.generation(userId: number): number
+	local data = Profiles.data(userId) or lookup(userId)
+	return if data then data.generation else 0
 end
 
 -- nil if this person has never played, or their data cannot be read right now.

@@ -2,6 +2,7 @@
 -- One 8 by 8 sea. Everything is placed by scale, so the same drawing serves as the
 -- big board and, shrunk, as the live miniature.
 --   miss  a hollow ring       hit  a disc with a cross      sunk  a hollow hull, crosses
+--   smoke water known to be empty round a sunk ship     shaded: no room for a ship
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Kit = require(script.Parent.Parent.Ui.Kit)
@@ -22,6 +23,8 @@ export type Board = {
 	ship: (i: number, ship: Ship, style: Style) -> Frame,
 	removeShip: (i: number) -> (),
 	mark: (cell: number, hit: boolean, sunk: boolean) -> (),
+	smoke: (cell: number, puff: boolean) -> (),
+	block: (cells: { [number]: boolean }) -> (), -- squares a ship may not use
 	drop: (cell: number) -> (), -- the marker falling on to a square
 	splash: (cell: number, hit: boolean) -> (),
 	target: (cell: number?, sure: boolean?) -> (),
@@ -112,6 +115,7 @@ function Board.new(parent: Instance, mine: boolean): Board
 	local ships: { [number]: Frame } = {}
 	local marks: { [number]: Frame } = {}
 	local reticle: Frame? = nil
+	local blocked: { Frame } = {}
 	local board = { frame = frame } :: Board
 
 	function board.removeShip(i: number)
@@ -192,6 +196,69 @@ function Board.new(parent: Instance, mine: boolean): Board
 			ring(mark, "quiet", 2, 0.3)
 		end
 		marks[cell] = mark
+	end
+
+	-- Three soft circles. They swell once and settle; nothing keeps moving.
+	function board.smoke(cell: number, puff: boolean)
+		if marks[cell] then
+			marks[cell]:Destroy()
+		end
+		local mark = square(cell, 1, frame, 3)
+		mark.Name = "Smoke" .. cell
+		for _, blob in { { 0.4, 0.55, 0.38 }, { 0.6, 0.56, 0.34 }, { 0.5, 0.4, 0.36 } } do
+			local size = UDim2.fromScale(blob[3], blob[3])
+			local circle = Kit.new("Frame", {
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromScale(blob[1], blob[2]),
+				Size = size,
+				BackgroundTransparency = 0.6,
+				Corner = 1,
+				Theme = { BackgroundColor3 = "quiet" },
+				Parent = mark,
+			})
+			if puff and not Motion.reduced() then
+				circle.Size = UDim2.fromScale(0.1, 0.1)
+				circle.BackgroundTransparency = 0.2
+				Motion.to(
+					circle,
+					0.45,
+					{ Size = size, BackgroundTransparency = 0.6 },
+					Enum.EasingStyle.Back,
+					Enum.EasingDirection.Out
+				)
+			end
+		end
+		marks[cell] = mark
+	end
+
+	function board.block(cells: { [number]: boolean })
+		for _, shade in blocked do
+			shade:Destroy()
+		end
+		blocked = {}
+		for cell in cells do
+			local shade = square(cell, 1, frame, 1)
+			shade.Name = "Blocked" .. cell
+			Kit.new("Frame", {
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromScale(0.5, 0.5),
+				Size = UDim2.new(1, -3, 1, -3),
+				BackgroundTransparency = 0.82,
+				Corner = 6,
+				Theme = { BackgroundColor3 = "quiet" },
+				Parent = shade,
+			})
+			Kit.new("Frame", {
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromScale(0.5, 0.5),
+				Size = UDim2.fromScale(0.34, 0.06),
+				Rotation = -45,
+				BackgroundTransparency = 0.45,
+				Theme = { BackgroundColor3 = "quiet" },
+				Parent = shade,
+			})
+			table.insert(blocked, shade)
+		end
 	end
 
 	function board.drop(cell: number)
@@ -292,6 +359,7 @@ function Board.new(parent: Instance, mine: boolean): Board
 			mark:Destroy()
 		end
 		marks = {}
+		board.block({})
 		board.target(nil)
 	end
 

@@ -1,6 +1,8 @@
 --!strict
--- Five boxes. A see-through text box lies over them, so tapping opens the keyboard.
+-- Five boxes. A see-through text box lies over them, so tapping opens the keyboard
+-- and pasting works.
 local Common = require(script.Parent.Common)
+local Layout = require(script.Parent.Parent.Core.Layout)
 local Router = require(script.Parent.Parent.Core.Router)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Motion = require(script.Parent.Parent.Ui.Motion)
@@ -13,38 +15,50 @@ local JoinCode = {}
 
 function JoinCode.open(app: any)
 	Router.push("Join", "side", function(screen)
-		local column = Common.page(screen.frame, 420, 14)
-		Common.header(column, "Join with code", screen.close, 1)
-		Common.centered("Type the five characters your friend sees.", 16, "quiet", {
-			LayoutOrder = 2,
-			Parent = column,
+		local column, scroll = Common.page(screen.frame, 512, 24, 8)
+		Common.titleBar(column, "Join with Code", screen.close, 1)
+		Common.centreColumn(column, scroll, screen.maid)
+		local card = Common.panel(column, 24, 2)
+
+		local words = Kit.group({ Size = UDim2.new(1, 0, 0, 48), LayoutOrder = 1, Parent = card })
+		Common.centered("Got a code?", 20, nil, { FontFace = Theme.Title, Parent = words })
+		Common.centered(`Type the {LENGTH}-character code your friend sent`, 14, "quiet", {
+			Position = UDim2.fromOffset(0, 30),
+			Parent = words,
 		})
 
-		local area = Kit.group({ Size = UDim2.new(1, 0, 0, 72), LayoutOrder = 3, Parent = column })
+		local area = Kit.group({ Size = UDim2.new(1, 0, 0, 72), LayoutOrder = 2, Parent = card })
 		local row = Kit.group({
 			AnchorPoint = Vector2.new(0.5, 0),
 			Position = UDim2.fromScale(0.5, 0),
-			Size = UDim2.fromOffset(LENGTH * 56 + (LENGTH - 1) * 10, 72),
 			Parent = area,
 		})
 		local boxes: { TextLabel } = {}
+		local faces: { Frame } = {}
 		local strokes: { UIStroke } = {}
 		for i = 1, LENGTH do
-			local box = Kit.new("Frame", {
-				Position = UDim2.fromOffset((i - 1) * 66, 0),
-				Size = UDim2.fromOffset(56, 72),
-				Corner = 14,
-				Theme = { BackgroundColor3 = "card" },
+			faces[i] = Kit.new("Frame", {
+				Corner = Theme.Corner.button,
+				Theme = { BackgroundColor3 = "well" },
 				Parent = row,
 			})
-			strokes[i] = Kit.new("UIStroke", { Thickness = 2, Theme = { Color = "line" }, Parent = box })
-			boxes[i] = Kit.text("", 44, {
+			strokes[i] = Kit.outline(faces[i])
+			boxes[i] = Kit.text("", 40, {
 				Size = UDim2.fromScale(1, 1),
 				TextXAlignment = Enum.TextXAlignment.Center,
 				TextTruncate = Enum.TextTruncate.None,
-				Parent = box,
+				Parent = faces[i],
 			})
 		end
+		screen.maid:add(Layout.watch(function()
+			local roomy = Layout.wide()
+			local width, gap = if roomy then 64 else 52, if roomy then 12 else 8
+			row.Size = UDim2.fromOffset(LENGTH * width + (LENGTH - 1) * gap, 72)
+			for i, face in faces do
+				face.Position = UDim2.fromOffset((i - 1) * (width + gap), 0)
+				face.Size = UDim2.fromOffset(width, 72)
+			end
+		end))
 		local input = Kit.new("TextBox", {
 			Name = "CodeInput",
 			Size = UDim2.fromScale(1, 1),
@@ -53,7 +67,7 @@ function JoinCode.open(app: any)
 			TextSize = 14,
 			Parent = row,
 		})
-		local note = Common.centered(" ", 16, "quiet", { LayoutOrder = 4, Parent = column })
+		local note = Common.centered(" ", 16, "quiet", { LayoutOrder = 4, Parent = card })
 
 		local busy = false
 		local shown = ""
@@ -64,7 +78,7 @@ function JoinCode.open(app: any)
 					Motion.pop(box, 0.6, 0.18)
 				end
 				box.Text = char
-				Theme.bind(strokes[i], { Color = if i == #code + 1 then "you" else "line" })
+				Theme.bind(strokes[i], { Color = if i == #code + 1 then "accent" else "edge" })
 			end
 			shown = code
 		end
@@ -92,7 +106,18 @@ function JoinCode.open(app: any)
 			end)
 		end
 
+		local function submit()
+			if #input.Text == LENGTH and not busy then
+				join(input.Text)
+			elseif not busy then
+				input:CaptureFocus()
+			end
+		end
+		screen.primary = submit
+		Common.button("Join", "main", submit, { Name = "Join", LayoutOrder = 3, Parent = card })
+
 		screen.maid:add(input:GetPropertyChangedSignal("Text"):Connect(function()
+			-- A paste may carry spaces or other marks.
 			local code = string.sub(string.gsub(string.upper(input.Text), "[^%w]", ""), 1, LENGTH)
 			if code ~= input.Text then
 				input.Text = code -- fires again with the clean text
@@ -109,11 +134,6 @@ function JoinCode.open(app: any)
 				join(code)
 			end
 		end))
-		screen.primary = function()
-			if #input.Text == LENGTH and not busy then
-				join(input.Text)
-			end
-		end
 		draw("")
 		task.delay(0.3, function()
 			if screen.alive then

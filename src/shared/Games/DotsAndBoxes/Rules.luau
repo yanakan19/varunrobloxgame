@@ -4,6 +4,7 @@
 --   1..30  horizontal, six rows of five:  row * 5 + column + 1
 --   31..60 vertical, five rows of six:    31 + row * 6 + column
 -- Boxes are 1..25 = row * 5 + column + 1. Rows and columns count from 0, top left.
+local Rounds = require("../../Rounds")
 local Check = require("../../Check")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
@@ -139,4 +140,4 @@ function Rules.view(state: State, _seat: number): any
 	}
 end
 
-return Rules
+return Rounds.wrap(Rules, { choices = { 1, 3, 5 }, usual = 1 })

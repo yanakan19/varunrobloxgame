@@ -23,9 +23,19 @@ return function(t)
 		return c:find({ Text = text, ClassName = "TextButton" })
 	end
 
+	-- How to Play opens by itself the first time a game is played.
+	local function clearHowTo(world, c)
+		if c:find({ Name = "HowTo" }) then
+			c:key(Enum.KeyCode.Escape)
+			world:advance(0.5)
+		end
+	end
+
 	local function tap(world, c, name, settle)
+		clearHowTo(world, c)
 		local found = button(c, name) or textButton(c, name)
 		t.ok(found, "no button " .. name .. "\n" .. c:tree())
+		c:reveal(found)
 		c:tap(found)
 		world:advance(settle or 0.6)
 	end
@@ -47,7 +57,7 @@ return function(t)
 	-- Taps the first empty Tic-Tac-Toe square if it is this player's turn.
 	local function playCell(c, preferLast)
 		local cue = c:find({ Name = "Cue" })
-		if not cue or cue.Text ~= "Your turn" or c:findText("You win") or c:findText("You lose") then
+		if not cue or cue.Text ~= "Your turn" or c:find({ Name = "Title" }) then
 			return false
 		end
 		local from, to, step = 1, 9, 1
@@ -65,7 +75,7 @@ return function(t)
 	end
 
 	local function over(c)
-		return seen(c, "You win") or seen(c, "You lose") or c:find({ Name = "Title", Text = "Draw" }) ~= nil
+		return c:find({ Name = "Title" }) ~= nil
 	end
 
 	local function finishTicTacToe(world, ...)
@@ -76,6 +86,7 @@ return function(t)
 				return
 			end
 			for i, c in players do
+				clearHowTo(world, c)
 				playCell(c, i == 2)
 			end
 			world:advance(0.3)
@@ -84,7 +95,7 @@ return function(t)
 	end
 
 	local function setTheme(world, c, name)
-		tap(world, c, "Profile")
+		tap(world, c, "Settings")
 		local scroll
 		for _, s in c:findAll({ ClassName = "ScrollingFrame" }) do
 			scroll = s
@@ -108,7 +119,7 @@ return function(t)
 		a:shot(tag .. "-02-game-sheet")
 		a:key(Enum.KeyCode.Escape)
 		world:advance(0.6)
-		t.ok(not seen(a, "Play a friend"), "escape closes the sheet")
+		t.ok(not seen(a, "Play a Friend"), "escape closes the sheet")
 
 		tap(world, a, "QuickMatch")
 		a:shot(tag .. "-03-quick-picker")
@@ -126,6 +137,7 @@ return function(t)
 		tap(world, a, "Confirm", 1)
 		t.ok(seen(a, "Looking for someone"), "back to searching")
 		tap(world, a, "Cancel", 1)
+		tap(world, a, "Back", 1) -- from the picker
 
 		tap(world, a, "JoinCode", 1)
 		a:shot(tag .. "-07-join")
@@ -158,7 +170,7 @@ return function(t)
 		finishTicTacToe(world, a)
 		a:shot(tag .. "-13-result-cpu")
 		tap(world, a, "ResultLeave", 1)
-		tap(world, a, "Friends", 1)
+		tap(world, a, "Social", 1)
 		a:shot(tag .. "-14-friends-empty")
 		tap(world, a, "Profile", 1)
 		a:shot(tag .. "-15-profile")
@@ -188,7 +200,7 @@ return function(t)
 		setTheme(world, a, theme)
 		setTheme(world, b, theme)
 
-		tap(world, a, "Friends", 1)
+		tap(world, a, "Social", 1)
 		a:shot(tag .. "-20-friends")
 		tap(world, a, "Play", 0.5)
 		tap(world, a, "TicTacToe")
@@ -221,7 +233,7 @@ return function(t)
 		t.ok(seen(a, "has left"), "told the other left")
 		a:shot(tag .. "-29-result-left")
 		tap(world, a, "ResultLeave", 1.5)
-		t.ok(seen(a, "Quick match"), "home again")
+		t.ok(seen(a, "Quick Match"), "home again")
 
 		tap(world, a, "Profile", 2)
 		a:shot(tag .. "-30-profile-played")
@@ -235,7 +247,7 @@ return function(t)
 		scroll.CanvasPosition = Vector2.new(0, 4000)
 		world:advance(0.3)
 		a:shot(tag .. "-32-profile-settings")
-		tap(world, a, "Friends", 1.5)
+		tap(world, a, "Social", 1.5)
 		a:shot(tag .. "-33-friends-record")
 		tap(world, a, "Friend", 2)
 		a:shot(tag .. "-34-other-profile")
@@ -273,17 +285,14 @@ return function(t)
 		local world, _, a, b = boot(PHONE, { "Robin", "Sam" })
 		tap(world, a, "TicTacToe")
 		tap(world, a, "Play a friend", 2)
-		local code = ""
-		for i = 1, 5 do
-			code ..= a:find({ Name = "Code" .. i }).Text
-		end
+		local code = a:find({ Name = "RoomCode" }).Text
 		tap(world, b, "JoinCode", 1)
 		b:type(b:find({ Name = "CodeInput" }), string.lower(code))
 		world:advance(1)
 		b:shot("phone-dark-36-joined-meet")
 		world:advance(5)
 		t.ok(seen(a, "Sam") and seen(b, "Robin"), "both are in the match")
-		t.ok(not seen(b, "Join with code"), "the code screen is gone")
+		t.ok(not seen(b, "Join with Code"), "the code screen is gone")
 	end)
 
 	t.test("five matches in a row leave nothing behind", function()
@@ -314,15 +323,16 @@ return function(t)
 		world:advance(0.02)
 		a:key(Enum.KeyCode.Escape)
 		world:advance(1)
-		t.ok(not seen(a, "Play a friend"))
-		tap(world, a, "Friends", 0.01)
+		t.ok(not seen(a, "Play a Friend"))
+		tap(world, a, "Social", 0.01)
 		tap(world, a, "Profile", 0.01)
 		tap(world, a, "Play", 0.5)
 		tap(world, a, "TicTacToe", 0.3)
-		tap(world, a, "Easy", 0.02)
+		tap(world, a, "Easy", 1)
+		clearHowTo(world, a)
 		a:key(Enum.KeyCode.Escape)
 		world:advance(1)
 		tap(world, a, "Confirm", 1)
-		t.ok(seen(a, "Quick match"))
+		t.ok(seen(a, "Quick Match"))
 	end)
 end

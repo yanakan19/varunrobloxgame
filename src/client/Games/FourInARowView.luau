@@ -1,26 +1,21 @@
 --!strict
--- The board is a 7 x 7 grid of squares: the top row is where a disc waits above
--- its column, the six below are the board.
+-- The board is 7 squares by 6 and sits in the middle of its area. A disc waits
+-- just above its column before it falls.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 
+local LineBoard = require(script.Parent.LineBoard)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
 local Sound = require(script.Parent.Parent.Ui.Sound)
-local Theme = require(script.Parent.Parent.Ui.Theme)
 local Rules = require(ReplicatedStorage.Shared.Games.FourInARow.Rules)
 local Types = require(ReplicatedStorage.Shared.Types)
 
 local View = {}
 
-local DISC = 0.82 / 7
+local DISC = 0.8 -- of a cell
 local FADED = 0.6
-local BAR = 0.34 / 7 -- thickness of the bar joining a winning line
-
-local function centre(column: number, row: number): UDim2
-	return UDim2.fromScale((column - 0.5) / 7, (7.5 - row) / 7)
-end
 
 local function columnOf(cell: number): number
 	return (cell - 1) % 7 + 1
@@ -30,19 +25,13 @@ local function rowOf(cell: number): number
 	return (cell - 1) // 7 + 1
 end
 
-local function circle(size: number, token: Theme.Token, parent: Instance, props: Kit.Props?): Frame
-	local all: Kit.Props = {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromScale(size, size),
-		Corner = 1,
-		Theme = { BackgroundColor3 = token },
-		Parent = parent,
-	}
-	for key, value in props or {} do
-		all[key] = value
-	end
-	return Kit.new("Frame", all)
+-- Row 1 is the bottom one. Row 7 is just above the board, where a disc waits.
+local function centre(column: number, row: number): UDim2
+	return UDim2.fromScale((column - 0.5) / 7, (6.5 - row) / 6)
+end
+
+local function sized(width: number): UDim2
+	return UDim2.fromScale(width / 7, width / 6)
 end
 
 -- How solid a disc and its inner mark are.
@@ -75,48 +64,25 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
 		Parent = ctx.parent,
-	}, { Kit.square() }))
+	}, { Kit.new("UIAspectRatioConstraint", { AspectRatio = 7 / 6 }) }))
 
-	local function token(seat: number): Theme.Token
-		return if seat == ctx.seat then "you" else "opp"
-	end
-
-	Kit.new("Frame", {
-		Position = UDim2.fromScale(0, 1 / 7),
-		Size = UDim2.fromScale(1, 6 / 7),
-		Corner = 18,
-		Theme = { BackgroundColor3 = "line" },
-		Parent = root,
-	})
+	LineBoard.slab(root)
 	for cell = 1, 42 do
-		circle(DISC, "bg", root, { Position = centre(columnOf(cell), rowOf(cell)) })
+		local column, row = columnOf(cell), rowOf(cell)
+		LineBoard.circle(
+			root,
+			sized(0.82),
+			{ Position = centre(column, row), BackgroundColor3 = LineBoard.HOLE }
+		)
 	end
-	-- Winning bars sit behind the discs, so they join them without hiding the marks.
-	local bars = Kit.group({ Name = "Stripes", Parent = root })
 	local layer = Kit.group({ Name = "Discs", ZIndex = 2, Parent = root })
+	-- Winning bars go over the discs, joining them.
+	local bars = Kit.group({ Name = "Stripes", ZIndex = 4, Parent = root })
+	local lastMark, lastStroke = LineBoard.lastRing(sized(0.92), root, 3)
 
-	local lastMark = Kit.group({
-		Name = "LastMark",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Size = UDim2.fromScale(0.93 / 7, 0.93 / 7),
-		ZIndex = 3,
-		Visible = false,
-		Parent = root,
-	}, { Kit.new("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-	local lastStroke: UIStroke = Kit.new("UIStroke", {
-		Thickness = 2,
-		Theme = { Color = "quiet" },
-		Parent = lastMark,
-	})
-
-	-- Seat 1 carries a ring, seat 2 a dot, so colour is never the only clue.
 	local function newDisc(seat: number, position: UDim2, parent: Instance, name: string): Frame
-		local disc = circle(DISC, token(seat), parent, { Name = name, Position = position })
-		if seat == 1 then
-			circle(0.5, token(seat), circle(0.56, "onColor", disc))
-		else
-			circle(0.28, "onColor", disc)
-		end
+		local disc = LineBoard.disc(seat == ctx.seat, sized(DISC), parent, name)
+		disc.Position = position
 		return disc
 	end
 
@@ -164,7 +130,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		lastMark.Position = centre(columnOf(cell), rowOf(cell))
 		lastStroke.Transparency = 1
-		Motion.to(lastStroke, 0.2, { Transparency = 0.2 }, nil, nil, delay)
+		Motion.to(lastStroke, 0.2, { Transparency = 0 }, nil, nil, delay)
 	end
 
 	-- Falls from above the board, faster as it goes, then hops once.
@@ -185,7 +151,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			end
 			Sound.play("place")
 			if hop > 0 then
-				local up = home - UDim2.fromScale(0, 0.16 / 7)
+				local up = home - UDim2.fromScale(0, 0.16 / 6)
 				local rise = Motion.to(disc, hop, { Position = up }, Enum.EasingStyle.Quad)
 				rise.Completed:Once(function()
 					if disc.Parent then
@@ -207,23 +173,19 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	-- A bar through a winning line, drawn from its first disc to its last.
 	local function stripe(line: { number }, seconds: number)
 		local first, last = line[1], line[#line]
-		local a, b = centre(columnOf(first), rowOf(first)), centre(columnOf(last), rowOf(last))
-		local dx, dy = b.X.Scale - a.X.Scale, b.Y.Scale - a.Y.Scale
-		local bar = Kit.new("Frame", {
-			Name = "Stripe",
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = a,
-			Size = UDim2.fromScale(0, BAR),
-			Rotation = math.deg(math.atan2(dy, dx)),
-			Corner = 1,
-			Theme = { BackgroundColor3 = token(cells[first]) },
-			Parent = bars,
-		})
+		local bar, grow = LineBoard.winLine(
+			bars,
+			Vector2.new(columnOf(first), 7 - rowOf(first)),
+			Vector2.new(columnOf(last), 7 - rowOf(last)),
+			7,
+			6,
+			DISC
+		)
 		table.insert(stripes, bar)
-		Motion.to(bar, seconds, {
-			Position = a:Lerp(b, 0.5),
-			Size = UDim2.fromScale(math.sqrt(dx * dx + dy * dy), BAR),
-		})
+		table.insert(stripes, bars:FindFirstChild("Under") :: Frame)
+		grow(function(frame, position, size)
+			Motion.to(frame, seconds, { Position = position, Size = size })
+		end)
 	end
 
 	local function showWin(lines: { { number } }, animate: boolean)
@@ -256,9 +218,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		for _, disc in discs do
 			disc:Destroy()
 		end
-		for _, bar in stripes do
-			bar:Destroy()
-		end
+		bars:ClearAllChildren()
 		discs, stripes = {}, {}
 		cells = table.clone(state.cells)
 		landsAt = 0
@@ -405,4 +365,4 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	}
 end
 
-return View
+return require(script.Parent.RoundRestart)(View)

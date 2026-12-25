@@ -2,6 +2,7 @@
 -- Plays from its own coloured rows only; it never reads the answer.
 -- easy: keeps the green letters, and not always even those. medium: any word that
 -- fits every clue. hard: picks the guess that splits what is left the best.
+local Rounds = require("../../Rounds")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
 local Answers = require("./Answers")
@@ -123,4 +124,4 @@ function Cpu.next(
 	return rng:range(delay[1], delay[2]), { word = choose(words, rows, level, rng) }
 end
 
-return Cpu
+return Rounds.cpu(Cpu)

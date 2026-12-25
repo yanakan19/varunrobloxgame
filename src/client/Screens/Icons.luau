@@ -1,5 +1,7 @@
 --!strict
--- One small drawing per game, made of frames so both themes get it for free.
+-- One icon per game: the picture from Ui/Images once its sheet is uploaded, and
+-- until then a small drawing made of frames so both themes get it for free.
+local Images = require(script.Parent.Parent.Ui.Images)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 
@@ -352,10 +354,15 @@ local function fallback(root: Frame)
 end
 
 -- A square drawing `size` pixels across.
-function Icons.draw(gameId: string, size: number, props: Kit.Props?): Frame
+function Icons.draw(gameId: string, size: number, props: Kit.Props?): GuiObject
 	local all: Kit.Props = { Name = "Icon", Size = UDim2.fromOffset(size, size) }
 	for key, value in props or {} do
 		all[key] = value
+	end
+	local picture, offset, cell = Images.icon(if gameId == "CupPongAim" then "CupPong" else gameId)
+	if picture then
+		all.Image, all.ImageRectOffset, all.ImageRectSize = picture, offset, cell
+		return Kit.new("ImageLabel", all)
 	end
 	local root = Kit.group(all)
 	local drawing = drawings[gameId]
@@ -365,6 +372,36 @@ function Icons.draw(gameId: string, size: number, props: Kit.Props?): Frame
 		fallback(root)
 	end
 	return root
+end
+
+-- A plain interface icon (Ui/Images "ui:<name>") tinted with `token`. Nil while its
+-- sheet has no asset id: draw it yourself then.
+function Icons.ui(name: string, size: number, token: Theme.Token, props: Kit.Props?): ImageLabel?
+	local picture, offset, cell = Images.icon("ui:" .. name)
+	if not picture then
+		return nil
+	end
+	local all: Kit.Props = {
+		Name = "Glyph",
+		Size = UDim2.fromOffset(size, size),
+		Image = picture,
+		ImageRectOffset = offset,
+		ImageRectSize = cell,
+		Theme = { ImageColor3 = token },
+	}
+	for key, value in props or {} do
+		all[key] = value
+	end
+	return Kit.new("ImageLabel", all)
+end
+
+-- The same in the middle of `parent`. False while there is no picture.
+function Icons.centre(parent: Instance, name: string, size: number, token: Theme.Token): boolean
+	return Icons.ui(name, size, token, {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Parent = parent,
+	}) ~= nil
 end
 
 return Icons

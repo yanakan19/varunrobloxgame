@@ -3,6 +3,7 @@
 -- easy: plays loosely beside the stones and sometimes misses a threat.
 -- medium: the best-looking point by pattern, one move deep.
 -- hard: forced wins by fours, then alpha-beta over the dozen best points.
+local Rounds = require("../../Rounds")
 local Breathe = require("../../Breathe")
 local Rules = require("./Rules")
 
@@ -374,4 +375,4 @@ function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, _no
 	return wait, { cell = choose(load(state.board), state.board, seat, level, rng) }
 end
 
-return Cpu
+return Rounds.cpu(Cpu)

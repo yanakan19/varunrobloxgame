@@ -1,5 +1,6 @@
 --!strict
 -- Right answers in a minute: easy about 10, medium about 18, hard about 30.
+local Rounds = require("../../Rounds")
 local Rules = require("./Rules")
 
 local Cpu = {}
@@ -27,4 +28,4 @@ function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, _no
 	return wait, { index = index, answer = answer }
 end
 
-return Cpu
+return Rounds.cpu(Cpu)

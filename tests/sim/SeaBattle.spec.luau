@@ -1,5 +1,19 @@
 --!nocheck
 -- Sea Battle: a whole CPU match through the app, and the things only the screen does.
+-- How to Play opens on a first game; MatchFrame.spec covers it.
+local function seenHowTo(c)
+	c:run(function()
+		local Store = c:require(c.ctx.playerScripts.Client.Core.Store)
+		local settings = table.clone(Store.get("settings"))
+		settings.howToSeen = setmetatable({}, {
+			__index = function()
+				return true
+			end,
+		})
+		Store.set("settings", settings)
+	end)
+end
+
 return function(t)
 	local PHONE = Vector2.new(390, 844)
 	local SMALL = Vector2.new(360, 640)
@@ -10,6 +24,7 @@ return function(t)
 		local server = world:startServer()
 		local client = server:join({ UserId = 1, Name = "Robin", viewport = viewport })
 		world:advance(3)
+		seenHowTo(client)
 		local s = { world = world, client = client }
 		function s.theme(name)
 			client:run(function()
@@ -26,6 +41,22 @@ return function(t)
 		function s.tap(name, settle)
 			local found = s.find(name, "TextButton") or client:find({ Text = name, ClassName = "TextButton" })
 			t.ok(found, "no button " .. name .. "\n" .. client:tree())
+			-- The home rows scroll sideways as well as down.
+			local parent = found.Parent
+			while parent do
+				if parent:IsA("ScrollingFrame") then
+					local past = found.AbsolutePosition
+						+ found.AbsoluteSize
+						- parent.AbsolutePosition
+						- parent.AbsoluteSize
+					if past.X > 0 then
+						parent.CanvasPosition += Vector2.new(past.X + 8, 0)
+					end
+				end
+				parent = parent.Parent
+			end
+			client:reveal(found)
+			world:advance(0.1)
 			client:tap(found)
 			world:advance(settle or 0.6)
 		end
@@ -139,7 +170,7 @@ return function(t)
 		end
 		local next_, shots, seen = 1, 0, {}
 		local function marked(cell)
-			for _, kind in { "Miss", "Hit", "Sunk" } do
+			for _, kind in { "Miss", "Hit", "Sunk", "Smoke" } do
 				if theirs:FindFirstChild(kind .. cell) then
 					return true
 				end
@@ -147,7 +178,7 @@ return function(t)
 			return false
 		end
 		for _ = 1, 600 do
-			if a:findText("You win") or a:findText("You lose") then
+			if a:findText("You won!") or a:findText("CPU won") then
 				break
 			end
 			local cue = a:find({ Name = "Cue" })
@@ -203,7 +234,7 @@ return function(t)
 			end
 		end
 		world:advance(3)
-		t.ok(a:findText("You win") or a:findText("You lose"), "no result\n" .. a:tree())
+		t.ok(a:findText("You won!") or a:findText("CPU won"), "no result\n" .. a:tree())
 		a:shot(`sea-{name}-6-result`)
 		a:key(Enum.KeyCode.Escape)
 		world:advance(1.5)
@@ -251,6 +282,8 @@ return function(t)
 		local a = server:join({ UserId = 1, Name = "Robin", viewport = PHONE })
 		local b = server:join({ UserId = 2, Name = "Sam", viewport = PC })
 		world:advance(3)
+		seenHowTo(a)
+		seenHowTo(b)
 		server:run(function()
 			local Matches = server:require("ServerScriptService.Server.Systems.Matches")
 			local match = Matches.start("SeaBattle", {

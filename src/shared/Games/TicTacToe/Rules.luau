@@ -1,5 +1,5 @@
 --!strict
--- Tic-Tac-Toe: first to three rounds, at most seven.
+-- Tic-Tac-Toe: first to three rounds (or one, or five), at most 2n + 1 played.
 -- Action: { cell = 1..9 }  (left to right, top to bottom)
 local Check = require("../../Check")
 local Types = require("../../Types")
@@ -11,6 +11,7 @@ export type State = {
 	round: number,
 	wins: { number },
 	done: boolean,
+	target: number, -- rounds needed to win
 }
 
 local LINES = {
@@ -23,13 +24,14 @@ local LINES = {
 	{ 1, 5, 9 },
 	{ 3, 5, 7 },
 }
-local TARGET = 3
-local MAX_ROUNDS = 7
+local CHOICES = { 1, 3, 5 }
 
 local Rules = { turnSeconds = 20 }
 
-function Rules.new(_seed: number, first: number): State
+function Rules.new(_seed: number, first: number, options: Types.Options?): State
+	local wanted = options and (options :: any).rounds
 	return {
+		target = if table.find(CHOICES, wanted) then wanted :: number else 3,
 		cells = table.create(9, 0),
 		turn = first,
 		first = first,
@@ -75,7 +77,7 @@ function Rules.apply(state: State, seat: number, action: any, _now: number): { T
 	if line then
 		state.wins[seat] += 1
 	end
-	state.done = state.wins[seat] >= TARGET or state.round >= MAX_ROUNDS
+	state.done = state.wins[seat] >= state.target or state.round >= 2 * state.target + 1
 	events[2] =
 		{ kind = "round", seat = if line then seat else 0, line = line, last = state.done, pause = 1.6 }
 	if not state.done then
@@ -106,6 +108,14 @@ function Rules.view(state: State, _seat: number): any
 		round = state.round,
 		score = state.wins,
 		done = state.done,
+		series = {
+			mode = "firstTo",
+			round = state.round,
+			total = state.target,
+			wins = table.clone(state.wins),
+			over = false,
+			winner = 0,
+		},
 	}
 end
 

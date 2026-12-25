@@ -1,6 +1,20 @@
 --!nocheck
 -- Two people play every game in one room, start to finish, through the real
 -- server and both real screens. The moves come from the CPU modules.
+-- How to Play opens on a first game; MatchFrame.spec covers it.
+local function seenHowTo(c)
+	c:run(function()
+		local Store = c:require(c.ctx.playerScripts.Client.Core.Store)
+		local settings = table.clone(Store.get("settings"))
+		settings.howToSeen = setmetatable({}, {
+			__index = function()
+				return true
+			end,
+		})
+		Store.set("settings", settings)
+	end)
+end
+
 return function(t)
 	local PHONE, WIDE = Vector2.new(390, 844), Vector2.new(1280, 800)
 	-- One test per group, so tools/check.sh can run them side by side.
@@ -19,6 +33,9 @@ return function(t)
 			server:join({ UserId = 2, Name = "Sam", viewport = WIDE }),
 		}
 		world:advance(3)
+		for _, client in clients do
+			seenHowTo(client)
+		end
 
 		-- What each client was last told, and a way to call the server as them.
 		local starts, ends = {}, {}
@@ -121,9 +138,11 @@ return function(t)
 				ends[1].result.reason ~= "error" and ends[1].result.reason ~= "timeout",
 				id .. " ended by " .. ends[1].result.reason
 			)
-			world:advance(6)
+			-- A view still playing the last shots back gets to the result a little late.
+			world:advance(10)
 			for i, client in clients do
-				local title = ({ win = "You win", loss = "You lose", draw = "Draw" })[ends[i].outcome]
+				local them = if i == 1 then "Sam" else "Robin"
+				local title = ({ win = "You won!", loss = them .. " won", draw = "Draw" })[ends[i].outcome]
 				t.ok(client:findText(title), id .. ": no result on screen\n" .. client:tree())
 				client:shot("online-" .. id .. "-end-" .. i)
 			end

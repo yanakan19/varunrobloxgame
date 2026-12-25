@@ -1,8 +1,11 @@
 --!strict
 -- Sea Battle on an 8 by 8 sea (a square is 44 px on a phone; 9 by 9 is not).
 -- Both players place at once (turn 0), then take turns firing; a hit fires again.
+-- Ships never touch, not even at a corner, so sinking one clears the squares around
+-- it: they become known water (shot 3) for the shooter.
 -- Cells are 1..64, left to right and top to bottom.
 -- Actions: { ships = { { c = cell, v = vertical }, ... in FLEET order } } then { cell = 1..64 }
+local Rounds = require("../../Rounds")
 local Check = require("../../Check")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
@@ -14,7 +17,7 @@ export type State = {
 	turn: number,
 	ships: { { Ship } }, -- by owner; a random layout until that player sends their own
 	ready: { boolean },
-	shots: { { number } }, -- by shooter: 0 untried, 1 miss, 2 hit
+	shots: { { number } }, -- by shooter: 0 untried, 1 miss, 2 hit, 3 cleared by smoke
 	sunk: { { Sunk } }, -- by owner, in the order they went down
 	salt: number, -- for shots the clock takes
 	winner: number,
@@ -59,33 +62,88 @@ function Rules.occupied(ships: { Ship }, skip: number?): { [number]: number }
 	return taken
 end
 
--- Could ship `i` go there, given the others?
-function Rules.fits(ships: { Ship }, i: number, c: number, v: boolean): boolean
-	local cells = Rules.cells(c, v, FLEET[i])
+-- Every square next to one of `cells`, corners included, but not one of them.
+function Rules.around(cells: { number }): { number }
+	local seen: { [number]: boolean } = {}
+	for _, cell in cells do
+		seen[cell] = true
+	end
+	local out: { number } = {}
+	for _, cell in cells do
+		local x, y = (cell - 1) % SIZE, (cell - 1) // SIZE
+		for dy = -1, 1 do
+			for dx = -1, 1 do
+				local c, r = x + dx, y + dy
+				local other = r * SIZE + c + 1
+				if c >= 0 and c < SIZE and r >= 0 and r < SIZE and not seen[other] then
+					seen[other] = true
+					table.insert(out, other)
+				end
+			end
+		end
+	end
+	return out
+end
+
+-- Squares no other ship may use: those under a ship and those touching one.
+function Rules.blocked(ships: { Ship }, skip: number?): { [number]: boolean }
+	local blocked: { [number]: boolean } = {}
+	for i, ship in ships do
+		if i ~= skip then
+			local cells = Rules.cells(ship.c, ship.v, FLEET[i]) or {}
+			for _, cell in cells do
+				blocked[cell] = true
+			end
+			for _, cell in Rules.around(cells) do
+				blocked[cell] = true
+			end
+		end
+	end
+	return blocked
+end
+
+local function clear(blocked: { [number]: boolean }, c: number, v: boolean, length: number): boolean
+	local cells = Rules.cells(c, v, length)
 	if not cells then
 		return false
 	end
-	local taken = Rules.occupied(ships, i)
 	for _, cell in cells do
-		if taken[cell] then
+		if blocked[cell] then
 			return false
 		end
 	end
 	return true
 end
 
+-- Could ship `i` go there, given the others?
+function Rules.fits(ships: { Ship }, i: number, c: number, v: boolean): boolean
+	return clear(Rules.blocked(ships, i), c, v, FLEET[i])
+end
+
+-- Each ship on one of the places still legal. Ships laid early can leave no room
+-- for a later one; then the whole fleet starts again.
 function Rules.random(rng: Rng.Rng): { Ship }
-	local ships: { Ship } = {}
-	for i = 1, #FLEET do
-		while true do
-			local c, v = rng:int(1, CELLS), rng:chance(0.5)
-			if Rules.fits(ships, i, c, v) then
-				ships[i] = { c = c, v = v }
+	while true do
+		local ships: { Ship } = {}
+		for i = 1, #FLEET do
+			local blocked = Rules.blocked(ships)
+			local places: { Ship } = {}
+			for c = 1, CELLS do
+				for _, v in { false, true } do
+					if clear(blocked, c, v, FLEET[i]) then
+						table.insert(places, { c = c, v = v })
+					end
+				end
+			end
+			if #places == 0 then
 				break
 			end
+			ships[i] = rng:pick(places)
+		end
+		if #ships == #FLEET then
+			return ships
 		end
 	end
-	return ships
 end
 
 function Rules.new(seed: number, first: number): State
@@ -178,6 +236,14 @@ function Rules.apply(state: State, seat: number, action: any, _now: number): { T
 	table.insert(state.sunk[owner], sunk)
 	event.sunk = table.clone(sunk)
 	event.pause = 1.4
+	local smoke: { number } = {}
+	for _, other in Rules.around(Rules.cells(ship.c, ship.v, FLEET[i]) :: { number }) do
+		if shots[other] == 0 then
+			shots[other] = 3
+			table.insert(smoke, other)
+		end
+	end
+	event.smoke = smoke
 	if #state.sunk[owner] == #FLEET then
 		state.phase = "done"
 		state.winner = seat
@@ -243,4 +309,4 @@ function Rules.view(state: State, seat: number): any
 	}
 end
 
-return Rules
+return Rounds.wrap(Rules, { choices = { 1, 3 }, usual = 1 })

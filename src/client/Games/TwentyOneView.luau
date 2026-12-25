@@ -1,5 +1,5 @@
 --!strict
--- 21 Race: two rows of number cards with a track between them that races to 21.
+-- 21 Race: two rows of cards, each a rank and one of four shapes, with a track between them that races to 21.
 -- Yours are solid; theirs are pale with a border, the first one face down.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -72,7 +72,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		})
 		-- Rounds won: round pips for you, square ones for them.
 		local pips: { Frame } = {}
-		for i = 1, Rules.WINS do
+		for i = 1, ctx.state.target do
 			pips[i] = Kit.new("Frame", {
 				Name = "Pip" .. i,
 				Position = UDim2.fromOffset(4 + (i - 1) * 18, 21),
@@ -208,7 +208,34 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		send("stop")
 	end
 
-	-- Cards.
+	-- Cards. A shape is drawn with frames: there are no pictures to load.
+	local function mark(kind: string, size: number, token: Theme.Token, parent: Instance)
+		local box = Kit.group({
+			Name = "Shape",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.72),
+			Size = UDim2.fromOffset(size, size),
+			ZIndex = 2,
+			Parent = parent,
+		})
+		local rows = if kind == "triangle" or kind == "hexagon" then 8 else 1
+		for i = 1, rows do
+			local at = (i - 0.5) / rows
+			local wide = if kind == "triangle"
+				then at
+				elseif kind == "hexagon" then 1 - math.abs(at - 0.5)
+				else 1
+			Kit.new("Frame", {
+				AnchorPoint = Vector2.new(0.5, 0),
+				Position = UDim2.new(0.5, 0, (i - 1) / rows, 0),
+				Size = UDim2.new(wide, 0, 1 / rows, if rows > 1 then 1 else 0),
+				Corner = if kind == "circle" then 1 else 0,
+				Theme = { BackgroundColor3 = token },
+				Parent = box,
+			})
+		end
+	end
+
 	local function paintFace(card: Card, own: boolean, value: number)
 		card.value = value
 		card.face:ClearAllChildren()
@@ -233,15 +260,19 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Theme = { Color = if solid then "onColor" else "opp" },
 			Parent = inset,
 		})
-		card.label = Kit.text(if hidden then "?" else tostring(value), math.floor(cardH * 0.46), {
-			Size = UDim2.fromScale(1, 1),
-			TextXAlignment = Enum.TextXAlignment.Center,
-			FontFace = Theme.Bold,
-			TextTruncate = Enum.TextTruncate.None, -- the card is edge on halfway through a turn
-			ZIndex = 2,
-			Theme = { TextColor3 = if solid then "onColor" else "text" },
-			Parent = card.face,
-		})
+		card.label =
+			Kit.text(if hidden then "?" else Rules.RANKS[Rules.rank(value)], math.floor(cardH * 0.4), {
+				Size = UDim2.fromScale(1, if hidden then 1 else 0.6),
+				TextXAlignment = Enum.TextXAlignment.Center,
+				FontFace = Theme.Bold,
+				TextTruncate = Enum.TextTruncate.None, -- the card is edge on halfway through a turn
+				ZIndex = 2,
+				Theme = { TextColor3 = if solid then "onColor" else "text" },
+				Parent = card.face,
+			})
+		if not hidden then
+			mark(Rules.shape(value), math.floor(cardH * 0.2), if solid then "onColor" else "text", card.face)
+		end
 	end
 
 	local function placeCards(who: Side, animate: boolean)
@@ -324,7 +355,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if not hidden and sum > Rules.TARGET then
 			token, note = "bad", "Too many"
 		elseif not hidden and sum == Rules.TARGET then
-			token, note = "good", "Right on 21"
+			token, note = "good", if Rules.perfect(values) then "Perfect 21" else "Right on 21"
 		elseif state.phase == "play" then
 			if who.mine then
 				note = if state.stopped then "Stopped" else ""
@@ -365,11 +396,14 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local won = state.winner == me
 		local high, low = if won then a else b, if won then b else a
 		local why = if low > Rules.TARGET then "" else high .. " beats " .. low .. ". "
+		if Rules.perfect(if won then state.mine else state.theirs) then
+			why = "Perfect 21, 2 points. "
+		end
 		return why .. (if won then "Your round" else "Their round"), if won then "you" else "opp"
 	end
 
 	local function words()
-		local text, token = "Round " .. state.round .. ": first to " .. Rules.WINS, "text" :: Theme.Token
+		local text, token = "Round " .. state.round .. ": first to " .. state.target, "text" :: Theme.Token
 		if state.phase == "reveal" then
 			text, token = verdict()
 		end
@@ -409,7 +443,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			for _, card in won.cards do
 				Motion.pulse(card.holder, 1, 1.08)
 			end
-			local pip = won.pips[state.score[state.winner]]
+			local pip = won.pips[math.min(state.score[state.winner], state.target)]
 			if pip then
 				Motion.pulse(pip, 2, 1.8)
 			end
@@ -459,7 +493,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	maid:add(RunService.Heartbeat:Connect(function()
 		local left = 0
 		if state.phase == "play" then
-			left = math.clamp(1 - (ctx.now() - state.phaseAt) / Rules.PLAY, 0, 1)
+			left = math.clamp((state.endsAt - ctx.now()) / Rules.PLAY, 0, 1)
 		end
 		clockFill.Size = UDim2.fromScale(left, 1)
 		if (left < 0.25) ~= low then

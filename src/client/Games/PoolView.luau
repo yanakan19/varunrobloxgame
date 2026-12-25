@@ -9,6 +9,7 @@ local Art = require(script.Parent.PoolArt)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
+local Pictures = require(script.Parent.Pictures)
 local Sound = require(script.Parent.Parent.Ui.Sound)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 local Physics = require(ReplicatedStorage.Shared.Games.Pool.Physics)
@@ -19,6 +20,7 @@ local RACK_W, SLIDER_W, GAP = 34, 44, 2 -- as narrow as they go: the table gets 
 local BALL = Physics.RADIUS * 2
 local CUE_LENGTH = 72
 local CANCEL = 0.05 -- a weaker pull than this is a change of mind
+local ROW = 30 -- height of a rack lying above or below a turned table
 
 local View = {}
 
@@ -51,11 +53,41 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	local root = maid:add(Kit.group({ Name = "Pool", ClipsDescendants = true, Parent = ctx.parent }))
 	local board = Kit.group({ Name = "Board", Parent = root })
-	local repaint = Art.table(board)
+	-- With the picture sheet the table is one image, and on a wide screen it can
+	-- be turned on its side.
+	local pictures = Pictures.has("play-pool")
+	local turned = false
+	local cloth: ImageLabel? = nil
+	local repaint: () -> () = function() end
+	if pictures then
+		cloth = Pictures.new("poolTable", {
+			Name = "Table",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			ZIndex = 1,
+			Parent = board,
+		})
+	else
+		repaint = Art.table(board)
+	end
+
+	local function at(x: number, y: number): UDim2
+		return Art.at(x, y, turned)
+	end
+	local function span(w: number, h: number): UDim2
+		return Art.span(w, h, turned)
+	end
+	local function stroke(object: GuiObject, x0: number, y0: number, x1: number, y1: number, thick: number)
+		Art.stroke(object, x0, y0, x1, y1, thick, turned)
+	end
+	-- pixels per table unit
+	local function scale(): number
+		return board.AbsoluteSize.X / (if turned then Art.BOARD_H else Art.BOARD_W)
+	end
 
 	local art: { Frame } = {}
 	for i = 1, 16 do
-		local ball = Art.ball(i - 1, board)
+		local ball = Art.ball(i - 1, board, i > 1)
 		ball.ZIndex = 8
 		art[i] = ball
 	end
@@ -74,10 +106,18 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		return Kit.new("Frame", all)
 	end
-	local guide = bar("Guide", 6, { BackgroundTransparency = 0.2, Theme = { BackgroundColor3 = "text" } })
-	local deflect = bar("Deflect", 9, { BackgroundTransparency = 0.1, Theme = { BackgroundColor3 = "text" } })
-	local ghost = bar("Ghost", 7, { BackgroundTransparency = 1, Size = Art.span(BALL, BALL), Corner = 1 })
-	Kit.new("UIStroke", { Thickness = 1.5, Theme = { Color = "text" }, Parent = ghost })
+	-- on the green cloth the guide is white in both themes
+	local white = if pictures then Color3.new(1, 1, 1) else nil
+	local ink: { [string]: any }? = if pictures then nil else { BackgroundColor3 = "text" }
+	local guide = bar("Guide", 6, { BackgroundTransparency = 0.2, BackgroundColor3 = white, Theme = ink })
+	local deflect = bar("Deflect", 9, { BackgroundTransparency = 0.1, BackgroundColor3 = white, Theme = ink })
+	local ghost = bar("Ghost", 7, { BackgroundTransparency = 1, Corner = 1 })
+	Kit.new("UIStroke", {
+		Thickness = 1.5,
+		Color = white,
+		Theme = if pictures then nil else { Color = "text" },
+		Parent = ghost,
+	})
 	local cross = Kit.text("✕", 13, {
 		Name = "Illegal",
 		Size = UDim2.fromScale(1, 1),
@@ -87,9 +127,20 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		Visible = false,
 		Parent = ghost,
 	})
+	if white then
+		Theme.bind(cross, { TextColor3 = "onBrand" })
+	end
 
-	-- The cue: shaft, butt and tip.
-	local shaft = bar("Cue", 12, { Corner = 1 })
+	-- The cue: one picture, or shaft, butt and tip.
+	local shaft: GuiObject = if pictures
+		then Pictures.new("cue", {
+			Name = "Cue",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Visible = false,
+			ZIndex = 12,
+			Parent = board,
+		})
+		else bar("Cue", 12, { Corner = 1 })
 	local butt = bar("Butt", 13, { Corner = 1 })
 	local tip = bar("Tip", 13, { Corner = 1, Theme = { BackgroundColor3 = "card" } })
 
@@ -285,8 +336,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local frame = art[index]
 		frame.Visible = ball.on
 		if ball.on then
-			frame.Position = Art.at(ball.x, ball.y)
-			frame.Size = Art.span(BALL, BALL)
+			frame.Position = at(ball.x, ball.y)
+			frame.Size = span(BALL, BALL)
 		end
 	end
 
@@ -302,21 +353,38 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 	end
 
-	-- The cue behind the cue ball, drawn back by `pull` table units.
+	-- The cue behind the cue ball, drawn back by `pull` table units. It is cut
+	-- short at the sides of the table where the racks are.
 	local function drawCue(pull: number)
 		local cue = balls[1]
-		local thick = math.max(4, board.AbsoluteSize.X / Art.BOARD_W * 2)
-		local start = Physics.RADIUS + 1.5 + pull
-		local function at(distance: number): (number, number)
+		local thick = math.max(4, scale() * 2)
+		local room = math.huge
+		if aimX > 0 then
+			room = (cue.x + Art.RAIL) / aimX
+		elseif aimX < 0 and turned then
+			room = (Physics.WIDTH + Art.RAIL - cue.x) / -aimX
+		end
+		local start = Physics.RADIUS + 1.5
+		start = math.max(start, math.min(start + pull, room - 12))
+		local length = math.clamp(room - start, 6, CUE_LENGTH)
+		local function behind(distance: number): (number, number)
 			return cue.x - aimX * distance, cue.y - aimY * distance
 		end
-		local x0, y0 = at(start)
-		local x1, y1 = at(start + CUE_LENGTH)
-		Art.stroke(shaft, x0, y0, x1, y1, thick)
-		local bx, by = at(start + CUE_LENGTH * 0.62)
-		Art.stroke(butt, bx, by, x1, y1, thick + 1.5)
-		local tx, ty = at(start + 2)
-		Art.stroke(tip, x0, y0, tx, ty, thick)
+		local x0, y0 = behind(start)
+		local x1, y1 = behind(start + length)
+		stroke(shaft, x0, y0, x1, y1, thick)
+		if pictures then
+			Pictures.show(shaft :: ImageLabel, "cue", length / CUE_LENGTH)
+			return
+		end
+		if length > CUE_LENGTH * 0.62 then
+			local bx, by = behind(start + CUE_LENGTH * 0.62)
+			stroke(butt, bx, by, x1, y1, thick + 1.5)
+		else
+			butt.Visible = false
+		end
+		local tx, ty = behind(start + 2)
+		stroke(tip, x0, y0, tx, ty, thick)
 	end
 
 	local function canShoot(): boolean
@@ -334,18 +402,12 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local from = Physics.RADIUS + 0.5
 		if far - Physics.RADIUS > from then
 			local to = far - Physics.RADIUS
-			Art.stroke(
-				guide,
-				cue.x + aimX * from,
-				cue.y + aimY * from,
-				cue.x + aimX * to,
-				cue.y + aimY * to,
-				2
-			)
+			stroke(guide, cue.x + aimX * from, cue.y + aimY * from, cue.x + aimX * to, cue.y + aimY * to, 2)
 		else
 			guide.Visible = false
 		end
-		ghost.Position = Art.at(gx, gy)
+		ghost.Position = at(gx, gy)
+		ghost.Size = span(BALL, BALL)
 		ghost.Visible = true
 		local legal = true
 		deflect.Visible = false
@@ -355,7 +417,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			local ux, uy = Physics.unit(target.x - gx, target.y - gy)
 			if legal then
 				local reach = Physics.RADIUS + 16 * math.max(0.25, ux * aimX + uy * aimY)
-				Art.stroke(
+				stroke(
 					deflect,
 					target.x + ux * Physics.RADIUS,
 					target.y + uy * Physics.RADIUS,
@@ -423,8 +485,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local frame = art[index]
 		balls[index].on = false
 		Motion.to(frame, 0.22, {
-			Position = Art.at(hole.x, hole.y),
-			Size = Art.span(BALL * 0.2, BALL * 0.2),
+			Position = at(hole.x, hole.y),
+			Size = span(BALL * 0.2, BALL * 0.2),
 		}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 		local run = generation
 		task.delay(0.25, function()
@@ -480,7 +542,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			for i, body in sim.bodies do
 				if body.on then
 					balls[i].x, balls[i].y = body.x, body.y
-					art[i].Position = Art.at(body.x, body.y)
+					art[i].Position = at(body.x, body.y)
 				end
 			end
 			while potted < #sim.potted do
@@ -518,10 +580,14 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		Parent = board,
 	})
 
-	local function toTable(at: Vector2): (number, number)
-		local unit = board.AbsoluteSize.X / Art.BOARD_W
-		return (at.X - board.AbsolutePosition.X) / unit - Art.RAIL,
-			(at.Y - board.AbsolutePosition.Y) / unit - Art.RAIL
+	local function toTable(screen: Vector2): (number, number)
+		local unit = scale()
+		local u = (screen.X - board.AbsolutePosition.X) / unit - Art.RAIL
+		local v = (screen.Y - board.AbsolutePosition.Y) / unit - Art.RAIL
+		if turned then
+			return Physics.WIDTH - v, u
+		end
+		return u, v
 	end
 
 	local function shoot()
@@ -597,7 +663,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			local cue = balls[1]
 			local dx, dy = x - cue.x, y - cue.y
 			-- a finger is bigger than a ball
-			if math.sqrt(dx * dx + dy * dy) * board.AbsoluteSize.X / Art.BOARD_W < 26 then
+			if math.sqrt(dx * dx + dy * dy) * scale() < 26 then
 				holding = "place"
 			end
 		end
@@ -660,29 +726,69 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if size.X < 1 or size.Y < 1 then
 			return
 		end
-		local sides = RACK_W + SLIDER_W + 2 * GAP
+		-- The table sits in the middle, so each side keeps room for the wider of the two.
+		local sides = 2 * (math.max(RACK_W, SLIDER_W) + GAP)
 		local unit = math.min((size.X - sides) / Art.BOARD_W, size.Y / Art.BOARD_H)
-		local w, h = math.floor(unit * Art.BOARD_W), math.floor(unit * Art.BOARD_H)
-		local left = (size.X - w - sides) // 2
+		-- on its side only if that gives a clearly bigger table
+		local across =
+			math.min((size.X - 2 * (SLIDER_W + GAP)) / Art.BOARD_H, (size.Y - 2 * ROW) / Art.BOARD_W)
+		turned = pictures and across > unit * 1.05
+		if turned then
+			unit = across
+		end
+		local long = math.floor(unit * Art.BOARD_H)
+		local short = math.floor(unit * Art.BOARD_W)
+		local w, h = if turned then long else short, if turned then short else long
+		local x = (size.X - w) // 2
+		local left = x - (if turned then 0 else RACK_W + GAP)
 		local top = (size.Y - h) // 2
-		racks.Position = UDim2.fromOffset(left, top)
-		racks.Size = UDim2.fromOffset(RACK_W, h)
-		board.Position = UDim2.fromOffset(left + RACK_W + GAP, top)
+		board.Position = UDim2.fromOffset(x, top)
 		board.Size = UDim2.fromOffset(w, h)
-		slider.Position = UDim2.fromOffset(left + RACK_W + w + 2 * GAP, top + math.floor(h * 0.22))
+		if cloth then
+			cloth.Size = UDim2.fromOffset(short, long)
+			cloth.Rotation = if turned then -90 else 0
+		end
+		if turned then
+			racks.Position = UDim2.fromOffset(left, top - ROW)
+			racks.Size = UDim2.fromOffset(w, h + 2 * ROW)
+		else
+			racks.Position = UDim2.fromOffset(left, top)
+			racks.Size = UDim2.fromOffset(RACK_W, h)
+		end
+		slider.Position = UDim2.fromOffset(x + w + GAP, top + math.floor(h * 0.22))
 		slider.Size = UDim2.fromOffset(SLIDER_W, math.floor(h * 0.7))
-		local middle = left + RACK_W + GAP + w // 2
-		note.Position = UDim2.fromOffset(middle, top + math.floor(h * 0.44))
-		hint.Position = UDim2.fromOffset(middle, top + math.floor(h * 0.08))
-		local slot = math.min(24, (h // 2 - 40) // 7 - 3)
+		note.Position = UDim2.fromOffset(x + w // 2, top + math.floor(h * 0.44))
+		hint.Position = UDim2.fromOffset(x + w // 2, top + math.floor(h * 0.08) + (if turned then 8 else 0))
+		local slot = if turned then 24 else math.min(26, (h // 2 - 40) // 7 - 3)
 		for owner = 1, 2 do
 			local down = owner == seat
-			for i, frame in rackArt[owner].slots do
-				frame.Size = UDim2.fromOffset(slot, slot)
+			local rack = rackArt[owner]
+			local frame = rack.name.Parent :: Frame
+			if turned then
+				frame.Size = UDim2.new(1, 0, 0, ROW)
+				for index, label in { rack.name, rack.sort } do
+					label.AnchorPoint = Vector2.new(0, 0.5)
+					label.Position = UDim2.new(0, (index - 1) * 48, 0.5, 0)
+					label.Size = UDim2.fromOffset(if index == 1 then 44 else 52, 16)
+				end
+			else
+				frame.Size = UDim2.new(1, 0, 0.5, -4)
+				for index, label in { rack.name, rack.sort } do
+					local offset = (index - 1) * 15
+					label.AnchorPoint = Vector2.new(0, if down then 1 else 0)
+					label.Position = UDim2.new(0, 0, if down then 1 else 0, if down then -offset else offset)
+					label.Size = UDim2.new(1, 0, 0, 16)
+				end
+			end
+			for i, place_ in rack.slots do
+				place_.Size = UDim2.fromOffset(slot, slot)
 				local offset = 36 + (i - 0.5) * (slot + 3)
-				frame.Position = UDim2.new(0.5, 0, if down then 1 else 0, if down then -offset else offset)
+				place_.Position = if turned
+					then UDim2.new(0, 72 + offset, 0.5, 0)
+					else UDim2.new(0.5, 0, if down then 1 else 0, if down then -offset else offset)
 			end
 		end
+		drawBalls()
 		dropDrag()
 		drawAim()
 	end
@@ -798,4 +904,4 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	}
 end
 
-return View
+return require(script.Parent.RoundRestart)(View)

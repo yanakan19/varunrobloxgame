@@ -2,6 +2,7 @@
 -- How Cup Pong looks: the table, the cups and the ball, built from plain frames.
 -- Every shade is mixed from Theme tokens, so it is repainted when the theme changes.
 local Kit = require(script.Parent.Parent.Ui.Kit)
+local Pictures = require(script.Parent.Pictures)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 
 local Art = {}
@@ -222,6 +223,19 @@ export type Cup = {
 function Art.cup(rx: number, tall: number, token: Theme.Token, banded: boolean): Cup
 	rx = px(rx)
 	tall = px(tall)
+	if Pictures.has("play-cup") then
+		local root = Art.cupPiece(if token == "you" then "cupYou" else "cupOpp", rx)
+		Pictures.new("cupShadow", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.62, 0.8),
+			Size = UDim2.fromScale(0.98, 0.46),
+			ImageTransparency = 0.45,
+			ZIndex = 1,
+			Parent = root,
+		})
+		Pictures.new(if token == "you" then "cupYou" else "cupOpp", { ZIndex = 2, Parent = root })
+		return { root = root, tall = tall, rx = rx }
+	end
 	local ry = rx * Art.TILT
 	local foot = px(rx * 0.72)
 	local footRy = foot * Art.TILT
@@ -271,8 +285,28 @@ function Art.cup(rx: number, tall: number, token: Theme.Token, banded: boolean):
 	return { root = root, tall = tall, rx = rx }
 end
 
+-- The frame a cup picture is shown in: its foot's centre is at the anchor point.
+-- On the sheet a cup is 220 x 244, its rim 100 wide either side of the middle.
+function Art.cupPiece(name: string, rx: number): Frame
+	return Kit.new("Frame", {
+		Name = name,
+		AnchorPoint = Vector2.new(0.5, 198 / 244),
+		Size = UDim2.fromOffset(rx * 2.2, rx * 2.44),
+		BackgroundTransparency = 1,
+	})
+end
+
 -- A soft contact shadow; the caller sizes it and sets how see-through it is.
-function Art.shadow(parent: Instance): Frame
+function Art.shadow(parent: Instance): GuiObject
+	if Pictures.has("play-cup") then
+		return Pictures.new("cupShadow", {
+			Name = "Shadow",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Visible = false,
+			ZIndex = 3,
+			Parent = parent,
+		})
+	end
 	local shadow = box(parent, 0, 0, 0, 0, dark, 3, true)
 	shadow.Name = "Shadow"
 	shadow.Visible = false
@@ -281,7 +315,16 @@ end
 
 -- A white ball ringed in a darker shade of its thrower's colour. Returns the
 -- ball and a function that changes the thrower.
-function Art.ball(parent: Instance): (Frame, (Theme.Token) -> ())
+function Art.ball(parent: Instance): (GuiObject, (Theme.Token) -> ())
+	if Pictures.has("play-cup") then
+		local picture = Pictures.new("pong", {
+			Name = "Ball",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Visible = false,
+			Parent = parent,
+		})
+		return picture, function() end
+	end
 	local token: Theme.Token = "you"
 	local ball = Kit.new("Frame", {
 		Name = "Ball",

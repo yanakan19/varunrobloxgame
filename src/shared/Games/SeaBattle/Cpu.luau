@@ -4,6 +4,7 @@
 --   easy    fires at random and only sometimes follows up a hit
 --   medium  hunts on a checkerboard, then works along a ship until it sinks
 --   hard    counts every way the ships still afloat could lie
+local Rounds = require("../../Rounds")
 local Rng = require("../../Rng")
 local Rules = require("./Rules")
 local Types = require("../../Types")
@@ -59,7 +60,7 @@ local function probable(
 				end
 				local through, open = 0, true
 				for _, cell in cells do
-					if shots[cell] == 1 or sunkCells[cell] then
+					if shots[cell] == 1 or shots[cell] == 3 or sunkCells[cell] then
 						open = false
 						break
 					end
@@ -163,4 +164,4 @@ function Cpu.next(state: any, seat: number, level: Types.Level, rng: Rng.Rng, _n
 	return rng:range(0.5, 1.2), { cell = aim(view, seat, level, rng) }
 end
 
-return Cpu
+return Rounds.cpu(Cpu)

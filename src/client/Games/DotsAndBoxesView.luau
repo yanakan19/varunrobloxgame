@@ -364,4 +364,4 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	}
 end
 
-return View
+return require(script.Parent.RoundRestart)(View)

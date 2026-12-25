@@ -3,21 +3,21 @@ local Rng = require("../../src/shared/Rng")
 local Rules = require("../../src/shared/Games/SeaBattle/Rules")
 local t = require("./t")
 
--- Five ships along the left edge, one row each.
+-- Every other row, from the left edge; the two small ones share the bottom one.
 local ROWS = {
 	{ c = 1, v = false },
-	{ c = 9, v = false },
 	{ c = 17, v = false },
-	{ c = 25, v = false },
 	{ c = 33, v = false },
+	{ c = 49, v = false },
+	{ c = 52, v = false },
 }
--- The same, mirrored to the right edge.
+-- The same, against the right edge.
 local RIGHT = {
 	{ c = 5, v = false },
-	{ c = 14, v = false },
 	{ c = 22, v = false },
-	{ c = 31, v = false },
-	{ c = 39, v = false },
+	{ c = 38, v = false },
+	{ c = 55, v = false },
+	{ c = 52, v = false },
 }
 
 local function started(first)
@@ -35,12 +35,85 @@ local function fire(s, cell)
 	return events[1]
 end
 
-t.test("random layouts are always legal", function()
-	local rng = Rng.new(3)
-	for _ = 1, 500 do
-		local ships = Rules.random(rng)
-		t.ok(Rules.validate(Rules.new(1, 1), 1, { ships = ships }, 0))
+local function touching(ships): boolean
+	local owner = {}
+	for i, ship in ships do
+		for _, cell in Rules.cells(ship.c, ship.v, Rules.FLEET[i]) do
+			if owner[cell] then
+				return true
+			end
+			owner[cell] = i
+		end
 	end
+	for cell, i in owner do
+		for _, other in Rules.around({ cell }) do
+			if owner[other] and owner[other] ~= i then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+t.test("20,000 random layouts are legal, never touch and come quickly", function()
+	local s = Rules.new(1, 1)
+	local started_, slowest = os.clock(), 0
+	for seed = 1, 20000 do
+		local before = os.clock()
+		local ships = Rules.random(Rng.new(seed))
+		slowest = math.max(slowest, os.clock() - before)
+		t.ok(#ships == 5 and not touching(ships), "seed " .. seed)
+		t.ok(Rules.validate(s, 1, { ships = ships }, 0))
+	end
+	local mean = (os.clock() - started_) / 20000
+	print(`fleet: {mean * 1000} ms on average, slowest {slowest * 1000} ms`)
+	t.ok(mean < 0.005 and slowest < 0.1)
+end)
+
+t.test("ships may not touch, not even at a corner", function()
+	local s = Rules.new(1, 1)
+	local function refused(c, v)
+		local ships = {}
+		for i, ship in ROWS do
+			ships[i] = table.clone(ship)
+		end
+		ships[2] = { c = c, v = v }
+		t.ok(not Rules.validate(s, 1, { ships = ships }, 0), "accepted " .. c)
+	end
+	refused(9, false) -- side by side
+	refused(13, false) -- corner to corner
+	refused(5, false) -- end to end
+	-- Rules.fits says the same for a fleet half laid.
+	t.ok(not Rules.fits({ ROWS[1] }, 2, 13, false))
+	t.ok(Rules.fits({ ROWS[1] }, 2, 14, false))
+end)
+
+t.test("sinking clears the squares around it, at corners and edges", function()
+	local s = started(1)
+	fire(s, 14) -- a miss beside the first ship, already marked
+	fire(s, 64)
+	s.turn = 1
+	fire(s, 5)
+	fire(s, 6)
+	fire(s, 7)
+	local e = fire(s, 8)
+	-- row 1 at the right edge: the square left of it, and the row below it
+	table.sort(e.smoke)
+	t.eq(e.smoke, { 4, 12, 13, 15, 16 })
+	for _, cell in e.smoke do
+		t.eq(s.shots[1][cell], 3)
+		t.ok(not Rules.validate(s, 1, { cell = cell }, 3), "fired into smoke")
+	end
+	t.eq(s.shots[1][14], 1, "a miss stays a miss")
+	t.eq(Rules.turn(s), 1, "smoke used up the turn")
+	t.eq(Rules.view(s, 2).shots[1][12], 3, "both see the smoke")
+	for _ = 1, 100 do
+		t.eq(s.shots[1][Rules.timeout(s, 1).cell], 0)
+	end
+	t.eq(#Rules.around({ 1 }), 3)
+	t.eq(#Rules.around({ 64 }), 3)
+	t.eq(#Rules.around({ 28 }), 8)
+	t.eq(#Rules.around({ 25, 26 }), 7) -- no wrap across the left edge
 end)
 
 t.test("both place at once, then `first` fires", function()
@@ -88,6 +161,7 @@ t.test("sinking the fleet wins", function()
 	local s = started(1)
 	for i, ship in RIGHT do
 		for _, cell in Rules.cells(ship.c, ship.v, Rules.FLEET[i]) do
+			t.eq(s.shots[1][cell], 0, "smoke on a ship")
 			fire(s, cell)
 		end
 	end

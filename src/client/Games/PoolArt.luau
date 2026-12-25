@@ -5,6 +5,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Kit = require(script.Parent.Parent.Ui.Kit)
+local Pictures = require(script.Parent.Pictures)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 local Physics = require(ReplicatedStorage.Shared.Games.Pool.Physics)
 
@@ -29,18 +30,40 @@ local BOARD_H = Physics.LENGTH + 2 * RAIL
 
 local Art = { RAIL = RAIL, BOARD_W = BOARD_W, BOARD_H = BOARD_H }
 
--- Table units to a place on the board.
-function Art.at(x: number, y: number): UDim2
+-- Table units to a place on the board. A `turned` table lies with its long side
+-- across the screen: a quarter turn, the head end to the right.
+function Art.at(x: number, y: number, turned: boolean?): UDim2
+	if turned then
+		return UDim2.fromScale((y + RAIL) / BOARD_H, (Physics.WIDTH - x + RAIL) / BOARD_W)
+	end
 	return UDim2.fromScale((x + RAIL) / BOARD_W, (y + RAIL) / BOARD_H)
 end
 
-function Art.span(width: number, height: number): UDim2
+function Art.span(width: number, height: number, turned: boolean?): UDim2
+	if turned then
+		return UDim2.fromScale(height / BOARD_H, width / BOARD_W)
+	end
 	return UDim2.fromScale(width / BOARD_W, height / BOARD_H)
 end
 
 -- number 0 is the cue ball. The caller sets Size and Position. Numbers are only
 -- legible on the larger balls of the side strip, so table balls go without.
 function Art.ball(number: number, parent: Instance, numbered: boolean?): Frame
+	if Pictures.has("play-pool") then
+		-- a holder, so the shadow moves with the ball
+		local holder =
+			Kit.group({ Name = "Ball" .. number, AnchorPoint = Vector2.new(0.5, 0.5), Parent = parent })
+		Pictures.new("poolShadow", {
+			Name = "Shadow",
+			Position = UDim2.fromScale(0.02, 0.08),
+			Size = UDim2.fromScale(1.3, 1.3),
+			ImageTransparency = 0.5,
+			ZIndex = 1,
+			Parent = holder,
+		})
+		Pictures.new("ball" .. number, { Name = "Face", ZIndex = 2, Parent = holder })
+		return holder
+	end
 	local stripe = number > 8
 	local colour = if number == 0
 		then BALLS.white
@@ -80,7 +103,7 @@ function Art.ball(number: number, parent: Instance, numbered: boolean?): Frame
 		local dot = Kit.new("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.fromScale(0.5, 0.5),
-			Size = UDim2.fromScale(0.64, 0.64),
+			Size = UDim2.fromScale(0.58, 0.58),
 			BackgroundColor3 = BALLS.white,
 			Corner = 1,
 			Parent = root,
@@ -108,11 +131,19 @@ function Art.ball(number: number, parent: Instance, numbered: boolean?): Frame
 end
 
 -- A bar from one table point to another. `thick` is in pixels.
-function Art.stroke(bar: Frame, x0: number, y0: number, x1: number, y1: number, thick: number)
+function Art.stroke(
+	bar: GuiObject,
+	x0: number,
+	y0: number,
+	x1: number,
+	y1: number,
+	thick: number,
+	turned: boolean?
+)
 	local dx, dy = x1 - x0, y1 - y0
-	bar.Position = Art.at((x0 + x1) / 2, (y0 + y1) / 2)
-	bar.Size = UDim2.new(math.sqrt(dx * dx + dy * dy) / BOARD_W, 0, 0, thick)
-	bar.Rotation = math.deg(math.atan2(dy, dx))
+	bar.Position = Art.at((x0 + x1) / 2, (y0 + y1) / 2, turned)
+	bar.Size = UDim2.new(math.sqrt(dx * dx + dy * dy) / (if turned then BOARD_H else BOARD_W), 0, 0, thick)
+	bar.Rotation = math.deg(if turned then math.atan2(-dx, dy) else math.atan2(dy, dx))
 	bar.Visible = true
 end
 

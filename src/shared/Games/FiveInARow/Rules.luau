@@ -1,6 +1,9 @@
 --!strict
--- Five in a Row (free gomoku) on the points of a 13 by 13 grid. Five or more wins.
+-- Five in a Row on the points of a 13 by 13 grid. Five or more wins.
+-- Opening, to take the edge off moving first: the second player's first turn is
+-- two stones.
 -- Action: { cell = 1..169 }, numbered (row - 1) * 13 + column with row 1 at the top.
+local Rounds = require("../../Rounds")
 local Check = require("../../Check")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
@@ -47,6 +50,13 @@ end
 
 function Rules.open(board: string, cell: number): boolean
 	return Rules.at(board, cell) == 0
+end
+
+-- Does whoever placed the latest stone go again? Only after the second stone of
+-- the game, which makes the second player's first turn two stones.
+function Rules.again(board: string): boolean
+	local _, empty = string.gsub(board, "%.", "")
+	return CELLS - empty == 2
 end
 
 -- Every line of five or more that runs through `cell`.
@@ -100,7 +110,7 @@ function Rules.apply(state: State, seat: number, action: any, _now: number): { T
 		state.done = true
 		table.insert(events, { kind = "draw" } :: Types.Event)
 	else
-		state.turn = 3 - seat
+		state.turn = if Rules.again(state.board) then seat else 3 - seat
 	end
 	return events
 end
@@ -152,4 +162,4 @@ function Rules.view(state: State, _seat: number): any
 	}
 end
 
-return Rules
+return Rounds.wrap(Rules, { choices = { 1, 3, 5 }, usual = 1 })

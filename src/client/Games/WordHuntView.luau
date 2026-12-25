@@ -496,16 +496,17 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if width < 1 or height < 1 then
 			return
 		end
-		local size = math.floor(math.min(width, height - HEAD - WORD - 8, 500))
+		-- The count goes above the grid and the word below it, so the grid is in the middle.
+		local size = math.floor(math.min(width, height - 2 * (WORD + 4), 500))
 		pitch = size / 4
-		local top = math.max(0, (height - HEAD - WORD - 8 - size) // 2)
+		local top = math.max(0, (height - size) // 2 - HEAD - 4)
 		tally.Position = UDim2.fromOffset((width - size) // 2 + 4, if lists then 0 else top)
 		tally.Size = UDim2.fromOffset(size, HEAD)
 		rival.Position = tally.Position
 		rival.Size = UDim2.fromOffset(size - 8, HEAD)
-		chip.Position = UDim2.fromOffset(width // 2, top + HEAD)
+		chip.Position = UDim2.fromOffset(width // 2, top + HEAD + 4 + size + 4)
 		chip.Size = UDim2.fromOffset(math.min(260, width), WORD - 4)
-		board.Position = UDim2.fromOffset(width // 2, top + HEAD + WORD + 4)
+		board.Position = UDim2.fromOffset(width // 2, top + HEAD + 4)
 		board.Size = UDim2.fromOffset(size, size)
 		for _, face in faces do
 			face.TextSize = math.floor(pitch * 0.46)
@@ -567,4 +568,4 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	}
 end
 
-return View
+return require(script.Parent.RoundRestart)(View)

@@ -1,6 +1,7 @@
 --!strict
 -- Picks a cup, works out the flick that would land in it, then misses by a bit.
 -- The level is only how big that bit is.
+local Rounds = require("../../Rounds")
 local Physics = require("./Physics")
 local Rules = require("./Rules")
 
@@ -53,4 +54,4 @@ function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, _no
 		}
 end
 
-return Cpu
+return Rounds.cpu(Cpu)

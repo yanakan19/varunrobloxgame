@@ -5,6 +5,34 @@ local PHONE = { name = "phone", viewport = Vector2.new(390, 844), area = Vector2
 local SMALL = { name = "small", viewport = Vector2.new(360, 640), area = Vector2.new(328, 400) }
 local PC = { name = "pc", viewport = Vector2.new(1280, 800), area = Vector2.new(640, 640) }
 
+-- How to Play opens on a first game; MatchFrame.spec covers it.
+local function seenHowTo(c)
+	c:run(function()
+		local Store = c:require(c.ctx.playerScripts.Client.Core.Store)
+		local settings = table.clone(Store.get("settings"))
+		settings.howToSeen = setmetatable({}, {
+			__index = function()
+				return true
+			end,
+		})
+		Store.set("settings", settings)
+	end)
+end
+
+-- The home screen scrolls down, and its rows sideways.
+local function reveal(world, card)
+	local scroll = card.Parent
+	while scroll do
+		if scroll:IsA("ScrollingFrame") then
+			local at = card.AbsolutePosition - scroll.AbsolutePosition
+			local past = at + card.AbsoluteSize - scroll.AbsoluteSize
+			scroll.CanvasPosition += Vector2.new(math.max(0, past.X + 8), math.max(0, past.Y + 80))
+			world:advance(0.2)
+		end
+		scroll = scroll.Parent
+	end
+end
+
 return function(t)
 	local function stage(screen, seat, first, theme)
 		local world = t.World.new()
@@ -294,6 +322,7 @@ return function(t)
 		local server = world:startServer()
 		local a = server:join({ UserId = 1, Name = "Robin", viewport = PHONE.viewport })
 		world:advance(3)
+		seenHowTo(a)
 		local function find(name)
 			return a:find({ Name = name, ClassName = "TextButton" })
 				or a:find({ Text = name, ClassName = "TextButton" })
@@ -306,7 +335,7 @@ return function(t)
 			world:advance(0.3)
 			card = find("Chess")
 		end
-		a:reveal(card)
+		reveal(world, card)
 		a:tap(card)
 		world:advance(1)
 		a:tap(find("Hard"))

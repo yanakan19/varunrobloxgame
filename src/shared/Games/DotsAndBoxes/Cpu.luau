@@ -3,6 +3,7 @@
 -- them away. hard: also plays chains: it wins the race to be handed the last long
 -- ones by counting them, gives away as little as possible, and declines the last
 -- two boxes of a chain (the "double cross") when keeping control is worth more.
+local Rounds = require("../../Rounds")
 local Rules = require("./Rules")
 
 local Cpu = {}
@@ -346,4 +347,4 @@ function Cpu.next(state: Rules.State, _seat: number, level: string, rng: any, _n
 	return wait, { line = line }
 end
 
-return Cpu
+return Rounds.cpu(Cpu)

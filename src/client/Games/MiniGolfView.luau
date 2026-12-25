@@ -9,6 +9,7 @@ local Course = require(script.Parent.MiniGolfCourse)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
+local Pictures = require(script.Parent.Pictures)
 local Sound = require(script.Parent.Parent.Ui.Sound)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 local Holes = require(ReplicatedStorage.Shared.Games.MiniGolf.Holes)
@@ -19,6 +20,7 @@ local Types = require(ReplicatedStorage.Shared.Types)
 local HEADER = 42
 local DEAD = 16 -- pixels of pull that still mean "never mind"
 local TRAIL = 9
+local WOOD, MARGIN = 5, 8 -- the pictured border and the rough round it, course units
 
 type Ball = { root: Frame, body: Frame, shadow: Frame }
 
@@ -85,14 +87,23 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local count = label("Strokes", 16, 1, 1, { FontFace = Theme.Bold, Theme = { TextColor3 = "you" } })
 	local rival = label("Rival", 13, 1, 21, { Theme = { TextColor3 = "opp" }, Visible = not solo })
 
+	local pictures = Pictures.has("play-golf")
+	-- How tall the course would be without its pictured surround. Pulls are
+	-- measured against this, so a putt feels the same either way.
+	local reference = 0
 	local field = Kit.new("Frame", {
 		Name = "Course",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Corner = 8,
 		Parent = root,
 	})
-	paint(field, "BackgroundColor3", "grass")
-	paint(Kit.new("UIStroke", { Thickness = 5, Parent = field }), "Color", "edge")
+	if pictures then
+		field.BackgroundTransparency = 1
+		Course.frame(field, WOOD, MARGIN)
+	else
+		Kit.new("UICorner", { CornerRadius = UDim.new(0, 8), Parent = field })
+		paint(field, "BackgroundColor3", "grass")
+		paint(Kit.new("UIStroke", { Thickness = 5, Parent = field }), "Color", "edge")
+	end
 	local ground = Kit.group({ Name = "Ground", ZIndex = 1, Parent = field })
 
 	local function makeBall(name: string, ghost: boolean): Ball
@@ -121,9 +132,25 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Theme = { Color = if ghost then "opp" else "you" },
 			Parent = body,
 		})
-		if ghost then
-			-- hollow and see-through, so it is never mistaken for mine
-			body.BackgroundTransparency = 0.55
+		if pictures then
+			-- theirs is coral and a little see-through, mine white
+			body.BackgroundTransparency = 1
+			shadow.BackgroundTransparency = 1
+			Pictures.new("golfShadow", {
+				Position = UDim2.fromScale(-0.05, 0),
+				Size = UDim2.fromScale(1.5, 1.5),
+				ImageTransparency = if ghost then 0.7 else 0.35,
+				ZIndex = z,
+				Parent = shadow,
+			})
+			Pictures.new(if ghost then "ballOpp" else "ball", {
+				ImageTransparency = if ghost then 0.15 else 0,
+				ZIndex = z + 2,
+				Parent = body,
+			})
+		elseif ghost then
+			-- see-through, so it is never mistaken for mine
+			body.BackgroundTransparency = 0.25
 			Theme.bind(body, { BackgroundColor3 = "oppSoft" })
 		else
 			paint(body, "BackgroundColor3", "ball")
@@ -268,7 +295,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local function paintHeader()
 		local index = math.max(1, shown)
 		local whose = if watching() then "Their hole" else "Hole"
-		title.Text = `{whose} {index} of {Rules.HOLES} · Par {hole.par}`
+		title.Text = `{whose} {index} of {#state.course} · Par {hole.par}`
 		-- the how-to sits where the hole's name will be, until the first putt
 		local first = not myDone and not rolling and #myCards == 0 and myStrokes == 0
 		detail.Text = if first then "Pull back, let go to putt" else hole.name
@@ -489,7 +516,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				return
 			end
 			banner.Visible = false
-			if myHole < Rules.HOLES then
+			if myHole < #state.course then
 				myHole += 1
 				local tee = Rules.hole(state, myHole).tee
 				myBall = { x = tee.x, y = tee.y }
@@ -566,7 +593,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if length < DEAD then
 			return nil, 0
 		end
-		local full = math.clamp(field.AbsoluteSize.Y * 0.36, 90, 170)
+		local full = math.clamp(reference * 0.36, 90, 170)
 		return -drag / length, math.clamp((length - DEAD) / (full - DEAD), 0, 1)
 	end
 
@@ -597,7 +624,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			return
 		end
 		power.Text = math.round(strength * 100) .. "%"
-		local reach = 18 + strength * field.AbsoluteSize.Y * 0.2
+		local reach = 18 + strength * reference * 0.2
 		local tail = from + way * (Physics.RADIUS * scale + 4)
 		local tip = tail + way * reach
 		line(shaft, tail, tip, 4 + strength * 2)
@@ -672,13 +699,21 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			return
 		end
 		local width = math.floor(math.min(size.X - 16, (size.Y - HEADER - 12) * Holes.W / Holes.H))
+		reference = math.floor(width * Holes.H / Holes.W)
+		local rim = 0 -- the pictured surround, in pixels on each side
+		if pictures then
+			local across, down = Holes.W + 2 * MARGIN, Holes.H + 2 * MARGIN
+			local unit = math.min((size.X - 4) / across, (size.Y - HEADER - 9) / down)
+			width = math.floor(unit * Holes.W)
+			rim = math.ceil(unit * MARGIN)
+		end
 		local height = math.floor(width * Holes.H / Holes.W)
-		local top = math.max(0, (size.Y - HEADER - 12 - height) // 2)
+		local top = math.max(0, (size.Y - HEADER - 5 - height - 2 * rim) // 2)
 		-- the words get a little more room than a narrow course has
 		header.Size = UDim2.fromOffset(math.min(size.X - 8, math.max(width + 10, 340)), HEADER)
 		header.Position = UDim2.new(0.5, 0, 0, top)
 		field.Size = UDim2.fromOffset(width, height)
-		field.Position = UDim2.new(0.5, 0, 0, top + HEADER + 5)
+		field.Position = UDim2.new(0.5, 0, 0, top + HEADER + 5 + rim)
 		stopAim()
 	end
 

@@ -1,6 +1,24 @@
 // Draw harness shot JSON files to PNGs. usage: node render.js a.json b.json ...
 const fs = require("fs");
 const { chromium } = require("playwright");
+const path = require("path");
+
+const b64 = (file) => fs.readFileSync(file).toString("base64");
+const face = (family, weight, name) =>
+  `@font-face{font-family:${family};font-weight:${weight};src:url(data:font/woff2;base64,${b64(path.join(__dirname, "fonts", name + ".woff2"))})}`;
+const FONTS = face("FredokaOne", 400, "fredoka-one-latin-400-normal") +
+  [400, 500, 700].map((w) => face("Nunito", w, `nunito-latin-${w}-normal`)).join("");
+// Text is Inter unless the shot names one of the game's fonts.
+const FACE = {
+  title: "font-family:FredokaOne,Inter;font-weight:400;",
+  nunito: "font-family:Nunito,Inter;font-weight:500;",
+  nunitoBold: "font-family:Nunito,Inter;font-weight:700;",
+};
+
+// Icon sheets, for tests that switch the pictures on.
+const sheets = {};
+const sheet = (name) =>
+  (sheets[name] = sheets[name] || "data:image/png;base64," + b64(path.join(__dirname, "..", "..", "docs", "art", "icons", name)));
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const rgba = (c, mul) => `rgba(${c[0]},${c[1]},${c[2]},${mul === undefined ? c[3] : c[3] * mul})`;
@@ -17,7 +35,7 @@ function textHtml(n) {
   const jx = { Left: "flex-start", Center: "center", Right: "flex-end" }[t.xa];
   const jy = { Top: "flex-start", Center: "center", Bottom: "flex-end" }[t.ya];
   let style = `position:absolute;left:${t.x}px;top:${t.y}px;width:${t.w}px;height:${t.h}px;display:flex;flex-direction:column;justify-content:${jy};` +
-    `font-size:${t.font}px;font-weight:${t.bold ? 700 : 400};line-height:${t.lh}px;color:${rgba(t.color)};`;
+    (FACE[t.bold] || `font-weight:${t.bold ? 700 : 400};`) + `font-size:${t.font}px;line-height:${t.lh}px;color:${rgba(t.color)};`;
   if (n.textStroke) style += `-webkit-text-stroke:${n.textStroke.w * 2}px ${rgba(n.textStroke.c)};paint-order:stroke fill;`;
   const lines = t.lines.map((spans) => {
     const inner = spans.map((s) => {
@@ -39,6 +57,17 @@ function textHtml(n) {
 
 function imageHtml(n) {
   const i = n.img;
+  if (i.sheet) {
+    const [x, y, w, h] = i.rect, kx = n.w / w, ky = n.h / h;
+    const at = `url(${sheet(i.sheet)}) ${-x * kx}px ${-y * ky}px/${1024 * kx}px ${1024 * ky}px no-repeat`;
+    // A tinted picture: ImageColor3 multiplies, which for a white icon is a fill through its shape.
+    // The plain interface icons (games-2, cells 5 on) are white, so their tint is a
+    // fill through their shape.
+    const paint = i.sheet === 'games-2.png' && y >= h
+      ? `background:${rgba(i.color)};-webkit-mask:${at};mask:${at}`
+      : `background:${at}`;
+    return `<div style="position:absolute;inset:0;opacity:${i.a};${paint}"></div>`;
+  }
   if (i.kind === "avatar") {
     return `<svg style="position:absolute;left:0;top:0;opacity:${i.a}" width="${n.w}" height="${n.h}" viewBox="0 0 100 100">` +
       `<circle cx="50" cy="50" r="50" fill="#9aa3ad"/><circle cx="50" cy="40" r="18" fill="#eef0f3"/><path d="M20 84a30 24 0 0 1 60 0a50 50 0 0 1-60 0z" fill="#eef0f3"/></svg>`;
@@ -83,7 +112,7 @@ function nodeHtml(n, px, py) {
 function page(shot) {
   // Roblox top bar buttons, drawn faintly so overlap with them is visible
   const btn = (x, w) => `<div style="position:absolute;left:${x}px;top:${(shot.inset - 44) / 2}px;width:${w}px;height:44px;border-radius:22px;background:rgba(18,18,21,.55);outline:1px solid rgba(255,255,255,.15)"></div>`;
-  return `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;padding:0}body{width:${shot.w}px;height:${shot.h}px;overflow:hidden;position:relative;background:${shot.backdrop};font-family:Inter,"Noto Color Emoji",sans-serif}</style>` +
+  return `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;padding:0}body{width:${shot.w}px;height:${shot.h}px;overflow:hidden;position:relative;background:${shot.backdrop};font-family:Inter,"Noto Color Emoji",sans-serif}${FONTS}</style>` +
     shot.roots.map((n) => nodeHtml(n, 0, 0)).join("") + btn(12, 44) + btn(64, 44);
 }
 

@@ -1,9 +1,13 @@
 --!strict
 -- The frame around a game: who is who, whose turn, the clock, and the way out.
+-- The board gets the whole space between the two bars and sits in the middle of it.
 local RunService = game:GetService("RunService")
 
 local Common = require(script.Parent.Common)
 local Confetti = require(script.Parent.Confetti)
+local HowTo = require(script.Parent.HowTo)
+local MatchBars = require(script.Parent.MatchBars)
+local MatchText = require(script.Parent.MatchText)
 local Result = require(script.Parent.Result)
 local Score = require(script.Parent.Score)
 local Sheets = require(script.Parent.Sheets)
@@ -20,7 +24,10 @@ local Theme = require(script.Parent.Parent.Ui.Theme)
 local Types = require(game:GetService("ReplicatedStorage").Shared.Types)
 
 local EMOJI = { "👍", "😂", "😮", "😅", "🔥", "👏" }
-local BAR, CUE, GAP, SIDE = 64, 44, 6, 264
+local ROUND_CARD = 1.5 -- seconds
+-- What the line under a name says, for games whose score is not rounds.
+local COUNTS: { [string]: string } = { Filler = "Tiles", TwentyOne = "Points", MiniGolf = "Strokes" }
+local LEVELS = { easy = "Easy", medium = "Medium", hard = "Hard" }
 
 local Match = {}
 
@@ -36,78 +43,73 @@ export type Controller = {
 	close: () -> (),
 }
 
-type Bar = {
-	frame: Frame,
-	card: Frame,
-	name: TextLabel,
-	sub: TextLabel,
-	score: TextLabel,
-	timer: Frame,
-	fill: Frame,
+-- Where everything goes for a screen of this size.
+export type Spots = {
+	side: boolean, -- landscape: the status stands at the left of the board
+	bar: number, -- height of a player bar
+	width: number, -- of the bars
+	margin: number,
+	top: number, -- bottom edge of the top bar
+	bottom: number, -- top edge of my bar
+	area: Rect,
+	pill: number, -- width of the status card when `side`
 }
 
-local function playerBar(parent: Instance, player: Types.PlayerInfo, mine: boolean): Bar
-	local frame = Kit.group({ Name = if mine then "You" else "Opponent", Parent = parent })
-	local card = Kit.new("Frame", {
-		Size = UDim2.fromScale(1, 1),
-		Corner = 16,
-		ClipsDescendants = true,
-		Theme = { BackgroundColor3 = "card" },
-		Parent = frame,
-	})
-	Kit.avatar(player.userId, 44, {
-		Position = UDim2.fromOffset(10, 10),
-		Theme = { BackgroundColor3 = if mine then "youSoft" else "oppSoft" },
-		Parent = card,
-	})
-	local name = Kit.text(if mine then "You" else player.name, 17, {
-		Position = UDim2.fromOffset(64, 11),
-		Size = UDim2.new(1, -136, 0, 22),
-		FontFace = Theme.Bold,
-		Parent = card,
-	})
-	local sub = if player.cpu
-		then ({ easy = "Easy", medium = "Medium", hard = "Hard" })[player.cpu]
-		else "Level " .. player.level
-	local below = Kit.text(sub, 13, {
-		Position = UDim2.fromOffset(64, 34),
-		Size = UDim2.new(1, -136, 0, 18),
-		Theme = { TextColor3 = "quiet" },
-		Parent = card,
-	})
-	-- The player's colour, so the score and pieces read as theirs.
-	local score = Kit.text("", 28, {
-		Name = "Score",
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -16, 0.5, 0),
-		Size = UDim2.fromOffset(64, 36),
-		TextXAlignment = Enum.TextXAlignment.Right,
-		Theme = { TextColor3 = if mine then "you" else "opp" },
-		Parent = card,
-	})
-	local timer = Kit.new("Frame", {
-		Name = "Timer",
-		Position = UDim2.new(0, 12, 1, -6),
-		Size = UDim2.new(1, -24, 0, 4),
-		Corner = 1,
-		Visible = false,
-		Theme = { BackgroundColor3 = "well" },
-		Parent = card,
-	})
-	local fill = Kit.new("Frame", {
-		Corner = 1,
-		Theme = { BackgroundColor3 = if mine then "you" else "opp" },
-		Parent = timer,
-	})
+function Match.frame(size: Vector2): Spots
+	local landscape = size.X >= Layout.WIDE and size.X >= size.Y
+	local short = size.Y < 600
+	local margin = if short then 8 else 16
+	local bar = if short then 56 else 64
+	local top, bottom = bar, size.Y - margin - bar
+	-- Room kept above and below the board alike, so it stays in the middle.
+	local keep = if landscape then 16 elseif short then 44 else 48
+	local pill = if size.X >= 1280 then 240 else 160
+	local width = if landscape
+		then math.min(size.X - 2 * (pill + 48), 1400)
+		else math.min(size.X - 2 * margin, 720)
+	local left = (size.X - width) // 2
 	return {
-		frame = frame,
-		card = card,
-		name = name,
-		sub = below,
-		score = score,
-		timer = timer,
-		fill = fill,
+		side = landscape,
+		bar = bar,
+		margin = margin,
+		width = if landscape then 640 else math.min(size.X - 2 * margin, 720),
+		top = top,
+		bottom = bottom,
+		area = Rect.new(left, top + keep, left + width, bottom - keep),
+		pill = pill,
 	}
+end
+
+-- The box round everything a view has drawn inside `area`, in screen pixels.
+local function content(holder: GuiObject, area: GuiObject): Rect?
+	local from, to = area.AbsolutePosition, area.AbsolutePosition + area.AbsoluteSize
+	local low = Vector2.new(math.huge, math.huge)
+	local high = -low
+	local function visit(parent: Instance)
+		for _, child in parent:GetChildren() do
+			if not child:IsA("GuiObject") or not child.Visible then
+				continue
+			end
+			local painted = child.BackgroundTransparency < 0.98
+				or ((child:IsA("TextLabel") or child:IsA("TextButton")) and (child :: any).Text ~= "")
+				or (child:IsA("ImageLabel") and child.Image ~= "")
+			if painted then
+				local a, b = child.AbsolutePosition, child.AbsolutePosition + child.AbsoluteSize
+				if b.X > a.X and b.Y > a.Y then
+					low, high = low:Min(a), high:Max(b)
+				end
+			end
+			if not child:IsA("ScrollingFrame") then
+				visit(child)
+			end
+		end
+	end
+	visit(holder)
+	low, high = low:Max(from), high:Min(to)
+	if high.X <= low.X or high.Y <= low.Y then
+		return nil
+	end
+	return Rect.new(low, high)
 end
 
 -- `warmup` is "queue" or "room" when this CPU game is filling a wait.
@@ -126,36 +128,72 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 		local maid = screen.maid
 		local page = screen.frame
 
-		local board = Kit.group({ Name = "Board", AnchorPoint = Vector2.new(0.5, 0), Parent = page })
-		local column = Kit.group({ Name = "Column", Parent = board })
-		-- Practice has no opponent: the board gets that room instead.
-		local oppBar = if solo then nil else playerBar(column, them, false)
-		local myBar = playerBar(column, me, true)
-		local cueRow = Kit.group({ Name = "CueRow", Parent = column })
-		local cue = Common.centered("", 17, nil, {
-			Name = "Cue",
-			Size = UDim2.fromScale(1, 1),
-			AutomaticSize = Enum.AutomaticSize.None,
-			FontFace = Theme.Bold,
-			Parent = cueRow,
-		})
-		local clockTrack = Kit.new("Frame", {
-			AnchorPoint = Vector2.new(0.5, 1),
-			Position = UDim2.fromScale(0.5, 1),
-			Size = UDim2.new(0.5, 0, 0, 4),
-			Corner = 1,
+		local oppName = if session.online then them.name else "CPU"
+		local function sub(player: Types.PlayerInfo): string
+			return COUNTS[session.gameId]
+				or (if player.cpu then LEVELS[player.cpu] else "Level " .. player.level)
+		end
+		-- Practice has no opponent: the top bar says what there is to beat.
+		local oppBar = if solo then nil else MatchBars.new(page, "Opponent", false, them.name, them.flairs)
+		local topBar = if oppBar then oppBar else MatchBars.new(page, "TopBar", nil, "Practice")
+		local myBar = MatchBars.new(page, "You", true, "You", me.flairs)
+		myBar.sub.Text = sub(me)
+		if oppBar then
+			oppBar.sub.Text = sub(them)
+		else
+			local today, all = Bests.score(Store.get("profile"), session.gameId)
+			local line = Common.bests("score", today, all)
+			topBar.sub.Name = "ToBeat"
+			topBar.sub.Text = if line == "" then "No best yet" else line
+		end
+
+		local area = Kit.group({ Name = "GameArea", Parent = page })
+		local holder = Kit.group({ Name = "View", Parent = area })
+
+		-- Whose turn and how long: a pill over the board, or a card at its left.
+		local status = Kit.new("Frame", {
+			Name = "Status",
+			Corner = 16,
 			Visible = false,
-			Theme = { BackgroundColor3 = "well" },
-			Parent = cueRow,
+			ZIndex = 3,
+			Theme = { BackgroundColor3 = "card" },
+			Parent = page,
 		})
-		local clockFill =
-			Kit.new("Frame", { Corner = 1, Theme = { BackgroundColor3 = "text" }, Parent = clockTrack })
+		Kit.outline(status)
+		local statusList = Kit.stack("x", 12, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center)
+		statusList.Parent = status
+		local statusPad = Kit.pad(16, 0)
+		statusPad.Parent = status
+		local function word(name: string, order: number): TextLabel
+			return Kit.text("", 20, {
+				Name = name,
+				Size = UDim2.fromOffset(0, 26),
+				AutomaticSize = Enum.AutomaticSize.X,
+				TextTruncate = Enum.TextTruncate.None,
+				TextXAlignment = Enum.TextXAlignment.Center,
+				LayoutOrder = order,
+				Parent = status,
+			})
+		end
+		local cue = word("Cue", 1)
+		local track = Kit.new("Frame", {
+			Name = "Track",
+			Size = UDim2.fromOffset(64, 8),
+			Corner = 1,
+			LayoutOrder = 3,
+			Theme = { BackgroundColor3 = "line" },
+			Parent = status,
+		})
+		local trackFill =
+			Kit.new("Frame", { Corner = 1, Theme = { BackgroundColor3 = "text" }, Parent = track })
+		local clock = word("Clock", 4)
+
 		local pill = Common.chip("", {
 			Name = "Pill",
-			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.fromScale(1, 0.5),
+			AnchorPoint = Vector2.new(0.5, 1),
 			Visible = false,
-			Parent = cueRow,
+			ZIndex = 3,
+			Parent = page,
 		})
 		local resultButton = Common.button("See result", "soft", function()
 			if resultContext then
@@ -163,24 +201,13 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			end
 		end, {
 			Name = "SeeResult",
-			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.fromScale(0.5, 0),
-			Size = UDim2.fromOffset(180, CUE),
+			AnchorPoint = Vector2.new(0.5, 1),
+			Size = UDim2.fromOffset(180, 44),
+			TextSize = 16,
 			Visible = false,
-			ZIndex = 2,
-			Parent = cueRow,
+			ZIndex = 3,
+			Parent = page,
 		})
-
-		if solo then
-			local today, all = Bests.score(Store.get("profile"), session.gameId)
-			local line = Common.bests("score", today, all)
-			myBar.name.Text = "Practice"
-			myBar.sub.Name = "ToBeat"
-			myBar.sub.Text = if line == "" then "No best yet" else line
-		end
-
-		local area = Kit.group({ Name = "GameArea", Parent = column })
-		local holder = Kit.group({ Name = "View", Parent = area })
 
 		-- Leaving.
 		local function leave()
@@ -191,33 +218,44 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				return
 			end
 			Sheets.confirm(
-				"Leave this game?",
-				if session.online then "It counts as a loss." else "This game will not be saved.",
+				"Leave the match?",
+				if session.online
+					then `It counts as a loss, and {them.name} wins.`
+					else "This game will not be saved.",
 				if warmup == "room"
-					then "Back to room"
-					elseif warmup == "queue" then "Back to search"
-					else "Main menu",
-				"Keep playing",
+					then "Back to Room"
+					elseif warmup == "queue" then "Back to Search"
+					else "Leave Match",
+				"Keep Playing",
 				back
 			)
 		end
 		screen.back = leave
-		Common.backButton(leave, {
-			Name = "Leave",
-			AnchorPoint = Vector2.new(0, 0.5),
-			Position = UDim2.fromScale(0, 0.5),
-			Parent = if oppBar then oppBar.frame else cueRow,
+		local leaveButton = Common.backButton(leave, { Name = "Leave", Corner = 16, Parent = page })
+		local helpButton = Kit.new("TextButton", {
+			Name = "Help",
+			Size = UDim2.fromOffset(44, 44),
+			Corner = 16,
+			Text = "?",
+			TextSize = 20,
+			FontFace = Theme.Title,
+			Theme = { BackgroundColor3 = "card", TextColor3 = "text" },
+			Parent = page,
 		})
-		if oppBar then
-			oppBar.card.Position = UDim2.fromOffset(52, 0)
-			oppBar.card.Size = UDim2.new(1, -52, 1, 0)
-		end
+		Kit.outline(helpButton)
+		Common.tappable(helpButton, function()
+			HowTo.open(session.gameId)
+		end)
 
 		-- Reactions, against people only.
 		local lastReact = 0
 		local function popEmoji(mine: boolean, index: number)
-			local bar = if mine then myBar else oppBar :: Bar
-			local label = Common.centered(EMOJI[index] or "", 44, nil, {
+			local settings = Store.get("settings")
+			if not mine and settings and settings.quickMessages == false then
+				return
+			end
+			local bar = if mine then myBar else oppBar :: MatchBars.Bar
+			local label = Common.centered(EMOJI[index] or "", 40, nil, {
 				Name = "Reaction",
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.new(0.62, 0, 0.5, 0),
@@ -240,20 +278,44 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				tray = nil
 			end
 		end
+		local react: TextButton? = nil
 		if session.online then
-			myBar.card.Size = UDim2.new(1, -52, 1, 0)
-			local react = Kit.new("TextButton", {
+			local button = Kit.new("TextButton", {
 				Name = "React",
-				AnchorPoint = Vector2.new(1, 0.5),
-				Position = UDim2.fromScale(1, 0.5),
-				Size = UDim2.fromOffset(44, 44),
-				Corner = 1,
-				Text = "🙂",
-				TextSize = 24,
-				Theme = { BackgroundColor3 = "well" },
-				Parent = myBar.frame,
+				Size = UDim2.fromOffset(52, 52),
+				Corner = 16,
+				Theme = { BackgroundColor3 = "brand" },
+				Parent = page,
 			})
-			Common.tappable(react, function()
+			react = button
+			Kit.outline(button)
+			-- A speech bubble.
+			local bubble = Kit.new("Frame", {
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, -2),
+				Size = UDim2.fromOffset(28, 18),
+				Corner = 4,
+				Theme = { BackgroundColor3 = "onBrand" },
+				Parent = button,
+			})
+			Kit.new("Frame", {
+				Position = UDim2.fromOffset(4, 14),
+				Size = UDim2.fromOffset(8, 8),
+				Rotation = 45,
+				Theme = { BackgroundColor3 = "onBrand" },
+				Parent = bubble,
+			})
+			for i = 1, 3 do
+				Kit.new("Frame", {
+					Position = UDim2.fromOffset(6 * i - 1, 7),
+					Size = UDim2.fromOffset(4, 4),
+					Corner = 1,
+					ZIndex = 2,
+					Theme = { BackgroundColor3 = "brand" },
+					Parent = bubble,
+				})
+			end
+			Common.tappable(button, function()
 				if tray then
 					closeTray()
 					return
@@ -261,7 +323,7 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				local panel = Kit.new("Frame", {
 					Name = "Tray",
 					AnchorPoint = Vector2.new(1, 1),
-					Position = UDim2.new(1, 0, 0, -4),
+					Position = UDim2.new(1, 0, 0, -8),
 					Size = UDim2.fromOffset(6 * 48 + 12, 60),
 					Corner = 1,
 					ZIndex = 6,
@@ -292,65 +354,139 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			end)
 		end
 
-		-- Wide screens get a side panel.
-		local side = Common.card({
-			Name = "Side",
-			AnchorPoint = Vector2.new(1, 0),
-			Position = UDim2.fromScale(1, 0),
-			Parent = board,
-		}, { Kit.stack("y", 8), Kit.pad(18) })
-		Common.lines(Games.name(session.gameId), 20, nil, { LayoutOrder = 1, Parent = side })
-		local about = Games.info(session.gameId)
-		for i, line in if about then about.howTo else {} do
-			Common.lines(line, 16, "quiet", { LayoutOrder = 1 + i, Parent = side })
+		-- Layout: the bars at the ends, the board in the middle of what is left.
+		local spots = Match.frame(Layout.size())
+		local card: Frame? = nil -- the round card, while one is up
+
+		-- The status keeps just off whatever the game has drawn.
+		local function placeStatus()
+			local drawn = content(holder, area)
+			local origin = page.AbsolutePosition
+			local left = if drawn then drawn.Min.X - origin.X else spots.area.Min.X
+			local top = if drawn then drawn.Min.Y - origin.Y else spots.area.Min.Y
+			local middle = (spots.top + spots.bottom) // 2
+			if spots.side then
+				local x = left - 24
+				status.AnchorPoint = Vector2.new(1, 0.5)
+				status.Position = UDim2.fromOffset(x, middle)
+				pill.Position = UDim2.fromOffset(x - spots.pill // 2, middle + 112)
+				resultButton.Position = UDim2.fromOffset(x - spots.pill // 2, middle + 112)
+				resultButton.Size = UDim2.fromOffset(math.min(180, spots.pill), 44)
+			else
+				local centre = Layout.size().X // 2
+				status.AnchorPoint = Vector2.new(0.5, 0)
+				status.Position = UDim2.fromOffset(centre, math.max(spots.top + 4, top - 48))
+				pill.Position = UDim2.fromOffset(centre, spots.bottom - 8)
+				resultButton.Position = UDim2.fromOffset(centre, spots.bottom - 2)
+				resultButton.Size = UDim2.fromOffset(180, 44)
+			end
 		end
-		local profile = Store.get("profile")
-		local record = profile and profile.games[session.gameId]
-		local history = if record then "Your record: " .. Common.record(record) else ""
-		if solo then
-			history = Common.bests("score", Bests.score(profile, session.gameId))
-		end
-		if history ~= "" then
-			Common.lines(history, 16, nil, { LayoutOrder = 20, Parent = side })
+		-- Again once a view has laid itself out, and once it has stopped moving.
+		local function settle()
+			for _, after in { 0, 0.1, 0.8 } do
+				task.delay(after, function()
+					if screen.alive then
+						placeStatus()
+					end
+				end)
+			end
 		end
 
 		local function layout()
 			local size = Layout.size()
-			local wide = Layout.wide()
-			local total = math.min(size.X, Layout.COLUMN)
-			local sideWidth = if wide then SIDE + 16 else 0
-			local width = math.min(total - sideWidth - 24, 640)
-			local fixed = 16 + BAR * (if oppBar then 2 else 1) + CUE + GAP * (if oppBar then 3 else 2)
-			local height = math.min(size.Y - fixed, 640)
-			local all = fixed + height
-			board.Size = UDim2.fromOffset(width + sideWidth, all)
-			board.Position = UDim2.new(0.5, 0, 0, math.max(0, (size.Y - all) // 2))
-			column.Size = UDim2.fromOffset(width, all)
-			local y = 8
-			local function row(frame: GuiObject, h: number)
-				frame.Position = UDim2.fromOffset(0, y)
-				frame.Size = UDim2.new(1, 0, 0, h)
-				y += h + GAP
+			spots = Match.frame(size)
+			local x = (size.X - spots.width) // 2
+			local bar = spots.bar
+			local button = (bar - 44) // 2
+			leaveButton.Position = UDim2.fromOffset(x, button)
+			helpButton.Position = UDim2.fromOffset(x + spots.width - 44, button)
+			topBar.frame.Position = UDim2.fromOffset(x + 52, 0)
+			topBar.frame.Size = UDim2.fromOffset(spots.width - 104, bar)
+			myBar.frame.Position = UDim2.fromOffset(x, spots.bottom)
+			myBar.frame.Size = UDim2.fromOffset(spots.width - (if react then 60 else 0), bar)
+			if react then
+				react.Position = UDim2.fromOffset(x + spots.width - 52, spots.bottom + (bar - 52) // 2)
 			end
-			if oppBar then
-				row(oppBar.frame, BAR)
-			end
-			row(cueRow, CUE)
-			row(area, height)
-			row(myBar.frame, BAR)
-			side.Visible = wide
-			side.Size = UDim2.fromOffset(SIDE, 0)
-			side.Position = UDim2.new(1, 0, 0, 8)
+			area.Position = UDim2.fromOffset(spots.area.Min.X, spots.area.Min.Y)
+			area.Size = UDim2.fromOffset(spots.area.Width, spots.area.Height)
+
+			local tall = spots.side
+			statusList.FillDirection = if tall
+				then Enum.FillDirection.Vertical
+				else Enum.FillDirection.Horizontal
+			statusList.Padding = UDim.new(0, if tall then 8 else 12)
+			local pad = UDim.new(0, if tall then 16 else 0)
+			statusPad.PaddingTop, statusPad.PaddingBottom = pad, pad
+			status.Size = if tall then UDim2.fromOffset(spots.pill, 0) else UDim2.fromOffset(0, 36)
+			status.AutomaticSize = if tall then Enum.AutomaticSize.Y else Enum.AutomaticSize.X
+			track.Size = UDim2.fromOffset(if tall then spots.pill - 48 else 64, 8)
+			clock.TextSize = if tall then 40 else 20
+			clock.Size = UDim2.fromOffset(0, if tall then 48 else 26)
+			cue.TextSize = 20
+			settle()
 		end
 		maid:add(Layout.watch(layout))
+
+		local function roundCard(round: MatchText.Round)
+			if card then
+				card:Destroy()
+			end
+			local ended = round.winner ~= nil
+			local panel = Common.card({
+				Name = "RoundCard",
+				AnchorPoint = if spots.side
+					then Vector2.new(0, 0.5)
+					else Vector2.new(0.5, if ended then 0 else 0.5),
+				Position = if spots.side
+					then UDim2.new(0, 16, 0.5, 0)
+					else UDim2.new(0.5, 0, if ended then 0 else 0.5, if ended then spots.top + 8 else 0),
+				Size = UDim2.fromOffset(
+					math.min(342, if spots.side then spots.pill + 24 else Layout.size().X - 32),
+					0
+				),
+				ZIndex = 6,
+				Parent = page,
+			}, { Kit.stack("y", 4, Enum.HorizontalAlignment.Center), Kit.pad(16) })
+			Common.centered(round.title, if ended then 28 else 40, nil, {
+				Name = "RoundTitle",
+				LayoutOrder = 1,
+				Theme = {
+					TextColor3 = if round.winner == seat
+						then "you"
+						elseif round.winner == 3 - seat then "opp"
+						else "text",
+				},
+				Parent = panel,
+			})
+			Common.centered(round.sub, 16, "quiet", { LayoutOrder = 3, Parent = panel })
+			card = panel
+			Motion.pop(panel, 0.9, 0.18)
+			status.Visible = false
+			task.delay(ROUND_CARD, function()
+				panel:Destroy()
+				if card == panel then
+					card = nil
+				end
+			end)
+		end
 
 		local setMine = Score.new(myBar.frame, myBar.score, "you")
 		local setTheirs = oppBar and Score.new(oppBar.frame, oppBar.score, "opp")
 		local function score(state: any)
 			local value = state and state.score
+			local series = state and state.series
+			local of = 0
+			if series and series.mode == "bestOf" then
+				of = series.total // 2 + 1
+				value = value or series.wins
+			elseif series and (series.mode == "firstTo" or series.mode == "points") then
+				of = math.min(series.total, 7)
+			end
 			setMine(value and value[seat])
-			if setTheirs then
+			myBar.dots(of, if of > 0 then series.wins[seat] else 0)
+			if setTheirs and oppBar then
 				setTheirs(value and value[3 - seat])
+				oppBar.dots(of, if of > 0 then series.wins[3 - seat] else 0)
 			end
 		end
 
@@ -359,45 +495,54 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 		end
 
 		local wasMine = false
+		local function says(text: string, token: Theme.Token)
+			cue.Text = text
+			cue.Visible = text ~= ""
+			Theme.bind(cue, { TextColor3 = token })
+			Theme.bind(trackFill, { BackgroundColor3 = token })
+		end
 		local function turnChanged()
 			local mine = canPlay()
 			if view then
 				view.setTurn(mine)
 			end
+			local playing = not ending and not solo
+			myBar.turn(playing and session.turn == seat)
+			if oppBar then
+				oppBar.turn(playing and session.turn == 3 - seat)
+			end
 			if ending then
-				cue.Text = ""
-			elseif solo then
-				-- Nobody to take turns with; only a shared clock is worth showing.
-				if not session.deadline or session.turn ~= 0 then
-					cue.Text = ""
+				says(if solo then "" else MatchText.over(ending.outcome, oppName), "text")
+				if not solo and ending.outcome ~= "draw" then
+					says(cue.Text, if ending.outcome == "win" then "you" else "opp")
 				end
-				Theme.bind(cue, { TextColor3 = "text" })
+			elseif solo then
+				-- Nobody to take turns with; only the clock is worth showing.
+				says("", "text")
 			elseif session.turn == seat then
-				cue.Text = "Your turn"
-				Theme.bind(cue, { TextColor3 = "you" })
+				says("Your turn", "you")
 				if mine and not wasMine then
 					Sound.play("turn")
 					Haptics.buzz()
 					Motion.pulse(cue, 1, 1.15)
 				end
 			elseif session.turn ~= 0 then
-				cue.Text = if session.online then them.name .. "'s turn" else "CPU's turn"
-				Theme.bind(cue, { TextColor3 = "opp" })
+				says(oppName .. "'s turn", "opp")
 			else
-				Theme.bind(cue, { TextColor3 = "text" })
-				if not session.deadline then
-					cue.Text = ""
-				end
+				says(if session.deadline then "Time left" else "", "text")
 			end
 			wasMine = mine
+			settle()
 		end
 
+		local settings = Store.get("settings")
 		view = Games.view(session.gameId).mount({
 			parent = holder,
 			seat = seat,
 			state = session.state,
 			act = session.act,
 			now = session.now,
+			colourBlind = settings ~= nil and settings.colourBlind == true,
 		} :: Types.ViewContext)
 		local mounted = view :: Types.GameView
 		maid:add(function()
@@ -405,17 +550,33 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 		end)
 		score(session.state)
 
+		-- The first time: read before the start. It never covers a turn that runs.
+		local reading: Router.Screen? = nil
+		-- After the screen is up, which puts any sheet away.
+		task.defer(function()
+			if screen.alive and session.now() < 0 then
+				reading = HowTo.first(session.gameId)
+				if reading then
+					session.hold(true)
+					reading.maid:add(function()
+						reading = nil
+						session.hold(false)
+					end)
+				end
+			end
+		end)
+
 		-- 3, 2, 1, lined up with the server's start time.
 		local count: TextLabel? = nil
 		if session.now() < 0 then
-			local label = Common.centered("", 44, nil, {
+			local label = Common.centered("", 40, nil, {
 				Name = "Countdown",
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.fromScale(0.5, 0.5),
 				Size = UDim2.fromOffset(112, 112),
 				AutomaticSize = Enum.AutomaticSize.None,
 				BackgroundTransparency = 0,
-				TextSize = 56,
+				TextSize = 40,
 				ZIndex = 4,
 				Theme = { TextColor3 = "onInk", BackgroundColor3 = "ink" },
 				Parent = area,
@@ -461,44 +622,30 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				end
 			end
 
+			if reading and canPlay() then
+				reading.close()
+			end
+
 			local deadline = session.deadline
 			local running = not ending and now >= 0 and deadline ~= nil
 			local left = if deadline then math.max(0, deadline - workspace:GetServerTimeNow()) else 0
-			local turn = session.turn
-			local bars = { { bar = myBar, seat = seat } }
-			if oppBar then
-				table.insert(bars, { bar = oppBar, seat = 3 - seat })
+			local whole = if session.turn ~= 0 then session.turnSeconds else rules.duration
+			local time = if running then Common.clock(left) else ""
+			if clock.Text ~= time then
+				clock.Text = time
 			end
-			for _, entry in bars do
-				local on = running and turn == entry.seat and session.turnSeconds ~= nil
-				entry.bar.timer.Visible = on
-				if on then
-					local fraction = math.clamp(left / session.turnSeconds, 0, 1)
-					entry.bar.fill.Size = UDim2.fromScale(fraction, 1)
-				end
+			clock.Visible = running
+			track.Visible = running and whole ~= nil
+			if running and whole then
+				trackFill.Size = UDim2.fromScale(math.clamp(left / whole, 0, 1), 1)
 			end
-			local shared = running and turn == 0
-			clockTrack.Visible = shared and rules.duration ~= nil
-			if shared then
-				local text = Common.clock(left)
-				if cue.Text ~= text then
-					cue.Text = text
-				end
-				if rules.duration then
-					clockFill.Size = UDim2.fromScale(math.clamp(left / rules.duration, 0, 1), 1)
-				end
-			end
+			status.Visible = card == nil and (cue.Text ~= "" or running)
 
 			if warmup and not ending then
 				pill.Visible = true
 				pill.Text = if warmup == "queue"
 					then "Searching " .. Common.clock(math.floor(os.clock() - app.searchSince()))
 					else "Room " .. (app.roomCode() or "")
-				-- Keep the turn text clear of the pill.
-				local indent = if solo then 52 else 0
-				cue.Position = UDim2.fromOffset(indent, 0)
-				cue.Size = UDim2.new(1, -130 - indent, 1, 0)
-				cue.TextXAlignment = Enum.TextXAlignment.Left
 			else
 				pill.Visible = false
 			end
@@ -515,6 +662,7 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 		end))
 
 		turnChanged()
+		local series = session.state and session.state.series
 		session.run({
 			update = function(state: any, events: { Types.Event })
 				if session.turn ~= 0 and session.turn ~= seat then
@@ -524,6 +672,12 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				mounted.update(state, events)
 			end,
 			applied = function()
+				local after = session.state and session.state.series
+				local round = MatchText.round(series, after, seat, oppName)
+				series = after
+				if round then
+					roundCard(round)
+				end
 				score(session.state)
 				turnChanged()
 			end,
@@ -537,6 +691,9 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				end
 				controller.away(false)
 				closeTray()
+				if reading then
+					reading.close()
+				end
 				turnChanged()
 				resultContext = {
 					app = app,
@@ -575,7 +732,7 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 	screen.maid:add(function()
 		session.destroy()
 		local open = Router.sheetName()
-		if open == "Result" or open == "Confirm" or open == "Opponent" then
+		if open == "Result" or open == "Confirm" or open == "Opponent" or open == "HowTo" then
 			Router.dismiss()
 		end
 	end)

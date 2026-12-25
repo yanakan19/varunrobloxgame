@@ -4,6 +4,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 
+local LineBoard = require(script.Parent.LineBoard)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
@@ -16,8 +17,9 @@ local View = {}
 
 local SIZE = Rules.SIZE
 local STEP = 1 / SIZE -- the margin round the grid is half a step
-local STONE = 0.88 * STEP
-local BUTTON_SPACE = 60
+-- The Place button may use this much under the area before the board gives way.
+local ROOM_BELOW, ROOM_WIDE = 44, 16
+local BUTTON_SPACE = 52
 
 local function columnOf(cell: number): number
 	return (cell - 1) % SIZE + 1
@@ -35,16 +37,8 @@ local function home(cell: number): UDim2
 	return at(columnOf(cell), rowOf(cell))
 end
 
-local function disc(size: number, token: Theme.Token, parent: Instance, name: string?): Frame
-	return Kit.new("Frame", {
-		Name = name or "Mark",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromScale(size, size),
-		Corner = 1,
-		Theme = { BackgroundColor3 = token },
-		Parent = parent,
-	})
+local function sized(cells: number): UDim2
+	return UDim2.fromScale(cells * STEP, cells * STEP)
 end
 
 local function fade(stone: Frame, transparency: number)
@@ -71,18 +65,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local touch = UserInputService.TouchEnabled
 
 	local root = maid:add(Kit.group({ Name = "FiveInARow", Parent = ctx.parent }))
-	local square = Kit.new("Frame", {
-		Name = "Board",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Corner = 12,
-		Theme = { BackgroundColor3 = "card" },
-		Parent = root,
-	})
-	Kit.new("UIStroke", { Theme = { Color = "line" }, Parent = square })
-
-	local function token(seat: number): Theme.Token
-		return if seat == ctx.seat then "you" else "opp"
-	end
+	local square = LineBoard.slab(root)
 
 	for i = 1, SIZE do
 		for _, across in { true, false } do
@@ -91,13 +74,16 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = if across then UDim2.fromScale(0.5, along) else UDim2.fromScale(along, 0.5),
 				Size = if across then UDim2.new(1 - STEP, 1, 0, 1) else UDim2.new(0, 1, 1 - STEP, 1),
-				Theme = { BackgroundColor3 = "line" },
+				BackgroundColor3 = LineBoard.GRID,
 				Parent = square,
 			})
 		end
 	end
 	for _, point in { { 4, 4 }, { 10, 4 }, { 7, 7 }, { 4, 10 }, { 10, 10 } } do
-		disc(0.22 * STEP, "quiet", square).Position = at(point[1], point[2])
+		LineBoard.circle(square, sized(0.24), {
+			Position = at(point[1], point[2]),
+			BackgroundColor3 = LineBoard.STAR,
+		})
 	end
 
 	local function hair(name: string): Frame
@@ -107,7 +93,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			BackgroundTransparency = 0.45,
 			ZIndex = 2,
 			Visible = false,
-			Theme = { BackgroundColor3 = "you" },
+			BackgroundColor3 = LineBoard.STAR,
 			Parent = square,
 		})
 	end
@@ -116,27 +102,13 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local layer = Kit.group({ Name = "Stones", ZIndex = 3, Parent = square })
 	local overlay = Kit.group({ Name = "Overlay", ZIndex = 5, Parent = square })
 
-	-- Seat 1 carries a ring, seat 2 a dot, so colour is never the only clue.
 	local function newStone(seat: number, cell: number, parent: Instance, name: string): Frame
-		local stone = disc(STONE, token(seat), parent, name)
+		local stone = LineBoard.disc(seat == ctx.seat, sized(0.88), parent, name)
 		stone.Position = home(cell)
-		if seat == 1 then
-			disc(0.5, token(seat), disc(0.58, "onColor", stone))
-		else
-			disc(0.3, "onColor", stone)
-		end
 		return stone
 	end
 
-	local lastMark = Kit.group({
-		Name = "LastMark",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Size = UDim2.fromScale(1.04 * STEP, 1.04 * STEP),
-		ZIndex = 4,
-		Visible = false,
-		Parent = square,
-	}, { Kit.new("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-	Kit.new("UIStroke", { Thickness = 2, Theme = { Color = "text" }, Parent = lastMark })
+	local lastMark = LineBoard.lastRing(sized(1.02), square, 4)
 
 	local ghost = newStone(ctx.seat, 1, square, "Ghost")
 	ghost.ZIndex = 4
@@ -204,22 +176,18 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		lastMark.Visible = false
 		for _, line in lines do
-			local a, b = home(line[1]), home(line[#line])
-			local dx, dy = b.X.Scale - a.X.Scale, b.Y.Scale - a.Y.Scale
-			local bar = Kit.new("Frame", {
-				Name = "Stripe",
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = a,
-				Size = UDim2.fromScale(0, 0.16 * STEP),
-				Rotation = math.deg(math.atan2(dy, dx)),
-				Corner = 1,
-				Theme = { BackgroundColor3 = "text" },
-				Parent = overlay,
-			})
-			Motion.to(bar, if animate then 0.4 else 0, {
-				Position = a:Lerp(b, 0.5),
-				Size = UDim2.fromScale(math.sqrt(dx * dx + dy * dy), 0.16 * STEP),
-			})
+			local first, last = line[1], line[#line]
+			local _, grow = LineBoard.winLine(
+				overlay,
+				Vector2.new(columnOf(first), rowOf(first)),
+				Vector2.new(columnOf(last), rowOf(last)),
+				SIZE,
+				SIZE,
+				0.88
+			)
+			grow(function(frame, position, size)
+				Motion.to(frame, if animate then 0.4 else 0, { Position = position, Size = size })
+			end)
 			if animate then
 				for _, cell in line do
 					Motion.pulse(stones[cell], 4, 1.18)
@@ -264,7 +232,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Name = "Place",
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Size = UDim2.fromOffset(150, 48),
-			TextSize = 17,
+			TextSize = 16,
 			FontFace = Theme.Bold,
 			Corner = 14,
 			Parent = root,
@@ -274,30 +242,30 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		button.Activated:Connect(play)
 	end
 
-	-- The button goes below the board or beside it, whichever leaves the board larger.
+	-- The board stays in the middle of the area. The button goes under it, or at
+	-- its right when that leaves the board larger.
 	local function layout()
 		local w, h = root.AbsoluteSize.X, root.AbsoluteSize.Y
 		local button = place
-		if not button then
-			local side = math.min(w, h)
-			square.Position = UDim2.fromScale(0.5, 0.5)
-			square.Size = UDim2.fromOffset(side, side)
-			return
+		local side = math.min(w, h)
+		local beside = false
+		if button then
+			local room = if w > h then ROOM_WIDE else ROOM_BELOW
+			local below = math.min(w, h - 2 * math.max(0, BUTTON_SPACE - room))
+			local across = math.min(h, w - 2 * 112)
+			beside = across > below
+			side = if beside then across else below
 		end
-		local below = math.min(w, h - BUTTON_SPACE)
-		local beside = math.min(h, w - 112)
-		if below >= beside then
-			local top = math.max(0, (h - below - BUTTON_SPACE) / 2)
-			square.Position = UDim2.fromOffset(w / 2, top + below / 2)
-			square.Size = UDim2.fromOffset(below, below)
-			button.Size = UDim2.fromOffset(150, 48)
-			button.Position = UDim2.fromOffset(w / 2, top + below + 34)
-		else
-			local left = math.max(0, (w - beside - 112) / 2)
-			square.Position = UDim2.fromOffset(left + beside / 2, h / 2)
-			square.Size = UDim2.fromOffset(beside, beside)
-			button.Size = UDim2.fromOffset(100, 48)
-			button.Position = UDim2.fromOffset(left + beside + 60, h / 2)
+		square.Position = UDim2.fromScale(0.5, 0.5)
+		square.Size = UDim2.fromOffset(side, side)
+		if button then
+			if beside then
+				button.Size = UDim2.fromOffset(100, 48)
+				button.Position = UDim2.fromOffset((w + side) / 2 + 62, h / 2)
+			else
+				button.Size = UDim2.fromOffset(150, 44)
+				button.Position = UDim2.fromOffset(w / 2, (h + side) / 2 + 28)
+			end
 		end
 	end
 	maid:add(root:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout))
@@ -455,4 +423,4 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	}
 end
 
-return View
+return require(script.Parent.RoundRestart)(View)

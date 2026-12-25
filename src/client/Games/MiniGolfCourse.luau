@@ -5,6 +5,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Theme = require(script.Parent.Parent.Ui.Theme)
+local Pictures = require(script.Parent.Pictures)
 local Holes = require(ReplicatedStorage.Shared.Games.MiniGolf.Holes)
 
 -- The only colours here that are not theme tokens: a golf course has to be green,
@@ -104,7 +105,73 @@ function Course.disc(r: number, x: number, y: number, props: { [string]: any }):
 	return Kit.new("Frame", props)
 end
 
+-- A plank of any length: as much of the plank picture as has the same shape, so
+-- the grain is never squashed.
+local function plank(kind: string, w: number, h: number, props: { [string]: any }): ImageLabel
+	local upright = h > w
+	local name = kind .. (if upright then "V" else "H")
+	local label = Pictures.new(name, props)
+	if upright then
+		Pictures.show(label, name, 1, math.min(1, 40 * h / w / 590))
+	else
+		Pictures.show(label, name, math.min(1, 40 * w / h / 1024), 1)
+	end
+	return label
+end
+
+-- A piece laid over a rectangle of the course, with its drawn lip just outside.
+local function patch(layer: Instance, name: string, r: Holes.Rect)
+	Pictures.new(name, {
+		Name = name,
+		Position = place(r.x - 0.8, r.y - 0.8),
+		Size = place(r.w + 1.6, r.h + 1.6),
+		ZIndex = 4,
+		Parent = layer,
+	})
+end
+
+-- The wooden border round the course, `wood` units thick, on rough grass that
+-- reaches `margin` units out. Drawn once: every hole shares it.
+function Course.frame(field: Instance, wood: number, margin: number)
+	Pictures.new("rough", {
+		Name = "Rough",
+		Position = place(-margin, -margin),
+		Size = place(Holes.W + 2 * margin, Holes.H + 2 * margin),
+		ZIndex = 0,
+		Parent = field,
+	})
+	local w, h = Holes.W, Holes.H
+	for _, r in
+		{
+			{ -wood, -wood, w + 2 * wood, wood },
+			{ -wood, h, w + 2 * wood, wood },
+			{ -wood, 0, wood, h },
+			{ w, 0, wood, h },
+		}
+	do
+		plank("plank", r[3], r[4], {
+			Name = "Border",
+			Position = place(r[1], r[2]),
+			Size = place(r[3], r[4]),
+			ZIndex = 2,
+			Parent = field,
+		})
+	end
+	for _, x in { -wood / 2, w + wood / 2 } do
+		for _, y in { -wood / 2, h / 2, h + wood / 2 } do
+			Pictures.new("screw", {
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = place(x, y),
+				Size = place(2.6, 2.6),
+				ZIndex = 3,
+				Parent = field,
+			})
+		end
+	end
+end
+
 function Course.draw(layer: Instance, hole: Holes.Hole, paint: Painter): Drawn
+	local pictures = Pictures.has("play-golf")
 	local function box(
 		x: number,
 		y: number,
@@ -133,9 +200,13 @@ function Course.draw(layer: Instance, hole: Holes.Hole, paint: Painter): Drawn
 		frame.BackgroundTransparency = amount
 	end
 
-	-- mown bands
-	for i = 1, 9, 2 do
-		box(0, i * 14 - 0.5, Holes.W, 14, "stripe", 1)
+	if pictures then
+		Pictures.new("turf", { Name = "Turf", ZIndex = 1, Parent = layer })
+	else
+		-- mown bands
+		for i = 1, 9, 2 do
+			box(0, i * 14 - 0.5, Holes.W, 14, "stripe", 1)
+		end
 	end
 
 	for _, s in hole.slopes do
@@ -146,6 +217,18 @@ function Course.draw(layer: Instance, hole: Holes.Hole, paint: Painter): Drawn
 			for j = 1, down do
 				local x, y = s.x + (i - 0.5) * s.w / across, s.y + (j - 0.5) * s.h / down
 				local angle = math.deg(math.atan2(s.dy, s.dx))
+				if pictures then
+					Pictures.new("chevron", {
+						Name = "Chevron",
+						AnchorPoint = Vector2.new(0.5, 0.5),
+						Position = place(x, y),
+						Size = place(7, 7),
+						Rotation = angle,
+						ZIndex = 3,
+						Parent = layer,
+					})
+					continue
+				end
 				for side = -1, 1, 2 do
 					-- each arm runs back from the tip
 					local bend = math.rad(angle + side * 45)
@@ -170,6 +253,10 @@ function Course.draw(layer: Instance, hole: Holes.Hole, paint: Painter): Drawn
 	end
 
 	for _, r in hole.sand do
+		if pictures then
+			patch(layer, "sand", r)
+			continue
+		end
 		box(r.x, r.y, r.w, r.h, "sand", 4, 10)
 		local row = 0
 		for y = r.y + 3, r.y + r.h - 2, 4.5 do
@@ -181,6 +268,10 @@ function Course.draw(layer: Instance, hole: Holes.Hole, paint: Painter): Drawn
 	end
 
 	for _, r in hole.water do
+		if pictures then
+			patch(layer, "water", r)
+			continue
+		end
 		box(r.x, r.y, r.w, r.h, "water", 4, 8)
 		local row = 0
 		for y = r.y + 5, r.y + r.h - 3, 7 do
@@ -227,6 +318,20 @@ function Course.draw(layer: Instance, hole: Holes.Hole, paint: Painter): Drawn
 		local foot =
 			Kit.new("Frame", { Size = UDim2.fromScale(1, 1), ZIndex = 8, Corner = 3, Parent = group })
 		paint(foot, "BackgroundColor3", "edge")
+		if pictures then
+			-- the moving wall is orange, so it is never taken for a still one
+			local still = key == "wall"
+			local size = if still
+				then Vector2.new(w, h)
+				else Vector2.new((hole.mover :: any).w, (hole.mover :: any).h)
+			plank(if still then "plank" else "mover", size.X, size.Y, {
+				Position = UDim2.fromOffset(0, -2),
+				ZIndex = 9,
+				Corner = 3,
+				Parent = group,
+			})
+			return group
+		end
 		local top = Kit.new("Frame", {
 			Position = UDim2.fromOffset(1, 1),
 			Size = UDim2.new(1, -2, 1, -4),
@@ -281,15 +386,30 @@ function Course.draw(layer: Instance, hole: Holes.Hole, paint: Painter): Drawn
 		end
 		local shadow = ring(1, "cup", 7, 3, 4)
 		shadow.BackgroundTransparency = 0.7
-		ring(1, "edge", 8, 0, 0)
-		ring(0.84, "wall", 9, 0, -1)
-		ring(0.46, "mover", 9, 0, -1)
+		if pictures then
+			Pictures.new("bumper", { ZIndex = 9, Parent = group })
+		else
+			ring(1, "edge", 8, 0, 0)
+			ring(0.84, "wall", 9, 0, -1)
+			ring(0.46, "mover", 9, 0, -1)
+		end
 		drawn.bumpers[i] = group
 	end
 
 	local cup = disc(hole.cup.x, hole.cup.y, Holes.CUP, "cup", 10)
 	cup.Name = "Cup"
-	paint(Kit.new("UIStroke", { Thickness = 1.5, Parent = cup }), "Color", "wall")
+	if pictures then
+		cup.BackgroundTransparency = 1
+		Pictures.new("hole", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromScale(1.45, 1.09),
+			ZIndex = 10,
+			Parent = cup,
+		})
+	else
+		paint(Kit.new("UIStroke", { Thickness = 1.5, Parent = cup }), "Color", "wall")
+	end
 	drawn.cup = cup
 
 	local flag = Kit.group({
@@ -299,6 +419,17 @@ function Course.draw(layer: Instance, hole: Holes.Hole, paint: Painter): Drawn
 		ZIndex = 30,
 		Parent = layer,
 	})
+	if pictures then
+		-- the foot of the pole is at (16, 236) of the 150 x 240 piece
+		Pictures.new("flag", {
+			AnchorPoint = Vector2.new(16 / 150, 236 / 240),
+			Size = UDim2.fromOffset(28, 45),
+			ZIndex = 30,
+			Parent = flag,
+		})
+		drawn.flag = flag
+		return drawn :: Drawn
+	end
 	local pole = Kit.new("Frame", {
 		AnchorPoint = Vector2.new(0.5, 1),
 		Size = UDim2.fromOffset(2, 34),

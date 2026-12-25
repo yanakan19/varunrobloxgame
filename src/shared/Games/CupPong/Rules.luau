@@ -2,6 +2,7 @@
 -- Cup Pong: ten cups a side, two throws a turn, first to clear the other rack.
 -- Action: { x = -1..1, y = 0..1 }  the flick (aim across, strength). See Physics.
 -- racks[seat] are the cups that belong to `seat`, so seat throws at racks[3 - seat].
+local Rounds = require("../../Rounds")
 local Check = require("../../Check")
 local Physics = require("./Physics")
 local Types = require("../../Types")
@@ -190,4 +191,4 @@ function Rules.view(state: State, _seat: number): any
 	}
 end
 
-return Rules
+return Rounds.wrap(Rules, { choices = { 1, 3 }, usual = 1 })

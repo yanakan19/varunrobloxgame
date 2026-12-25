@@ -18,7 +18,7 @@ function Toast.show(layer: Instance, text: string)
 		Position = UDim2.new(0.5, 0, 0, -60),
 		Size = UDim2.new(1, -32, 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
-		Corner = 14,
+		Corner = 16,
 		Theme = { BackgroundColor3 = "ink" },
 		Parent = layer,
 	}, {
@@ -26,6 +26,7 @@ function Toast.show(layer: Instance, text: string)
 		Kit.stack("y", 0),
 		Kit.pad(16, 12),
 	})
+	Kit.outline(toast)
 	Common.centered(text, 16, "onInk", { Parent = toast })
 	current = toast
 	Motion.to(toast, 0.25, { Position = UDim2.new(0.5, 0, 0, 8) })

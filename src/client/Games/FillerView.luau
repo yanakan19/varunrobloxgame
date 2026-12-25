@@ -1,8 +1,7 @@
 --!strict
 -- Filler: the board, turned so your corner is always bottom left, and six colour
--- buttons. Each area is one solid blob with an outline: yours unbroken, theirs dashed.
+-- buttons. Each area is one solid blob with an outline in its owner's colour.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 
 local Keys = require(script.Parent.Parent.Ui.Keys)
 local Kit = require(script.Parent.Parent.Ui.Kit)
@@ -13,20 +12,21 @@ local Theme = require(script.Parent.Parent.Ui.Theme)
 local Rules = require(ReplicatedStorage.Shared.Games.Filler.Rules)
 local Types = require(ReplicatedStorage.Shared.Types)
 
--- The one place with raw colours: the game needs six that Theme does not have.
--- Picked from the colour-blind safe families (yellow, orange, bluish green, sky,
--- violet, pink) with different lightness, and each also carries its own shape, so
--- colour is never the only clue. `ink` marks a shape drawn dark rather than white.
-type Paint = { light: Color3, dark: Color3, ink: boolean, shape: string }
+-- The one place with raw colours: the game needs six that Theme does not have, the
+-- same in both themes. The "Colour-blind symbols" setting adds a shape to each,
+-- so colour is never the only clue. `ink` marks a shape drawn dark rather than white.
+type Paint = { colour: Color3, ink: boolean, shape: string }
 local PALETTE: { Paint } = {
-	{ light = Color3.fromHex("F5CE2E"), dark = Color3.fromHex("DDB828"), ink = true, shape = "disc" },
-	{ light = Color3.fromHex("E8711C"), dark = Color3.fromHex("CF6517"), ink = true, shape = "diamond" },
-	{ light = Color3.fromHex("1F8A62"), dark = Color3.fromHex("1D7A58"), ink = false, shape = "square" },
-	{ light = Color3.fromHex("7FCDEE"), dark = Color3.fromHex("66B5D8"), ink = true, shape = "ring" },
-	{ light = Color3.fromHex("6A46A8"), dark = Color3.fromHex("7453B5"), ink = false, shape = "plus" },
-	{ light = Color3.fromHex("EE8DBD"), dark = Color3.fromHex("D4759F"), ink = true, shape = "bars" },
+	{ colour = Color3.fromHex("FF2D46"), ink = false, shape = "disc" },
+	{ colour = Color3.fromHex("FF8A00"), ink = true, shape = "diamond" },
+	{ colour = Color3.fromHex("FFE000"), ink = true, shape = "square" },
+	{ colour = Color3.fromHex("1FCB3C"), ink = true, shape = "ring" },
+	{ colour = Color3.fromHex("1FC4FF"), ink = true, shape = "plus" },
+	{ colour = Color3.fromHex("A23BFF"), ink = false, shape = "bars" },
 }
 local DARK_INK, PALE_INK = Color3.fromHex("14171C"), Color3.fromHex("FFFFFF")
+local TRAY = Color3.fromHex("160E36")
+local MINE, THEIRS = Color3.fromHex("1F6FFF"), Color3.fromHex("FF6A5C")
 
 local KEYS = {
 	Enum.KeyCode.One,
@@ -38,16 +38,14 @@ local KEYS = {
 }
 
 local W, H, CELLS = Rules.WIDTH, Rules.HEIGHT, Rules.CELLS
-local BAR, BUTTONS, GAP = 22, 64, 10
+local BUTTON, GAP, EDGE = 52, 8, 6
+-- The buttons may use this much under the area before the board gives way. A wide
+-- screen leaves less.
+local ROOM_BELOW, ROOM_WIDE = 44, 16
 
 local View = {}
 
 type Tile = { frame: Frame, shape: Frame, marks: { GuiObject }, strokes: { UIStroke }, paint: number }
-
-local function paint(index: number): Color3
-	local entry = PALETTE[index]
-	return if Theme.name == "dark" then entry.dark else entry.light
-end
 
 -- A small mark made of frames, filling `holder`.
 local function shape(holder: Frame): ({ GuiObject }, { UIStroke })
@@ -111,6 +109,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local owner: { number } = table.clone(state.owner)
 	local colour: { number } = table.clone(state.colour)
 	local cellSize = 40
+	local symbols = ctx.colourBlind == true
 
 	-- Seat 2 sees the board turned half way round.
 	local function spot(cell: number): (number, number)
@@ -120,52 +119,21 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	local root = maid:add(Kit.group({ Name = "Filler", Parent = ctx.parent }))
 
-	-- Who holds how much of the board, with the half way line to beat.
-	local bar = Kit.new("Frame", {
-		Name = "Share",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Corner = 6,
-		ClipsDescendants = true,
-		Theme = { BackgroundColor3 = "well" },
-		Parent = root,
-	})
-	local fills: { Frame } = {}
-	local shares: { TextLabel } = {}
-	for i, token in { "you", "opp" } do
-		fills[i] = Kit.new("Frame", {
-			AnchorPoint = Vector2.new(i - 1, 0),
-			Position = UDim2.fromScale(i - 1, 0),
-			Size = UDim2.fromScale(0, 1),
-			Theme = { BackgroundColor3 = token },
-			Parent = bar,
-		})
-		shares[i] = Kit.text(if i == 1 then "You" else "Them", 13, {
-			AnchorPoint = Vector2.new(i - 1, 0),
-			Position = UDim2.new(i - 1, if i == 1 then 8 else -8, 0, 0),
-			Size = UDim2.new(0.3, 0, 1, 0),
-			TextXAlignment = if i == 1 then Enum.TextXAlignment.Left else Enum.TextXAlignment.Right,
-			FontFace = Theme.Bold,
-			ZIndex = 2,
-			Theme = { TextColor3 = "onColor" },
-			Parent = bar,
-		})
-	end
-	Kit.new("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(0.5, 0),
-		Size = UDim2.new(0, 2, 1, 0),
-		ZIndex = 3,
-		Theme = { BackgroundColor3 = "text" },
-		Parent = bar,
-	})
-
 	local board = Kit.new("Frame", {
 		Name = "Board",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Theme = { BackgroundColor3 = "well" },
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Corner = 20,
+		BackgroundColor3 = TRAY,
 		Parent = root,
 	})
-	local outlines = Kit.group({ Name = "Outlines", ZIndex = 4, Parent = board })
+	-- The tiles, a little in from the board's edge.
+	local field = Kit.group({
+		Name = "Field",
+		Position = UDim2.fromOffset(EDGE, EDGE),
+		Size = UDim2.new(1, -2 * EDGE, 1, -2 * EDGE),
+		Parent = board,
+	})
+	local outlines = Kit.group({ Name = "Outlines", ZIndex = 4, Parent = field })
 	local tiles: { Tile } = {}
 	for cell = 1, CELLS do
 		local x, y = spot(cell)
@@ -173,7 +141,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Name = "Tile" .. cell,
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.fromScale((x + 0.5) / W, (y + 0.5) / H),
-			Parent = board,
+			Parent = field,
 		}, { Kit.new("UICorner", { CornerRadius = UDim.new(0, 0) }) })
 		local holder = Kit.group({
 			AnchorPoint = Vector2.new(0.5, 0.5),
@@ -190,7 +158,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local tile = tiles[cell]
 		local held = owner[cell] ~= 0
 		local index = cells[cell]
-		if tile.paint ~= index then
+		if symbols and tile.paint ~= index then
 			tile.paint = index
 			tile.shape:ClearAllChildren()
 			tile.shape:SetAttribute("Shape", PALETTE[index].shape)
@@ -198,15 +166,14 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		tile.frame.Size = if held then UDim2.fromScale(1 / W, 1 / H) else UDim2.new(1 / W, -4, 1 / H, -4)
 		local corner = tile.frame:FindFirstChildOfClass("UICorner") :: UICorner
-		corner.CornerRadius = UDim.new(0, if held then 0 else 6)
+		corner.CornerRadius = UDim.new(0, if held then 0 else math.floor(cellSize * 0.18))
 		tint(tile.marks, tile.strokes, index, if held then 0.55 else 0.15)
 	end
 
 	-- A side of a held tile gets a line when the tile beyond it is not the same player's.
 	local function outline()
 		outlines:ClearAllChildren()
-		local thick = math.max(4, math.floor(cellSize * 0.11))
-		local seam = math.max(1, math.floor(thick * 0.35))
+		local thick = math.max(6, math.floor(cellSize * 0.2))
 		for cell = 1, CELLS do
 			local seat = owner[cell]
 			if seat == 0 then
@@ -223,83 +190,48 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 					end
 				end
 				local flat = dy ~= 0
-				-- Where the line runs, and how far in from the tile's edge it starts.
-				local ex, ey = (x + 0.5 + dx / 2) / W, (y + 0.5 + dy / 2) / H
-				local function line(
-					inset: number,
-					width: number,
-					token: Theme.Token,
-					from: number,
-					length: number
-				)
-					local along = from + length / 2 - 0.5
+				local at = UDim2.fromScale((x + 0.5 + dx / 2) / W, (y + 0.5 + dy / 2) / H)
+				local function line(width: number, colour: Color3, length: number, zindex: number)
 					Kit.new("Frame", {
 						AnchorPoint = Vector2.new(0.5, 0.5),
-						Position = UDim2.new(
-							ex + (if flat then along / W else 0),
-							-dx * (inset + width / 2),
-							ey + (if flat then 0 else along / H),
-							-dy * (inset + width / 2)
-						),
+						Position = at,
 						Size = if flat
-							then UDim2.new(length / W, 0, 0, width)
-							else UDim2.new(0, width, length / H, 0),
-						ZIndex = if token == "card" then 4 else 5,
-						Theme = { BackgroundColor3 = token },
+							then UDim2.new(length / W, width, 0, width)
+							else UDim2.new(0, width, length / H, width),
+						Corner = 1,
+						ZIndex = zindex,
+						BackgroundColor3 = colour,
 						Parent = outlines,
 					})
 				end
-				-- The pale seam keeps the line readable on a tile of a similar colour.
-				line(thick, seam, "card", 0, 1)
-				if seat == me then
-					line(0, thick, "you", 0, 1)
-				else
-					line(0, thick, "card", 0, 1)
-					line(0, thick, "opp", 0.06, 0.36)
-					line(0, thick, "opp", 0.58, 0.36)
-				end
-			end
-		end
-	end
-
-	local function share(animate: boolean)
-		local n = { Rules.count(owner, me), Rules.count(owner, 3 - me) }
-		for i, fill in fills do
-			-- Never so thin, or so wide, that a name is left without its colour.
-			local goal = UDim2.fromScale(math.clamp(n[i] / CELLS, 0.15, 0.85), 1)
-			if animate then
-				Motion.to(fill, 0.3, { Size = goal })
-			else
-				fill.Size = goal
+				line(thick, PALE_INK, 1, 4)
+				-- With symbols on, theirs is dashed as well as a different colour.
+				local colour = if seat == me then MINE else THEIRS
+				line(thick // 2, colour, if symbols and seat ~= me then 0.5 else 1, 5)
 			end
 		end
 	end
 
 	-- Buttons.
 	local row = Kit.group({ Name = "Colours", AnchorPoint = Vector2.new(0.5, 0), Parent = root })
-	type Choice = { button: TextButton, stroke: UIStroke, marks: { GuiObject }, strokes: { UIStroke } }
+	type Choice = { button: TextButton, marks: { GuiObject }, strokes: { UIStroke } }
 	local choices: { Choice } = {}
 	local choose: (number) -> ()
+	local slots: { Frame } = {}
 	for i = 1, Rules.COLOURS do
-		local slot = Kit.group({
-			Position = UDim2.fromScale((i - 1) / Rules.COLOURS, 0),
-			Size = UDim2.fromScale(1 / Rules.COLOURS, 1),
-			Parent = row,
-		})
+		local slot = Kit.group({ Parent = row })
+		slots[i] = slot
 		local button = Kit.new("TextButton", {
 			Name = "Colour" .. i,
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.fromScale(0.5, 0.5),
-			Corner = 14,
+			Size = UDim2.new(1, -4, 1, -4),
+			Corner = 16,
+			BackgroundColor3 = PALETTE[i].colour,
 			Parent = slot,
 		})
 		Motion.press(button)
-		local stroke = Kit.new("UIStroke", {
-			Thickness = 3,
-			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-			Enabled = false,
-			Parent = button,
-		})
+		Kit.outline(button)
 		local holder = Kit.group({
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.fromScale(0.5, 0.5),
@@ -307,40 +239,35 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Parent = button,
 		}, { Kit.square() })
 		holder:SetAttribute("Shape", PALETTE[i].shape)
-		local marks, strokes = shape(holder)
-		choices[i] = { button = button, stroke = stroke, marks = marks, strokes = strokes }
+		local marks: { GuiObject }, strokes: { UIStroke } = {}, {}
+		if symbols then
+			marks, strokes = shape(holder)
+		end
+		choices[i] = { button = button, marks = marks, strokes = strokes }
 		button.Activated:Connect(function()
 			choose(i)
 		end)
 	end
 
-	-- The two colours in use are shrunk and ringed in their owner's colour.
+	-- The two colours in use are faded out.
 	local function buttons()
 		for i, choice in choices do
-			local used = if colour[me] == i then "you" elseif colour[3 - me] == i then "opp" else nil
-			local button = choice.button
-			button.Active = used == nil
-			button.Size = if used then UDim2.new(1, -18, 0.6, 0) else UDim2.new(1, -6, 1, -4)
-			button.BackgroundColor3 = paint(i)
-			local faded = if used then 0.6 elseif mine then 0 else 0.35
-			button.BackgroundTransparency = faded
+			local used = colour[me] == i or colour[3 - me] == i
+			local faded = if used then 0.75 elseif mine then 0 else 0.35
+			choice.button.Active = not used
+			choice.button.BackgroundTransparency = faded
 			tint(choice.marks, choice.strokes, i, faded)
-			choice.stroke.Enabled = used ~= nil
-			if used then
-				Theme.bind(choice.stroke, { Color = used })
-			end
 		end
 	end
 
 	local function redraw()
 		for cell = 1, CELLS do
 			tiles[cell].paint = 0
-			tiles[cell].frame.BackgroundColor3 = paint(cells[cell])
+			tiles[cell].frame.BackgroundColor3 = PALETTE[cells[cell]].colour
 			tiles[cell].frame.BackgroundTransparency = 0
 			dress(cell)
 		end
 		outline()
-		share(false)
 		buttons()
 	end
 
@@ -370,7 +297,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			TextXAlignment = Enum.TextXAlignment.Center,
 			ZIndex = 8,
 			Theme = { TextColor3 = "onColor", BackgroundColor3 = if seat == me then "you" else "opp" },
-			Parent = board,
+			Parent = field,
 		})
 		Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = label })
 		Motion.pop(label, 0.4)
@@ -409,7 +336,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			task.delay(if Motion.reduced() then 0 else after, function()
 				if tile.frame.Parent then
 					dress(cell)
-					Motion.to(tile.frame, 0.18, { BackgroundColor3 = paint(cells[cell]) })
+					Motion.to(tile.frame, 0.18, { BackgroundColor3 = PALETTE[cells[cell]].colour })
 					Motion.pop(tile.frame, 0.82, 0.22)
 				end
 			end)
@@ -417,7 +344,6 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		Sound.play(if #gained > 0 then "place" else "tap")
 		Motion.wait(far * step + 0.2)
 		outline()
-		share(true)
 		floating(gained, seat)
 	end
 
@@ -448,20 +374,47 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 	end
 
+	-- The board stays in the middle of the area. The colours go under it, or in two
+	-- columns at its right when that leaves the board larger.
 	local function layout()
 		local size = root.AbsoluteSize
 		if size.X <= 0 then
 			return
 		end
-		cellSize = math.floor(math.min(size.X / W, (size.Y - BAR - GAP * 2 - BUTTONS) / H))
-		local width = cellSize * W
-		local top = math.max(0, (size.Y - (BAR + GAP * 2 + cellSize * H + BUTTONS)) // 2)
-		bar.Position = UDim2.new(0.5, 0, 0, top)
-		bar.Size = UDim2.fromOffset(width, BAR)
-		board.Position = UDim2.new(0.5, 0, 0, top + BAR + GAP)
-		board.Size = UDim2.fromOffset(width, cellSize * H)
-		row.Position = UDim2.new(0.5, 0, 0, top + BAR + GAP * 2 + cellSize * H)
-		row.Size = UDim2.fromOffset(math.max(width, math.min(size.X, 360)), BUTTONS)
+		local columns = 2 * BUTTON + GAP + 16
+		local room = if size.X > size.Y then ROOM_WIDE else ROOM_BELOW
+		local below =
+			math.floor(math.min((size.X - 2 * EDGE) / W, (size.Y - 2 * (BUTTON + GAP - room) - 2 * EDGE) / H))
+		local beside = math.floor(math.min((size.X - 2 * columns - 2 * EDGE) / W, (size.Y - 2 * EDGE) / H))
+		local right = beside > below
+		cellSize = if right then beside else below
+		local width, height = cellSize * W + 2 * EDGE, cellSize * H + 2 * EDGE
+		board.Position = UDim2.fromScale(0.5, 0.5)
+		board.Size = UDim2.fromOffset(width, height)
+		if right then
+			row.AnchorPoint = Vector2.new(0, 0.5)
+			row.Position = UDim2.new(0.5, width // 2 + 16, 0.5, 0)
+			row.Size = UDim2.fromOffset(2 * BUTTON + GAP, 3 * BUTTON + 2 * GAP)
+		else
+			row.AnchorPoint = Vector2.new(0.5, 0)
+			row.Position = UDim2.new(0.5, 0, 0, (size.Y + height) // 2 + GAP)
+			row.Size = UDim2.fromOffset(math.max(width, math.min(size.X, 360)), BUTTON)
+		end
+		for i, slot in slots do
+			if right then
+				slot.Position = UDim2.fromOffset((i - 1) % 2 * (BUTTON + GAP), (i - 1) // 2 * (BUTTON + GAP))
+				slot.Size = UDim2.fromOffset(BUTTON, BUTTON)
+			else
+				slot.Position = UDim2.fromScale((i - 1) / Rules.COLOURS, 0)
+				slot.Size = UDim2.fromScale(1 / Rules.COLOURS, 1)
+			end
+		end
+		for cell = 1, CELLS do
+			if tiles[cell].paint ~= 0 or cells[cell] ~= 0 then
+				local corner = tiles[cell].frame:FindFirstChildOfClass("UICorner") :: UICorner
+				corner.CornerRadius = UDim.new(0, if owner[cell] ~= 0 then 0 else math.floor(cellSize * 0.18))
+			end
+		end
 		outline()
 	end
 	maid:add(root:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout))
@@ -470,15 +423,6 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	if state.done then
 		finish()
 	end
-
-	-- The tile colours are not Theme tokens, so follow the theme by hand.
-	local themed = Theme.name
-	maid:add(RunService.Heartbeat:Connect(function()
-		if Theme.name ~= themed then
-			themed = Theme.name
-			redraw()
-		end
-	end))
 
 	Keys.bind(maid, KEYS, function(code)
 		choose(table.find(KEYS, code) :: number)
@@ -518,4 +462,4 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	}
 end
 
-return View
+return require(script.Parent.RoundRestart)(View)

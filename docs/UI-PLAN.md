@@ -106,6 +106,8 @@ Chosen on the game page and in the lobby. Quick Match always uses the usual numb
 
 **Filler.** Plain tiles with no symbols, in brighter colours: red, orange, yellow, green, sky blue, purple. A "Colour-blind symbols" switch in Settings brings the symbols back for people who need them.
 
+**Sea Battle.** Ships can't touch each other, not even at a corner. When a ship sinks, smoke marks every square around it as empty, so nobody wastes a shot there.
+
 **Cup Pong, 8 Ball Pool, Mini Golf.** One agent, working alone, redraws all three to look realistic.
 - The cups look square because Roblox cannot stretch a rounded box into a true oval. Drawn pictures fix that.
 - Cups: round rims, plastic shine, soft shadow, wood table. "Reracking..." while cups move.

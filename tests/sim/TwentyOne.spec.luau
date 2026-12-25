@@ -1,5 +1,19 @@
 --!nocheck
 -- 21 Race inside the real app against the CPU, played with real taps and keys.
+-- How to Play opens on a first game; MatchFrame.spec covers it.
+local function seenHowTo(c)
+	c:run(function()
+		local Store = c:require(c.ctx.playerScripts.Client.Core.Store)
+		local settings = table.clone(Store.get("settings"))
+		settings.howToSeen = setmetatable({}, {
+			__index = function()
+				return true
+			end,
+		})
+		Store.set("settings", settings)
+	end)
+end
+
 return function(t)
 	local SCREENS = {
 		{ "phone", Vector2.new(390, 844) },
@@ -13,6 +27,7 @@ return function(t)
 		local server = world:startServer()
 		local c = server:join({ UserId = 1, Name = "Robin", viewport = viewport })
 		world:advance(3)
+		seenHowTo(c)
 		local Theme = c:require(c.ctx.playerScripts.Client.Ui.Theme)
 		c:run(Theme.set, theme)
 		for _, s in c:findAll({ ClassName = "ScrollingFrame" }) do
@@ -20,13 +35,18 @@ return function(t)
 		end
 		world:advance(0.2)
 		local card = c:find({ Name = "TwentyOne", ClassName = "TextButton" })
+		-- The home screen scrolls down, and its rows sideways.
 		local scroll = card.Parent
-		while scroll.ClassName ~= "ScrollingFrame" do
+		while scroll do
+			if scroll:IsA("ScrollingFrame") then
+				local at = card.AbsolutePosition - scroll.AbsolutePosition
+				local past = at + card.AbsoluteSize - scroll.AbsoluteSize
+				local by = Vector2.new(math.max(0, past.X + 8), math.max(0, past.Y + 80))
+				scroll.CanvasPosition += by
+				world:advance(0.2)
+			end
 			scroll = scroll.Parent
 		end
-		local offset = card.AbsolutePosition.Y - scroll.AbsolutePosition.Y
-		scroll.CanvasPosition = Vector2.new(0, math.max(0, scroll.CanvasPosition.Y + offset - 120))
-		world:advance(0.2)
 		c:tap(card)
 		world:advance(0.8)
 		c:tap(c:find({ Name = "Medium", ClassName = "TextButton" }) or c:find({ Text = "Medium" }))

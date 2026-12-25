@@ -5,6 +5,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Games = require(script.Parent.Games)
 local Net = require(script.Parent.Net)
+local Popularity = require(script.Parent.Popularity)
 local Profiles = require(script.Parent.Profiles)
 local Records = require(script.Parent.Records)
 local Catalog = require(ReplicatedStorage.Shared.Catalog)
@@ -14,10 +15,14 @@ local COUNTDOWN = 3
 local ALLOWANCE = 0.3 -- a move made just in time may still be on its way
 local HOLD = 30
 local STEP = 0.2
+local CAP = 30 * 60 -- no game with its own clock runs longer
 
 export type Match = {
 	id: string,
 	gameId: string,
+	rounds: number?, -- nil = the usual number
+	limit: number?, -- rules.clock as last sent
+	expired: number, -- the last clock reading that has been finished
 	rules: Types.Rules,
 	state: any,
 	players: { Types.PlayerInfo }, -- index = seat
@@ -64,9 +69,14 @@ local function push(match: Match, seat: number, kind: string, payload: any)
 	end
 end
 
+-- When a race game's running clock runs out, in match seconds.
+local function limitOf(rules: Types.Rules, state: any): number
+	return if rules.clock then rules.clock(state) else rules.duration :: number
+end
+
 local function deadline(match: Match): number?
 	if match.rules.duration then
-		return match.startedAt + match.rules.duration
+		return match.startedAt + limitOf(match.rules, match.state)
 	end
 	return match.deadline
 end
@@ -109,7 +119,7 @@ end
 local function values(match: Match, result: Types.Result): { number }?
 	local info = Catalog.byId[match.gameId]
 	local way = info and info.best
-	if not way then
+	if not way or match.rounds then -- bests only count at the usual length
 		return nil
 	end
 	local out: { number } = {}
@@ -190,8 +200,20 @@ local function checkResult(match: Match)
 end
 
 local function broadcast(match: Match, events: { Types.Event }, acted: boolean)
+	-- A game says so with an event {kind = "perfect21", seat = n}.
+	for _, event in events do
+		local scorer = event.kind == "perfect21" and event.seat and match.players[event.seat]
+		if scorer then
+			Records.perfect21(scorer.userId)
+		end
+	end
 	local turn = match.rules.turn(match.state)
 	local changed = turn ~= match.turn
+	if match.rules.clock then
+		local limit = match.rules.clock(match.state)
+		changed = changed or limit ~= match.limit
+		match.limit = limit
+	end
 	if not acted and not changed and #events == 0 then
 		return
 	end
@@ -233,6 +255,28 @@ local function step(match: Match)
 		end
 	end
 
+	if rules.duration and rules.clock then
+		if now >= CAP then
+			if rules.finish then
+				broadcast(match, rules.finish(match.state, now), true)
+				checkResult(match)
+			end
+			finish(match, { winner = 0, reason = "time" })
+			return
+		end
+		-- Several clocks may have run out since the last step. Each is finished once,
+		-- and only a clock that has moved on is looked at again.
+		while not match.done and rules.finish do
+			local limit = rules.clock(match.state)
+			if not (limit > match.expired and now >= limit + ALLOWANCE) then
+				break
+			end
+			match.expired = limit
+			broadcast(match, rules.finish(match.state, limit), true)
+			checkResult(match)
+		end
+		return
+	end
 	if rules.duration then
 		if now >= rules.duration + ALLOWANCE and rules.finish then
 			-- Always sent: the final view reveals what was hidden during play.
@@ -292,16 +336,21 @@ function Matches.start(
 	gameId: string,
 	players: { Types.PlayerInfo },
 	first: number,
-	onEnd: (result: Types.Result) -> ()
+	onEnd: (result: Types.Result) -> (),
+	rounds: number?
 ): Match
 	local rules = assert(Games.rules(gameId), "game unavailable")
-	local state = rules.new(seeds:NextInteger(1, 2 ^ 31 - 1), first)
+	local state =
+		rules.new(seeds:NextInteger(1, 2 ^ 31 - 1), first, if rounds then { rounds = rounds } else nil)
 	local startedAt = serverNow() + COUNTDOWN
 	local turn = rules.turn(state)
 	matchCount += 1
 	local match: Match = {
 		id = `{matchCount}-{seeds:NextInteger(100000, 999999)}`,
 		gameId = gameId,
+		rounds = rounds,
+		limit = if rules.clock then rules.clock(state) else nil,
+		expired = -math.huge,
 		rules = rules,
 		state = state,
 		players = players,
@@ -321,6 +370,7 @@ function Matches.start(
 		Profiles.hold(player.userId)
 	end
 	Records.prefetch(players[1].userId, players[2].userId)
+	Popularity.started(gameId)
 	loop()
 	return match
 end
@@ -347,10 +397,11 @@ function Matches.act(userId: number, matchId: string, action: unknown)
 	local open = now >= 0 and (match.turn == 0 or match.turn == seat)
 	if rules.duration then
 		-- Count a move sent just before time ran out as made in time.
-		if now >= rules.duration + ALLOWANCE then
+		local read, limit = pcall(limitOf, rules, match.state)
+		if not read or now >= limit + ALLOWANCE then
 			open = false
 		else
-			now = math.min(now, rules.duration - 0.001)
+			now = math.min(now, limit - 0.001)
 		end
 	end
 

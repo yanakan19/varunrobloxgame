@@ -1,0 +1,81 @@
+--!strict
+-- The game icons as pictures. Each sheet is docs/art/icons/<name>.png, 4 x 4 cells
+-- of 256 px. Upload it and put its "rbxassetid://..." here; until then the icons
+-- are drawn from frames.
+local Images = {}
+
+Images.sheets = {
+	["games-1"] = "",
+	["games-2"] = "",
+	["play-cup"] = "",
+	["play-golf"] = "",
+	["play-pool"] = "",
+	["flairs-1"] = "",
+}
+
+Images.cell = 256
+
+export type Place = { sheet: string, cell: number }
+
+-- Cells count from 1, left to right, then down.
+Images.map = {
+	Chess = { sheet = "games-1", cell = 1 },
+	CupPong = { sheet = "games-1", cell = 2 },
+	Pool = { sheet = "games-1", cell = 3 },
+	FourInARow = { sheet = "games-1", cell = 4 },
+	StackUp = { sheet = "games-1", cell = 5 },
+	MiniGolf = { sheet = "games-1", cell = 6 },
+	WordHunt = { sheet = "games-1", cell = 7 },
+	TicTacToe = { sheet = "games-1", cell = 8 },
+	SeaBattle = { sheet = "games-1", cell = 9 },
+	MathBattle = { sheet = "games-1", cell = 10 },
+	FiveInARow = { sheet = "games-1", cell = 11 },
+	TwentyOne = { sheet = "games-1", cell = 12 },
+	DotsAndBoxes = { sheet = "games-1", cell = 13 },
+	Flags = { sheet = "games-1", cell = 14 },
+	Filler = { sheet = "games-1", cell = 15 },
+	WordGuess = { sheet = "games-1", cell = 16 },
+	Anagrams = { sheet = "games-2", cell = 1 },
+	-- Plain white interface icons, tinted with ImageColor3.
+	["ui:play"] = { sheet = "games-2", cell = 5 },
+	["ui:social"] = { sheet = "games-2", cell = 6 },
+	["ui:profile"] = { sheet = "games-2", cell = 7 },
+	["ui:settings"] = { sheet = "games-2", cell = 8 },
+	["ui:back"] = { sheet = "games-2", cell = 9 },
+	["ui:close"] = { sheet = "games-2", cell = 10 },
+	["ui:star"] = { sheet = "games-2", cell = 11 },
+	["ui:starOutline"] = { sheet = "games-2", cell = 12 },
+	["ui:arrowLeft"] = { sheet = "games-2", cell = 13 },
+	["ui:arrowRight"] = { sheet = "games-2", cell = 14 },
+	["ui:check"] = { sheet = "games-2", cell = 15 },
+	["ui:search"] = { sheet = "games-2", cell = 16 },
+	-- Flairs, by their id in shared/Flairs. Game fans use the game's own icon.
+	["flair:bronze"] = { sheet = "flairs-1", cell = 1 },
+	["flair:silver"] = { sheet = "flairs-1", cell = 2 },
+	["flair:gold"] = { sheet = "flairs-1", cell = 3 },
+	["flair:platinum"] = { sheet = "flairs-1", cell = 4 },
+	["flair:diamond"] = { sheet = "flairs-1", cell = 5 },
+	["flair:ruby"] = { sheet = "flairs-1", cell = 6 },
+	["flair:legend"] = { sheet = "flairs-1", cell = 7 },
+	["flair:hotStreak"] = { sheet = "flairs-1", cell = 8 },
+	["flair:champion"] = { sheet = "flairs-1", cell = 9 },
+	["flair:explorer"] = { sheet = "flairs-1", cell = 10 },
+	["flair:cpuCrusher"] = { sheet = "flairs-1", cell = 11 },
+	["flair:cardAce"] = { sheet = "flairs-1", cell = 12 },
+	["flair:founder"] = { sheet = "flairs-1", cell = 13 },
+	["flair:supporter"] = { sheet = "flairs-1", cell = 14 },
+} :: { [string]: Place }
+
+-- The picture for `name`, or nil while its sheet has no asset id.
+function Images.icon(name: string): (string?, Vector2, Vector2)
+	local size = Vector2.new(Images.cell, Images.cell)
+	local place = Images.map[name]
+	local id = place and (Images.sheets :: { [string]: string })[place.sheet]
+	if not place or not id or id == "" then
+		return nil, Vector2.zero, size
+	end
+	local at = place.cell - 1
+	return id, Vector2.new(at % 4, at // 4) * Images.cell, size
+end
+
+return Images

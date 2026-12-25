@@ -5,8 +5,11 @@ local DataStoreService = game:GetService("DataStoreService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Cloud = require(script.Parent.Cloud)
+local Games = require(script.Parent.Games)
+local Leaderboards = require(script.Parent.Leaderboards)
 local Profiles = require(script.Parent.Profiles)
 local Catalog = require(ReplicatedStorage.Shared.Catalog)
+local Flairs = require(ReplicatedStorage.Shared.Flairs)
 local Types = require(ReplicatedStorage.Shared.Types)
 local Xp = require(ReplicatedStorage.Shared.Xp)
 
@@ -30,6 +33,25 @@ local Records = {}
 
 local HISTORY = 50
 local VERSUS_CACHE = 30
+local BACKUP_DAYS = 7
+-- What a reset clears, and a restore puts back.
+local PROGRESS = {
+	"xp",
+	"played",
+	"total",
+	"games",
+	"cpu",
+	"history",
+	"marks",
+	"earned",
+	"flairs",
+	"peopleXp",
+	"run",
+	"bestRun",
+	"perfect21",
+	"boards",
+	"generation",
+}
 
 local headStore: DataStore? = nil
 local cache: { [string]: { value: Types.HeadToHead, at: number } } = {}
@@ -58,8 +80,25 @@ local function count(target: Types.Tally, outcome: string)
 	end
 end
 
+-- Last known, for someone who moves servers with a match unfinished.
+local generations: { [number]: number } = {}
+
+local function generation(userId: number): number
+	local data = Profiles.data(userId)
+	if data then
+		generations[userId] = data.generation
+	end
+	return generations[userId] or 0
+end
+
+-- A reset starts a new record with everyone, without touching the old one.
 local function key(a: number, b: number): string
-	return `{math.min(a, b)}_{math.max(a, b)}`
+	local low, high = math.min(a, b), math.max(a, b)
+	local first, second = generation(low), generation(high)
+	if first == 0 and second == 0 then
+		return `{low}_{high}`
+	end
+	return `{low}_{high}_{first}_{second}`
 end
 
 local function blank(): Types.HeadToHead
@@ -141,6 +180,7 @@ end
 
 -- The head-to-head as `asker` sees it. nil if it cannot be read.
 function Records.versus(asker: number, other: number): Types.HeadToHead?
+	generations[other] = Profiles.generation(other)
 	local head = read(key(asker, other))
 	return head and clone(head, asker > other)
 end
@@ -261,8 +301,43 @@ local function advance(run: number, outcome: string): number
 	return if outcome == "win" then run + 1 elseif outcome == "loss" then 0 else run
 end
 
+-- Flairs stay unlocked once earned.
+local function earn(data: Profiles.Data)
+	for id, state in Flairs.status(data, Games.ids()) do
+		if state.unlocked then
+			data.earned[id] = true
+		end
+	end
+end
+
+Records.earn = earn
+
+-- Today's and this week's leaderboard values, after a match against a person.
+local function boards(data: Profiles.Data, gameId: string, won: boolean, value: number?, gained: number)
+	local periods = data.boards
+	local day, week = Leaderboards.day(), Leaderboards.week()
+	if periods.day ~= day then
+		periods.day, periods.today = day, {}
+	end
+	if periods.week ~= week then
+		periods.week, periods.thisWeek = week, {}
+	end
+	local info = Catalog.byId[gameId]
+	local way = info and info.best
+	for _, values in { periods.today, periods.thisWeek } do
+		if gained > 0 then
+			values.xp = (values.xp or 0) + gained
+		end
+		if way then
+			values[gameId] = pick(way, values[gameId], value)
+		elseif won then
+			values[gameId] = (values[gameId] or 0) + 1
+		end
+	end
+end
+
 -- One player's side of a match. Also used for results delivered by message.
-local function apply(data: Profiles.Data, match: any): (number, Types.Best?)
+local function apply(data: Profiles.Data, match: any, userId: number): (number, Types.Best?)
 	local day = daily(data)
 	local outcome: string = match.outcome
 
@@ -311,6 +386,12 @@ local function apply(data: Profiles.Data, match: any): (number, Types.Best?)
 		end
 	end
 	data.xp += gained
+	data.peopleXp += gained
+	data.run = advance(data.run, outcome)
+	data.bestRun = math.max(data.bestRun, data.run)
+	boards(data, match.game, outcome == "win", match.value, gained)
+	earn(data)
+	Leaderboards.update(userId, data, { "xp", match.game })
 	return gained, best
 end
 
@@ -358,7 +439,7 @@ function Records.record(summary: Summary): { Outcome }
 		local best: Types.Best? = nil
 		local data = Profiles.data(player.userId)
 		if data and Profiles.loaded(player.userId) then
-			gained, best = apply(data, match)
+			gained, best = apply(data, match, player.userId)
 		else
 			-- Moved servers with the match unfinished: their new session applies it.
 			-- (Data that never loaded has no session to receive this either.)
@@ -434,7 +515,9 @@ function Records.cpu(
 		found.run = advance(run, outcome)
 		best = streak(found, found.run :: number, found.all)
 	end
-	return small(data), best
+	local xp = small(data)
+	earn(data)
+	return xp, best
 end
 
 -- Practice on a game played alone. Reported by the client, so it is only ever shown
@@ -445,7 +528,89 @@ function Records.practice(userId: number, gameId: string, value: number?): (Type
 		return gain(nil, 0), nil
 	end
 	local best = scored(data, gameId, gameId .. "/practice", value)
-	return small(data), best
+	local xp = small(data)
+	earn(data)
+	return xp, best
+end
+
+-- For the Card Ace flair: a Perfect 21 in a match between people.
+function Records.perfect21(userId: number)
+	local data = Profiles.data(userId)
+	if data and Profiles.loaded(userId) then
+		data.perfect21 += 1
+		earn(data)
+	end
+end
+
+-- Starting again --------------------------------------------------------------
+-- No client can reach these yet: the shop will call them.
+
+local function copy(value: any): any
+	if type(value) ~= "table" then
+		return value
+	end
+	local result = {}
+	for name, child in value do
+		result[name] = copy(child)
+	end
+	return result
+end
+
+local function ready(userId: number): Profiles.Data?
+	local data = Profiles.data(userId)
+	if not data or not Profiles.loaded(userId) or Profiles.held(userId) then
+		return nil
+	end
+	return data
+end
+
+-- Favourites, settings, purchases and when they first played are kept. false if
+-- their data is not loaded or a match is unfinished.
+function Records.reset(userId: number): boolean
+	local data = ready(userId)
+	if not data then
+		return false
+	end
+	local saved: any = {}
+	for _, name in PROGRESS do
+		saved[name] = copy((data :: any)[name])
+	end
+	Leaderboards.remove(userId, data)
+	data.backup = { expires = os.time() + BACKUP_DAYS * 86400, saved = saved }
+	data.resets += 1
+	data.generation = data.resets
+	data.xp, data.played, data.peopleXp = 0, 0, 0
+	data.run, data.bestRun, data.perfect21 = 0, 0, 0
+	data.total = tally()
+	data.games, data.cpu, data.history, data.marks, data.earned = {}, {}, {}, {}, {}
+	data.boards = { day = 0, week = 0, today = {}, thisWeek = {} }
+	local status = Flairs.status(data, Games.ids())
+	local kept = {}
+	for _, id in data.flairs do
+		if status[id] and status[id].unlocked then
+			table.insert(kept, id)
+		end
+	end
+	data.flairs = kept
+	Leaderboards.summary(userId, data)
+	return true
+end
+
+-- Puts back what the last reset cleared, once, within a week. Anything done since
+-- the reset is replaced. The day's XP limits are not.
+function Records.restore(userId: number): boolean
+	local data = ready(userId)
+	local backup = data and data.backup
+	if not data or not backup or os.time() >= backup.expires then
+		return false
+	end
+	Leaderboards.remove(userId, data)
+	for _, name in PROGRESS do
+		(data :: any)[name] = copy(backup.saved[name])
+	end
+	data.backup = nil
+	Leaderboards.publish(userId, data)
+	return true
 end
 
 function Records.flush(seconds: number)
@@ -455,8 +620,8 @@ function Records.flush(seconds: number)
 	end
 end
 
-Profiles.onMessage(function(data, match)
-	apply(data, match)
+Profiles.onMessage(function(data, match, userId)
+	apply(data, match, userId)
 end)
 
 return Records

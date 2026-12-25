@@ -108,9 +108,17 @@ function t.serialisable(value: any, path: string?)
 end
 
 -- Plays CPU against CPU to the end. Returns the result and match seconds.
-function t.playout(rules: any, cpu: any, levels: { string }, seed: number, maxSteps: number?): (any, number)
+function t.playout(
+	rules: any,
+	cpu: any,
+	levels: { string },
+	seed: number,
+	maxSteps: number?,
+	options: any,
+	watch: ((any, number) -> ())?
+): (any, number)
 	local rng = Rng.new(seed)
-	local state = rules.new(seed, 1 + seed % 2)
+	local state = rules.new(seed, 1 + seed % 2, options)
 	local now = 0
 	local wake = { 0, 0 }
 	local queued: { any } = { false, false }
@@ -138,13 +146,21 @@ function t.playout(rules: any, cpu: any, levels: { string }, seed: number, maxSt
 				break
 			end
 		end
+		if watch then
+			watch(state, now)
+		end
 		now += 0.1
 		if not rules.result(state) then
 			if rules.tick then
 				rules.tick(state, now)
 			end
-			if rules.duration and now >= rules.duration then
+			local limit = if rules.clock then rules.clock(state) else rules.duration
+			if limit and now >= limit then
 				rules.finish(state, now)
+				-- The engine drops a match whose clock stands still after `finish`.
+				if rules.clock and not rules.result(state) then
+					t.ok(rules.clock(state) > limit, "the clock did not move on")
+				end
 			end
 		end
 	end

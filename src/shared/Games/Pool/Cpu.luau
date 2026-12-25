@@ -3,6 +3,7 @@
 -- ball), whether both paths are clear, and how thin the cut is. Hard also plays
 -- its best ideas out on a copy of the table. The levels then miss by different
 -- amounts.
+local Rounds = require("../../Rounds")
 local Breathe = require("../../Breathe")
 local Physics = require("./Physics")
 local Rules = require("./Rules")
@@ -316,4 +317,4 @@ function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, _no
 	return rng:range(0.5, 1.2), action
 end
 
-return Cpu
+return Rounds.cpu(Cpu)

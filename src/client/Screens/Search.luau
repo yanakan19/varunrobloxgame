@@ -3,12 +3,16 @@
 local RunService = game:GetService("RunService")
 
 local Common = require(script.Parent.Common)
+local Icons = require(script.Parent.Icons)
 local Games = require(script.Parent.Parent.Core.Games)
 local Router = require(script.Parent.Parent.Core.Router)
+local Store = require(script.Parent.Parent.Core.Store)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Motion = require(script.Parent.Parent.Ui.Motion)
+local Theme = require(script.Parent.Parent.Ui.Theme)
 
 local OFFER_AFTER = 20
+local SHOWN = 5 -- pictures of the games being searched
 
 local Search = {}
 
@@ -16,61 +20,78 @@ export type Search = { screen: Router.Screen, status: (text: string) -> () }
 
 function Search.open(app: any, gameIds: { string }, since: number): Search
 	local title: TextLabel
-	local screen = Router.push("Search", "up", function(screen)
-		local column = Common.page(screen.frame, 420, 14, 40)
-
-		local rings = Kit.group({ Size = UDim2.new(1, 0, 0, 180), LayoutOrder = 1, Parent = column })
-		local strokes: { { frame: Frame, stroke: UIStroke } } = {}
-		for _ = 1, 3 do
-			local frame = Kit.group({
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.fromScale(0.5, 0.5),
-				Size = UDim2.fromOffset(60, 60),
-				Parent = rings,
-			})
-			Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = frame })
-			local stroke = Kit.new("UIStroke", { Thickness = 3, Theme = { Color = "you" }, Parent = frame })
-			table.insert(strokes, { frame = frame, stroke = stroke })
+	-- Over the picker it reads as a popup.
+	local over = Router.find("Quick") ~= nil
+	local screen = Router.push("Search", if over then "none" else "up", function(screen)
+		if over then
+			screen.frame.BackgroundTransparency = 0.2
+			Theme.bind(screen.frame, { BackgroundColor3 = "edge" })
 		end
-		Kit.new("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.5, 0.5),
-			Size = UDim2.fromOffset(44, 44),
-			Corner = 1,
-			Theme = { BackgroundColor3 = "you" },
-			Parent = rings,
-		})
+		local column, scroll = Common.page(screen.frame, 480, 16, 24)
+		Common.centreColumn(column, scroll, screen.maid)
+		local card = Common.panel(column, 16, 1)
 
-		title = Common.centered("Looking for someone", 28, nil, { LayoutOrder = 2, Parent = column })
-		local elapsed = Common.centered("0:00", 20, "quiet", { LayoutOrder = 3, Parent = column })
-		local names = {}
+		title = Common.centered("Finding a match", 28, nil, { LayoutOrder = 1, Parent = card })
+		local waiting = Common.centered("", 16, "quiet", { LayoutOrder = 2, Parent = card })
+		screen.maid:add(Store.watch("counts", function(counts)
+			-- One person can wait for several games, so take the longest queue.
+			local total = 0
+			for _, id in gameIds do
+				local entry = counts and counts[id]
+				total = math.max(total, if entry then entry.waiting else 0)
+			end
+			-- You are one of those waiting.
+			total -= 1
+			waiting.Text = if total > 0
+				then `{total} {if total == 1 then "person" else "people"} waiting`
+				else "Looking for someone"
+		end))
+
+		local row = Kit.group({ Size = UDim2.new(1, 0, 0, 48), LayoutOrder = 3, Parent = card }, {
+			Kit.stack("x", 8, Enum.HorizontalAlignment.Center),
+		})
+		local bases = {}
 		for _, id in gameIds do
-			local name = Games.name(Games.base(id))
-			-- Both ways of playing one game read as that game.
-			if #gameIds > 1 and not table.find(names, name) then
-				table.insert(names, name)
-			elseif #gameIds == 1 then
-				table.insert(names, Games.name(id))
+			local base = Games.base(id)
+			if not table.find(bases, base) then
+				table.insert(bases, base)
 			end
 		end
-		local all = #gameIds > 1 and #gameIds == #Games.available()
-		local listed = if all then "Any game" else table.concat(names, ", ")
-		Common.centered(listed, 16, "quiet", { LayoutOrder = 4, Parent = column })
+		local fit = if #bases > SHOWN then SHOWN - 1 else #bases
+		for i = 1, fit do
+			Icons.draw(bases[i], 48, { LayoutOrder = i, Parent = row })
+		end
+		if #bases > fit then
+			Common.chip("+" .. (#bases - fit), { LayoutOrder = SHOWN, Parent = row })
+		end
+
+		-- One game: say which, and which way of playing it.
+		if #bases == 1 then
+			local name = Games.name(if #gameIds == 1 then gameIds[1] else bases[1])
+			Common.centered(name, 16, nil, { LayoutOrder = 3, Parent = card })
+		end
+
+		local elapsed = Common.centered("0:00", 40, nil, { LayoutOrder = 4, Parent = card })
+		-- Fills up to the moment the CPU is offered.
+		local bar = Kit.progress("accent", { LayoutOrder = 5, Parent = card })
 
 		local solo = Games.solo(gameIds[1])
 		local canWait = solo or Games.hasCpu(gameIds[1])
 
-		local offer = Common.card({ LayoutOrder = 5, Visible = false, Parent = column }, {
-			Kit.stack("y", 8),
-			Kit.pad(16),
-		})
+		local offer = Kit.group({
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			LayoutOrder = 6,
+			Visible = false,
+			Parent = card,
+		}, { Kit.stack("y", 8), Kit.pad(Theme.Gap.xs) })
 		Common.centered(
 			if solo then "Nobody yet. Practise instead?" else "Nobody yet. Play the CPU instead?",
 			16,
 			nil,
 			{ LayoutOrder = 1, Parent = offer }
 		)
-		Common.button(if solo then "Practice" else "Play the CPU", "soft", function()
+		Common.button(if solo then "Practise" else "Play the CPU", "plain", function()
 			app.cancelQueue()
 			app.playCpu(gameIds[1], "medium")
 		end, { Name = "PlayCpuInstead", LayoutOrder = 2, Parent = offer })
@@ -82,29 +103,25 @@ function Search.open(app: any, gameIds: { string }, since: number): Search
 			screen.primary = warm
 			Common.button(
 				if solo then "Warm up with practice" else "Warm up against the CPU",
-				"primary",
+				"brand",
 				warm,
-				{ Name = "Warmup", LayoutOrder = 6, Parent = column }
+				{ Name = "Warmup", LayoutOrder = 7, Parent = card }
 			)
 		end
 		screen.back = app.cancelQueue
-		Common.button("Cancel", "soft", app.cancelQueue, { LayoutOrder = 7, Parent = column })
+		Common.button("Cancel", "plain", app.cancelQueue, { LayoutOrder = 8, Parent = card })
 
+		local shown = -1
 		screen.maid:add(RunService.Heartbeat:Connect(function()
 			local waited = os.clock() - since
-			local text = Common.clock(math.floor(waited))
-			if elapsed.Text ~= text then
-				elapsed.Text = text
+			if math.floor(waited) == shown then
+				return
 			end
+			shown = math.floor(waited)
+			elapsed.Text = Common.clock(shown)
+			bar.set(shown / OFFER_AFTER, if Motion.reduced() then nil else 1)
 			if waited >= OFFER_AFTER and not offer.Visible and canWait then
 				offer.Visible = true
-				Motion.pop(offer, 0.9)
-			end
-			for i, ring in strokes do
-				local phase = if Motion.reduced() then i / 3 else (waited / 2 + i / 3) % 1
-				local size = 50 + 120 * phase
-				ring.frame.Size = UDim2.fromOffset(size, size)
-				ring.stroke.Transparency = phase
 			end
 		end))
 	end)

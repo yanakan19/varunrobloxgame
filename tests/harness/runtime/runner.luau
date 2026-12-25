@@ -106,6 +106,7 @@ return function(bundle)
 			return err
 		end
 		t.World = { new = W.new }
+		t.sources = bundle.sources -- for specs that check the source itself
 		t.extra = bundle.extras
 
 		local fn, err = loadstring(spec.source, "@" .. spec.path)

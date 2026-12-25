@@ -1,8 +1,9 @@
 --!strict
--- Picks six letters and lists every word they can spell, each letter used once.
+-- Picks six letters and lists the everyday words they can spell, each letter once.
 local Rng = require("../../Rng")
 local Dictionary = require("../../Words/Dictionary")
 local Bases = require("./Bases")
+local Common = require("./Common")
 
 export type Board = { letters: string, words: { string } }
 
@@ -14,6 +15,11 @@ for word in string.gmatch(Bases, "%a+") do
 end
 
 Board.bases = bases
+
+local common: { [string]: boolean } = {}
+for word in string.gmatch(Common, "%a+") do
+	common[word :: string] = true
+end
 
 local function count(letters: string): { number }
 	local counts = table.create(26, 0)
@@ -73,7 +79,13 @@ function Board.generate(rng: Rng.Rng): Board
 	while table.find(bases, letters) do
 		letters = table.concat(rng:shuffle(faces))
 	end
-	return { letters = letters, words = Board.solve(letters) }
+	local words = {}
+	for _, word in Board.solve(letters) do
+		if common[word] then
+			table.insert(words, word)
+		end
+	end
+	return { letters = letters, words = words }
 end
 
 return Board

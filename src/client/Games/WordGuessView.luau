@@ -371,7 +371,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local tile = math.floor(math.min((boardHeight - gap * 5) / 6, (width - beside * 2 - gap * 4) / 5, 62))
 		local boardWidth = tile * 5 + gap * 4
 		local used = tile * 6 + gap * 5
-		local top = math.max(0, math.floor((boardHeight - used) / 2))
+		-- The keys stay close under the rows, and the two together sit in the middle.
+		local top = math.max(0, math.floor((height - used - 8 - NOTE_HEIGHT - keyboardHeight) / 2))
+		local keysTop = top + used + 8 + NOTE_HEIGHT
 		board.Position = UDim2.fromOffset((width - boardWidth) // 2, top)
 		board.Size = UDim2.fromOffset(boardWidth, used)
 		for r = 1, 6 do
@@ -395,14 +397,14 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			end
 		end
 
-		reveal.Position = UDim2.fromOffset(0, height - keyboardHeight + 8)
+		reveal.Position = UDim2.fromOffset(0, keysTop + 8)
 		reveal.Size = UDim2.new(1, 0, 0, keyboardHeight - 8)
-		note.Position = UDim2.fromOffset(0, height - keyboardHeight - 4)
+		note.Position = UDim2.fromOffset(0, keysTop - NOTE_HEIGHT - 4)
 		note.Size = UDim2.new(1, 0, 0, NOTE_HEIGHT)
 
 		local keysWidth = math.min(width, 540)
 		local unit = (keysWidth - 4 * 9) / 10
-		keyboard.Position = UDim2.fromOffset((width - keysWidth) // 2, height - keyboardHeight)
+		keyboard.Position = UDim2.fromOffset((width - keysWidth) // 2, keysTop)
 		keyboard.Size = UDim2.fromOffset(keysWidth, keyboardHeight)
 		for i, row in KEY_ROWS do
 			-- Enter and Delete share what the seven letters between them leave over.
@@ -517,4 +519,4 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	}
 end
 
-return View
+return require(script.Parent.RoundRestart)(View)

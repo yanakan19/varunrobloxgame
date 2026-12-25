@@ -2,6 +2,7 @@
 --!native
 -- easy: mostly random. medium: three moves ahead. hard: alpha-beta as deep as a
 -- fixed node budget allows, so it costs about the same on every turn.
+local Rounds = require("../../Rounds")
 local Breathe = require("../../Breathe")
 local Rules = require("./Rules")
 
@@ -230,4 +231,4 @@ function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, _no
 	return wait, { column = column }
 end
 
-return Cpu
+return Rounds.cpu(Cpu)

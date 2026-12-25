@@ -15,7 +15,7 @@ end
 
 t.test("questions across many seeds are whole, never negative and get harder", function()
 	for seed = 1, 400 do
-		local s = Rules.new(seed, 1)
+		local s = Rules.new(seed, 1, { rounds = 1 })
 		for index = 1, 80 do
 			local q = Rules.question(s, index)
 			local value = Rules.solve(q)
@@ -57,7 +57,7 @@ t.test("the same seed gives both players the same list", function()
 end)
 
 t.test("right adds a point, wrong takes one but never below zero", function()
-	local s = Rules.new(3, 1)
+	local s = Rules.new(3, 1, { rounds = 1 })
 	send(s, 1, false, 0)
 	t.eq(s.score, { 0, 0 })
 	t.eq(s.index, { 2, 1 })
@@ -68,7 +68,7 @@ t.test("right adds a point, wrong takes one but never below zero", function()
 end)
 
 t.test("a wrong answer locks you out, and answers are rate limited", function()
-	local s = Rules.new(3, 1)
+	local s = Rules.new(3, 1, { rounds = 1 })
 	send(s, 1, false, 5)
 	local action = { index = 2, answer = answerOf(s, 1) }
 	t.ok(not Rules.validate(s, 1, action, 5.3), "answered during the lockout")
@@ -82,7 +82,7 @@ t.test("a wrong answer locks you out, and answers are rate limited", function()
 end)
 
 t.test("rejects hostile input, stale indexes and late answers", function()
-	local s = Rules.new(3, 1)
+	local s = Rules.new(3, 1, { rounds = 1 })
 	t.rejectsHostile(Rules, s, 1)
 	for _, bad in { -1, 1.5, 1000, 0 / 0, math.huge, "7" } do
 		t.ok(not Rules.validate(s, 1, { index = 1, answer = bad }, 1), "accepted " .. tostring(bad))
@@ -90,20 +90,20 @@ t.test("rejects hostile input, stale indexes and late answers", function()
 	send(s, 1, true, 1)
 	t.ok(not Rules.validate(s, 1, { index = 1, answer = 4 }, 2), "double tap")
 	t.ok(not Rules.validate(s, 1, { index = 3, answer = 4 }, 2), "skipped ahead")
-	t.ok(not Rules.validate(s, 1, { index = 2, answer = 4 }, 60), "after time")
+	t.ok(not Rules.validate(s, 1, { index = 2, answer = 4 }, 30), "after time")
 end)
 
 t.test("time up ends it and the higher score wins", function()
-	local s = Rules.new(3, 1)
+	local s = Rules.new(3, 1, { rounds = 1 })
 	t.eq(Rules.result(s), nil)
 	send(s, 2, true, 1)
-	Rules.finish(s, 60)
+	Rules.finish(s, 30)
 	t.eq(Rules.result(s), { winner = 2, reason = "time", score = { 0, 1 } })
 	t.ok(not Rules.validate(s, 1, { index = 1, answer = 1 }, 10))
 end)
 
 t.test("the view holds only the current and next question", function()
-	local s = Rules.new(3, 1)
+	local s = Rules.new(3, 1, { rounds = 1 })
 	send(s, 2, true, 1)
 	Rules.question(s, 40)
 	local view = Rules.view(s, 1)
@@ -120,7 +120,7 @@ t.test("CPU levels are ordered and roughly on target", function()
 	for _, level in { "easy", "medium", "hard" } do
 		local sum, right = 0, 0
 		for seed = 1, 60 do
-			local s = Rules.new(seed, 1)
+			local s = Rules.new(seed, 1, { solo = true })
 			local rng = Rng.new(seed * 7)
 			local now = 0
 			while true do

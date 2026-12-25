@@ -127,7 +127,11 @@ local function imageInfo(inst)
 		return nil
 	end
 	local kind = (url:find("rbxthumb://type=Avatar") or url:lower():find("avatar")) and "avatar" or "image"
+	local sheet = string.match(url, "^rbxasset://harness/(.+%.png)$")
+	local at, size = inst.ImageRectOffset, inst.ImageRectSize
 	return {
+		sheet = sheet,
+		rect = if sheet then { at.X, at.Y, size.X, size.Y } else nil,
 		kind = kind,
 		label = url:gsub("rbxassetid://", ""):sub(1, 40),
 		a = round(1 - inst.ImageTransparency),

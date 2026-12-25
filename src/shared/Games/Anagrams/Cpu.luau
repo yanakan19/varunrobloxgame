@@ -1,6 +1,7 @@
 --!strict
 -- Picks words off the solved letters at a human pace. Stronger levels are quicker
 -- and go after longer words.
+local Rounds = require("../../Rounds")
 local Types = require("../../Types")
 local Rules = require("./Rules")
 
@@ -10,7 +11,7 @@ local Cpu = {}
 local LEVELS: { [string]: { pace: number, taste: number, longest: number } } = {
 	easy = { pace = 8, taste = 0.3, longest = 4 },
 	medium = { pace = 4.2, taste = 0.8, longest = 5 },
-	hard = { pace = 2.3, taste = 2, longest = 6 },
+	hard = { pace = 2.7, taste = 2, longest = 6 },
 }
 
 function Cpu.next(
@@ -40,4 +41,4 @@ function Cpu.next(
 	return wait, if choice then { word = choice } else nil
 end
 
-return Cpu
+return Rounds.cpu(Cpu)

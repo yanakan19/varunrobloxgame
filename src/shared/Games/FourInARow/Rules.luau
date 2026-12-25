@@ -2,6 +2,7 @@
 -- Four in a Row, 7 wide and 6 high. One game decides the match.
 -- Action: { column = 1..7 }  (left to right)
 -- Cells are numbered (row - 1) * 7 + column, with row 1 at the bottom.
+local Rounds = require("../../Rounds")
 local Check = require("../../Check")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
@@ -138,4 +139,4 @@ function Rules.view(state: State, _seat: number): any
 	}
 end
 
-return Rules
+return Rounds.wrap(Rules, { choices = { 1, 3, 5 }, usual = 1 })

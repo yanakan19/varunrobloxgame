@@ -49,6 +49,17 @@ function W.new(opts)
 			files[rel] = { path = rel, source = src }
 		end
 	end
+	-- `pictures = true` gives the icon sheets in Ui/Images ids the screenshots can draw.
+	local images = "client/Ui/Images.luau"
+	if opts.pictures and files[images] then
+		files = table.clone(files)
+		local source = string.gsub(
+			files[images].source,
+			'%["(%a+%-%d)"%] = ""',
+			'["%1"] = "rbxasset://harness/%1.png"'
+		)
+		files[images] = { path = files[images].path, source = source }
+	end
 	self.files = files
 	table.insert(W.current, self)
 	return self

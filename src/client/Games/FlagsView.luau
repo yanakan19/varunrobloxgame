@@ -64,7 +64,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	local root = maid:add(Kit.group({ Name = "Flags", Parent = ctx.parent }))
 
-	local dots = Kit.group({ Size = UDim2.new(1, 0, 0, 20), Parent = root }, {
+	local dots = Kit.group({ Size = UDim2.new(1, 0, 0, 8), Parent = root }, {
 		Kit.stack("x", 6, Enum.HorizontalAlignment.Center),
 	})
 	local dotList: { Frame } = {}

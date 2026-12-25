@@ -1,6 +1,7 @@
 --!strict
 -- Aims for the moment the block is square on the tower, and misses that moment
 -- by more or less according to level. It reads nothing a player cannot see.
+local Rounds = require("../../Rounds")
 local Types = require("../../Types")
 local Rules = require("./Rules")
 
@@ -27,4 +28,4 @@ function Cpu.next(state: Rules.State, seat: number, level: Types.Level, rng: any
 	return math.max(0, at - now), { at = at }
 end
 
-return Cpu
+return Rounds.cpu(Cpu)

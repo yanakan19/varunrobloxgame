@@ -135,6 +135,24 @@ local function receive(userId: number, item: Received)
 		reply(item, "noanswer")
 		return
 	end
+	-- Who they let invite them. The room code still works for anyone.
+	local data = Profiles.data(userId)
+	local who = if data then data.settings.invites else "everyone"
+	local player = Net.player(userId)
+	if who == "friends" and player then
+		local ok, friend = Cloud.try("friend check", function()
+			return player:IsFriendsWithAsync(item.invite.from.userId)
+		end)
+		if not ok or not friend then
+			who = "nobody"
+		end
+	end
+	if who == "nobody" or not Net.player(userId) then
+		reply(item, if who == "nobody" then "declined" else "noanswer")
+		return
+	end
+	-- The check may have taken a moment.
+	inbox = received[userId] or {}
 	inbox[item.invite.id] = item
 	received[userId] = inbox
 	deliver()
@@ -202,7 +220,10 @@ local function send(player: Player, userId: number): (any, string?)
 	sent[item.id] = item
 	Rooms.setInvite(room, userId, name, "invited")
 	if target then
-		receive(userId, { invite = invite, entry = room.entry, expires = os.clock() + EXPIRY, shown = false })
+		local entry = room.entry
+		task.spawn(function()
+			receive(userId, { invite = invite, entry = entry, expires = os.clock() + EXPIRY, shown = false })
+		end)
 	else
 		Cloud.broadcast({
 			t = "invite",

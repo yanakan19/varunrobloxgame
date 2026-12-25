@@ -3,6 +3,7 @@
 -- Action: { path = { 1..16, ... } }  3 to 8 touching cells, left to right, top to bottom.
 -- Solo (practice): seat 1 alone for the same 80 seconds.
 -- `claim` and `missed` are shared with Anagrams.
+local Rounds = require("../../Rounds")
 local Check = require("../../Check")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
@@ -143,4 +144,4 @@ function Rules.view(state: State, seat: number): any
 	}
 end
 
-return Rules
+return Rounds.wrap(Rules, { choices = { 1, 3 }, usual = 1 })

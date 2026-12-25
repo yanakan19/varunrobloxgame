@@ -62,6 +62,11 @@ end
 local function isBold(d)
 	local ff = d.props.FontFace
 	if ff then
+		if string.find(ff.Family, "FredokaOne") then
+			return "title"
+		elseif string.find(ff.Family, "Nunito") then
+			return if ff.Weight.Value >= Enum.FontWeight.SemiBold.Value then "nunitoBold" else "nunito"
+		end
 		return ff.Weight.Value >= Enum.FontWeight.SemiBold.Value
 	end
 	local f = d.props.Font

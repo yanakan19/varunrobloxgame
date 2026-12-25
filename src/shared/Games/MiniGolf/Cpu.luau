@@ -16,10 +16,12 @@ local COLS, ROWS = Holes.W // CELL, Holes.H // CELL
 -- dirs, powers: how many strokes it considers. blunder: chance of a wild one.
 type Skill = { aim: number, power: number, dirs: number, powers: number, refine: number, blunder: number }
 local LEVELS: { [string]: Skill } = {
-	easy = { aim = 0.27, power = 0.2, dirs = 16, powers = 4, refine = 0, blunder = 0.25 },
-	medium = { aim = 0.095, power = 0.085, dirs = 36, powers = 7, refine = 0, blunder = 0.08 },
-	hard = { aim = 0.032, power = 0.032, dirs = 64, powers = 11, refine = 60, blunder = 0 },
+	easy = { aim = 0.128, power = 0.113, dirs = 24, powers = 6, refine = 0, blunder = 0.12 },
+	medium = { aim = 0.073, power = 0.069, dirs = 36, powers = 7, refine = 0, blunder = 0.05 },
+	hard = { aim = 0.05, power = 0.047, dirs = 48, powers = 9, refine = 30, blunder = 0.01 },
 }
+
+Cpu.LEVELS = LEVELS
 
 local fields: { [Holes.Hole]: { number } } = {}
 
@@ -124,6 +126,18 @@ local function choose(hole: Holes.Hole, from: Holes.Point, skill: Skill, rng: an
 	return best
 end
 
+-- One stroke as a player of this skill would hit it.
+function Cpu.stroke(hole: Holes.Hole, from: Holes.Point, skill: Skill, rng: any): (number, number, number)
+	local shot = choose(hole, from, skill, rng)
+	local aim, power = skill.aim, skill.power
+	if rng:chance(skill.blunder) then
+		aim, power = aim * 3, power * 3
+	end
+	local off = (rng:float() + rng:float() - 1) * aim * 1.6
+	local x, y = unit(shot.x - shot.y * off, shot.y + shot.x * off)
+	return x, y, math.clamp(shot.power + (rng:float() + rng:float() - 1) * power * 1.6, 0, 1)
+end
+
 function Cpu.next(state: Rules.State, seat: number, level: Types.Level, rng: any, now: number): (number, any?)
 	if Rules.done(state, seat) or state.over then
 		return 1, nil
@@ -131,14 +145,7 @@ function Cpu.next(state: Rules.State, seat: number, level: Types.Level, rng: any
 	local skill = LEVELS[level]
 	local index = state.hole[seat]
 	local hole = Rules.hole(state, index)
-	local shot = choose(hole, state.ball[seat], skill, rng)
-	local aim, power = skill.aim, skill.power
-	if rng:chance(skill.blunder) then
-		aim, power = aim * 3, power * 3
-	end
-	local off = (rng:float() + rng:float() - 1) * aim * 1.6
-	local x, y = unit(shot.x - shot.y * off, shot.y + shot.x * off)
-	local strength = math.clamp(shot.power + (rng:float() + rng:float() - 1) * power * 1.6, 0, 1)
+	local x, y, strength = Cpu.stroke(hole, state.ball[seat], skill, rng)
 	-- wait for the ball, then take a moment (longer on reaching a new hole)
 	local settle = math.max(0, state.restAt[seat] - now)
 	local think = rng:range(0.5, 1.2) + (if state.strokes[seat] == 0 and index > 1 then 1.2 else 0)

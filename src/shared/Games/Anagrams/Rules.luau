@@ -2,6 +2,7 @@
 -- Anagrams: the same six letters for both, as many words as you can in 60 seconds.
 -- Action: { word = "crate" }, 3 to 6 lower case letters, each tile used once.
 -- Solo (practice): seat 1 alone for the same minute.
+local Rounds = require("../../Rounds")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
 local WordHunt = require("../WordHunt/Rules")
@@ -84,4 +85,4 @@ function Rules.view(state: State, seat: number): any
 	}
 end
 
-return Rules
+return Rounds.wrap(Rules, { choices = { 1, 3 }, usual = 1 })

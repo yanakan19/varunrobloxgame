@@ -1,7 +1,8 @@
 --!strict
--- Math Battle: 60 seconds on the same endless list of sums, each at their own pace.
+-- Math Battle: rounds of 30 seconds (practice: 60) on the same endless list of sums, each at their own pace.
 -- Action: { index = my current question, answer = whole number }
 -- Solo (practice): seat 1 alone for the same minute, with a run of right answers.
+local Rounds = require("../../Rounds")
 local Check = require("../../Check")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
@@ -19,10 +20,12 @@ export type State = {
 	done: boolean,
 	solo: boolean,
 	streak: { number }, -- right answers in a row
+	limit: number, -- seconds this game lasts
 }
 
 local Rules = {
-	duration = 60,
+	duration = 60, -- practice
+	ROUND = 30, -- each round of a match
 	LOCKOUT = 0.6, -- after a wrong answer
 	MIN_GAP = 0.25, -- between any two answers
 	MAX_ANSWER = 999,
@@ -134,9 +137,15 @@ function Rules.new(seed: number, _first: number, options: Types.Options?): State
 		done = false,
 		solo = options ~= nil and options.solo == true,
 		streak = { 0, 0 },
+		limit = 0,
 	}
+	state.limit = if state.solo then Rules.duration else Rules.ROUND
 	extend(state, 2)
 	return state
+end
+
+function Rules.clock(state: State): number
+	return state.limit
 end
 
 function Rules.turn(_state: State): number
@@ -144,7 +153,7 @@ function Rules.turn(_state: State): number
 end
 
 function Rules.validate(state: State, seat: number, action: unknown, now: number): boolean
-	if state.done or (state.solo and seat ~= 1) or now >= Rules.duration or type(action) ~= "table" then
+	if state.done or (state.solo and seat ~= 1) or now >= state.limit or type(action) ~= "table" then
 		return false
 	end
 	local index, answer = (action :: any).index, (action :: any).answer
@@ -203,4 +212,4 @@ function Rules.view(state: State, seat: number): any
 	}
 end
 
-return Rules
+return Rounds.wrap(Rules, { choices = { 1, 3, 5 }, usual = 3 })

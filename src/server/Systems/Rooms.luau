@@ -10,6 +10,7 @@ local Matches = require(script.Parent.Matches)
 local Net = require(script.Parent.Net)
 local Profiles = require(script.Parent.Profiles)
 local Check = require(ReplicatedStorage.Shared.Check)
+local Settings = require(ReplicatedStorage.Shared.Settings)
 local Types = require(ReplicatedStorage.Shared.Types)
 
 -- No 0 O 1 I L, and no vowels, so no accidental words.
@@ -33,6 +34,7 @@ export type Hold = { name: string, expires: number }
 export type Room = {
 	code: string,
 	gameId: string,
+	rounds: number?,
 	phase: "waiting" | "starting" | "playing" | "after",
 	members: { Types.PlayerInfo },
 	invites: { InviteState },
@@ -194,6 +196,7 @@ function Rooms.snapshot(room: Room): Types.Room
 		startsAt = room.startsAt,
 		rematch = rematch,
 		random = room.random,
+		rounds = room.rounds,
 	}
 end
 
@@ -326,6 +329,8 @@ local function startMatch(room: Room)
 			return
 		end
 		member.level = Profiles.level(member.userId)
+		local data = Profiles.data(member.userId)
+		member.flairs = if data then table.clone(data.flairs) else member.flairs
 	end
 	local first = room.nextFirst or rng:NextInteger(1, 2)
 	room.nextFirst = 3 - first
@@ -349,7 +354,7 @@ local function startMatch(room: Room)
 		room.waitingSince = os.clock()
 		Rooms.push(room)
 		changed()
-	end)
+	end, room.rounds)
 	room.match = match
 	room.phase = "starting"
 	room.startsAt = match.startedAt
@@ -394,6 +399,21 @@ function Rooms.leave(userId: number)
 	table.clear(room.rematch)
 	Rooms.push(room)
 	changed()
+end
+
+-- Their flairs changed.
+function Rooms.refresh(userId: number)
+	local room = byUser[userId]
+	local data = Profiles.data(userId)
+	if not room or not data then
+		return
+	end
+	for _, member in room.members do
+		if member.userId == userId then
+			member.flairs = table.clone(data.flairs)
+		end
+	end
+	Rooms.push(room)
 end
 
 -- Puts a player in a room on this server. Leaves any other room first.
@@ -520,11 +540,16 @@ function Rooms.init()
 		if not Games.rules(gameId) then
 			return nil, "That game isn't ready yet"
 		end
+		local fine, rounds = Settings.round(gameId, payload.rounds)
+		if not fine then
+			return nil, "Bad request"
+		end
 		if Matches.busy(player.UserId) then
 			return nil, "Finish your match first"
 		end
 		Rooms.leave(player.UserId)
 		local room = Rooms.open(gameId, player.UserId)
+		room.rounds = rounds
 		Rooms.add(room, player)
 		return Rooms.snapshot(room)
 	end)
@@ -546,9 +571,20 @@ function Rooms.init()
 		if room.phase ~= "waiting" and room.phase ~= "after" then
 			return nil, "Finish this match first"
 		end
-		if room.gameId ~= gameId then
+		local fine, rounds = Settings.round(gameId, payload.rounds)
+		if not fine then
+			return nil, "Bad request"
+		end
+		if payload.rounds == nil and room.gameId == gameId then
+			rounds = room.rounds
+		end
+		if room.random then
+			rounds = nil -- quick match always plays the usual length
+		end
+		if room.gameId ~= gameId or room.rounds ~= rounds then
 			room.gameId = gameId
 			room.entry.gameId = gameId
+			room.rounds = rounds
 			table.clear(room.rematch)
 			register(room)
 		end
@@ -589,7 +625,8 @@ function Rooms.init()
 			return nil, "Bad request"
 		end
 		for _, member in room.members do
-			if member.userId ~= player.UserId then
+			local data = Profiles.data(member.userId)
+			if member.userId ~= player.UserId and (not data or data.settings.quickMessages) then
 				Net.push(member.userId, "react", { userId = player.UserId, emoji = payload.emoji })
 			end
 		end

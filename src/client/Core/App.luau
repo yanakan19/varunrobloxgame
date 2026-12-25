@@ -11,19 +11,24 @@ local Session = require(script.Parent.Session)
 local Store = require(script.Parent.Store)
 
 local Screens = script.Parent.Parent.Screens
+local AllGames = require(Screens.AllGames)
 local Banner = require(Screens.Banner)
 local Boot = require(Screens.Boot)
 local Common = require(Screens.Common)
+local GamePage = require(Screens.GamePage)
 local JoinCode = require(Screens.JoinCode)
 local Match = require(Screens.Match)
 local Profile = require(Screens.Profile)
+local QuickMatch = require(Screens.QuickMatch)
 local Room = require(Screens.Room)
 local Search = require(Screens.Search)
 local Sheets = require(Screens.Sheets)
 local Shell = require(Screens.Shell)
 local Toast = require(Screens.Toast)
+local WhatsNew = require(Screens.WhatsNew)
 
 local Kit = require(script.Parent.Parent.Ui.Kit)
+local Motion = require(script.Parent.Parent.Ui.Motion)
 local Sound = require(script.Parent.Parent.Ui.Sound)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 local Types = require(game:GetService("ReplicatedStorage").Shared.Types)
@@ -56,6 +61,13 @@ local function call(op: any, payload: any?): Types.Reply
 		app.toast(reply.err or "That did not work. Try again.")
 	end
 	return reply
+end
+
+local function closePicker()
+	local picker = Router.find("Quick")
+	if picker then
+		picker.close()
+	end
 end
 
 -- Invites -------------------------------------------------------------------
@@ -153,7 +165,7 @@ function app.playCpu(gameId: string, level: Types.Level, warmup: string?)
 		return
 	end
 	Router.dismiss()
-	openMatch(Session.cpu(gameId, level), warmup)
+	openMatch(Session.cpu(gameId, level, GamePage.rounds(gameId)), warmup)
 end
 
 function app.warmupKind(): string?
@@ -173,6 +185,7 @@ local function onStart(start: Types.MatchStart)
 		return
 	end
 	app.endSearch()
+	closePicker()
 	Router.dismiss()
 	app.closeMatch()
 	local session = Session.online(start) -- listens straight away
@@ -226,6 +239,7 @@ function app.onRoom(value: Types.Room?)
 		metAt = os.clock()
 	end
 	app.endSearch()
+	closePicker()
 	Router.dismissJoin()
 	if current and current.screen.alive then
 		if not current.session.online then
@@ -247,7 +261,8 @@ function app.onRoom(value: Types.Room?)
 	showRoom(value)
 end
 
-function app.playFriend(gameId: string)
+-- `after` runs once the room for it exists.
+function app.playFriend(gameId: string, after: (() -> ())?)
 	if busy then
 		return
 	end
@@ -255,11 +270,16 @@ function app.playFriend(gameId: string)
 	Router.dismiss()
 	task.spawn(function()
 		if Store.get("room") then
-			call("RoomGame", { gameId = gameId })
+			if call("RoomGame", { gameId = gameId, rounds = GamePage.rounds(gameId) }).ok and after then
+				after()
+			end
 		else
-			local reply = call("RoomCreate", { gameId = gameId })
+			local reply = call("RoomCreate", { gameId = gameId, rounds = GamePage.rounds(gameId) })
 			if reply.ok and reply.data then
 				app.onRoom(reply.data)
+				if after then
+					after()
+				end
 			end
 		end
 		busy = false
@@ -275,6 +295,12 @@ function app.changeGame()
 			end
 		end)
 	end)
+end
+
+-- The lobby's choice of length. The usual one is sent as a number too, so it can
+-- be chosen back.
+function app.setRoomRounds(gameId: string, rounds: number)
+	task.spawn(call, "RoomGame", { gameId = gameId, rounds = rounds })
 end
 
 function app.rematch()
@@ -333,7 +359,12 @@ end
 
 -- A way to play was picked, from a game's sheet or after a match. What we were in
 -- is only left now that there is somewhere else to go.
-function app.play(how: "friend" | "find" | "cpu" | "practice", gameId: string, level: Types.Level?)
+function app.play(
+	how: "friend" | "find" | "cpu" | "practice",
+	gameId: string,
+	level: Types.Level?,
+	after: (() -> ())?
+)
 	local warmup = app.warmupKind()
 	local online = match ~= nil and match.session.online
 	if how == "cpu" or how == "practice" then
@@ -357,35 +388,44 @@ function app.play(how: "friend" | "find" | "cpu" | "practice", gameId: string, l
 		app.closeMatch()
 	end
 	if how == "friend" then
-		app.playFriend(gameId)
+		app.playFriend(gameId, after)
 	else
 		app.quickMatch({ gameId })
 	end
 end
 
 function app.changeOpponent(gameId: string)
-	Sheets.game(app, gameId, nil, true)
+	Sheets.changeOpponent(app, gameId)
+end
+
+-- Asks `friend` into the room we are in; Roblox's own invite if they are not here.
+local function sendInvite(friend: Friends.Friend?)
+	local code = app.roomCode()
+	if not code then
+		return
+	end
+	if friend and friend.inGame then
+		app.roomInvite(friend.userId)
+	elseif not Friends.prompt(code, if friend then friend.userId else nil) then
+		app.toast("Roblox invites are not available here. Share the code instead.")
+	end
+end
+
+-- "Invite" in the change opponent popup.
+function app.inviteTo(gameId: string, friend: Friends.Friend)
+	app.play("friend", gameId, nil, function()
+		sendInvite(friend)
+	end)
 end
 
 -- Invite from the Friends tab: make a room first if there is none.
 function app.inviteFriend(friend: Friends.Friend?)
-	local function send()
-		local code = app.roomCode()
-		if not code then
-			return
-		end
-		if friend and friend.inGame then
-			app.roomInvite(friend.userId)
-		elseif not Friends.prompt(code, if friend then friend.userId else nil) then
-			app.toast("Roblox invites are not available here. Share the code instead.")
-		end
-	end
 	Sheets.pick("What do you want to play?", function(gameId: string)
 		task.spawn(function()
 			local reply = call("RoomCreate", { gameId = gameId })
 			if reply.ok and reply.data then
 				app.onRoom(reply.data)
-				send()
+				sendInvite(friend)
 			end
 		end)
 	end)
@@ -438,7 +478,7 @@ local function openSearch(gameIds: { string })
 end
 
 function app.quickPicker()
-	Sheets.quick(app)
+	QuickMatch.open(app)
 end
 
 function app.quickMatch(gameIds: { string })
@@ -479,8 +519,40 @@ end
 
 -- Everything else -----------------------------------------------------------
 
-function app.openGame(gameId: string, from: GuiObject?)
-	Sheets.game(app, gameId, from)
+function app.openGame(gameId: string)
+	GamePage.open(app, gameId)
+end
+
+function app.allGames(group: string?, sort: string?)
+	AllGames.open(app, group, sort)
+end
+
+-- The star answers at once and goes back if the server says no.
+function app.favourite(gameId: string, on: boolean)
+	local function set(value: boolean)
+		local profile: Types.Profile? = Store.get("profile")
+		if not profile then
+			return
+		end
+		local list = table.clone(profile.favourites or {})
+		local at = table.find(list, gameId)
+		if value and not at then
+			table.insert(list, gameId)
+		elseif not value and at then
+			table.remove(list, at)
+		else
+			return
+		end
+		local updated = table.clone(profile)
+		updated.favourites = list
+		Store.set("profile", updated)
+	end
+	set(on)
+	task.spawn(function()
+		if not call("Favourite", { gameId = gameId, on = on }).ok then
+			set(not on)
+		end
+	end)
 end
 
 function app.tab(name: string)
@@ -498,6 +570,7 @@ end
 
 local function applySettings(settings: Types.Settings)
 	Sound.enabled = settings.sound
+	Motion.less = settings.lessMovement == true
 	Theme.set(settings.theme)
 	Store.set("settings", settings)
 end
@@ -579,6 +652,7 @@ function App.start(root: Frame, overlay: Frame)
 		applySettings(data.settings)
 		Store.set("profile", data.profile)
 		Store.set("counts", data.counts)
+		Store.set("popular", data.popular)
 		local tabs = Kit.group({ Name = "Tabs", Parent = root })
 		Router.start(root, tabs)
 		shell = Shell.build(tabs, app)
@@ -588,6 +662,15 @@ function App.start(root: Frame, overlay: Frame)
 		listen()
 		Net.start()
 		boot.done()
+		-- Never over a match, a room or an invite.
+		WhatsNew.start(function()
+			return match == nil
+				and banner == nil
+				and Store.get("room") == nil
+				and Router.top() == nil
+				and Router.sheetName() == nil
+				and shell.current() == "Play"
+		end)
 		if data.room then
 			app.onRoom(data.room)
 		end

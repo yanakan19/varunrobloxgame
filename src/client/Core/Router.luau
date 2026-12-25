@@ -136,8 +136,13 @@ function Router.closeAll()
 end
 
 -- A card from the bottom on phones, a dialog on wide screens. `from` is the thing
--- that was tapped; the sheet grows out of it.
-function Router.sheet(name: string, build: (content: Frame, sheet: Screen) -> (), from: GuiObject?): Screen
+-- that was tapped; the sheet grows out of it. `centred`: a dialog on phones too.
+function Router.sheet(
+	name: string,
+	build: (content: Frame, sheet: Screen) -> (),
+	from: GuiObject?,
+	centred: boolean?
+): Screen
 	if sheet and sheet.name == name then
 		return sheet -- a double tap
 	end
@@ -159,6 +164,9 @@ function Router.sheet(name: string, build: (content: Frame, sheet: Screen) -> ()
 		Theme = { BackgroundColor3 = "card" },
 		Parent = holder,
 	})
+	if centred then
+		Kit.outline(panel)
+	end
 	local scroll = Kit.new("ScrollingFrame", { Size = UDim2.fromScale(1, 1), Parent = panel })
 	local content = Kit.group({ Size = UDim2.new(1, 0, 0, 0), Parent = scroll })
 	content.AutomaticSize = Enum.AutomaticSize.Y
@@ -178,8 +186,8 @@ function Router.sheet(name: string, build: (content: Frame, sheet: Screen) -> ()
 	local function target(): (UDim2, UDim2)
 		local area = Layout.size()
 		local height = list.AbsoluteContentSize.Y + 44
-		if Layout.wide() then
-			local width = 460
+		if Layout.wide() or centred then
+			local width = if centred then math.min(480, area.X - 32) else 460
 			height = math.min(height, area.Y - 40)
 			return UDim2.fromOffset((area.X - width) // 2, (area.Y - height) // 2),
 				UDim2.fromOffset(width, height)
@@ -197,7 +205,7 @@ function Router.sheet(name: string, build: (content: Frame, sheet: Screen) -> ()
 			Motion.to(panel, seconds, { Position = position, Size = size })
 		end
 		-- Keep the scrolled area clear of the overhang.
-		scroll.Size = UDim2.new(1, 0, 1, if Layout.wide() then 0 else -24)
+		scroll.Size = UDim2.new(1, 0, 1, if Layout.wide() or centred then 0 else -24)
 	end
 
 	function this.close()
@@ -255,7 +263,7 @@ function Router.sheet(name: string, build: (content: Frame, sheet: Screen) -> ()
 		else
 			local position, size = target()
 			panel.Size = size
-			panel.Position = if Layout.wide()
+			panel.Position = if Layout.wide() or centred
 				then position + UDim2.fromOffset(0, 24)
 				else UDim2.fromOffset(0, Layout.size().Y)
 		end

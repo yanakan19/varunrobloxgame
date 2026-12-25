@@ -171,8 +171,9 @@ function Holes.get(id: number, mirror: boolean): Hole
 	return made
 end
 
--- One easy, one medium, one tricky, all from the seed.
-function Holes.course(seed: number): { Pick }
+-- A third each of easy, medium and tricky, in that order, never the same hole
+-- twice. All from the seed.
+function Holes.course(seed: number, count: number?): { Pick }
 	local rng = Rng.new(seed)
 	-- the first numbers of nearby seeds are alike
 	for _ = 1, 8 do
@@ -186,7 +187,10 @@ function Holes.course(seed: number): { Pick }
 				table.insert(ids, id)
 			end
 		end
-		course[tier] = { id = ids[rng:int(1, #ids)], mirror = rng:chance(0.5) }
+		for _ = 1, (count or 3) // 3 do
+			local id = table.remove(ids, rng:int(1, #ids)) :: number
+			table.insert(course, { id = id, mirror = rng:chance(0.5) })
+		end
 	end
 	return course
 end

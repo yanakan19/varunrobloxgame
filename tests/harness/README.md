@@ -77,7 +77,9 @@ Touch is on by default when the viewport's short side is under 700 px (keyboard 
   Bind keys with `Ui/Keys`, not `UserInputService`.
 - Layout: no UIPageLayout/UITableLayout, `ZIndexBehavior.Global`, or safe-area notches. Rotation is paint and
   hit-test only. Scrollbars take no space; touch drags do not scroll a ScrollingFrame.
-- Text is measured and drawn with Inter at `TextSize * 0.92`, so wrap points differ slightly from Gotham etc.
+- Fredoka One and Nunito (`fonts/`, OFL) are measured and drawn as themselves; other fonts as Inter. All at
+  `TextSize * 0.92`, so wrap points differ slightly from Roblox.
+  `t.World.new({ pictures = true })` switches the icon sheets on; `t.sources` holds the bundled source files.
   Wrapped text taller than its box is drawn anyway (so overflow is visible).
 - Screenshots: images are placeholders (circle for avatar thumbnails); UIGradient/UIStroke are CSS
   approximations; `MaxVisibleGraphemes` cuts plain text only. The two top-left circles mark Roblox's buttons.
