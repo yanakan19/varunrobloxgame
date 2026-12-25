@@ -569,6 +569,22 @@ local games: { Types.GameInfo } = {
 		blurb = "Hit the puck in",
 		howTo = { "Knock the puck into the other goal." },
 	},
+	{
+		id = "OddOneOut",
+		name = "Odd One Out",
+		category = "brain",
+		blurb = "Spot the misfit",
+		solo = true,
+		howTo = { "Pick the one that does not belong." },
+	},
+	{
+		id = "ElementSymbols",
+		name = "Element Symbols",
+		category = "brain",
+		blurb = "Name the element",
+		solo = true,
+		howTo = { "Pick the element for each symbol." },
+	},
 }
 
 local byId: { [string]: Types.GameInfo } = {}
