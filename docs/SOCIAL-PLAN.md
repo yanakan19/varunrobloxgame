@@ -3,7 +3,7 @@
 ## Before you start
 
 - **Name:** Quick Play Games. Handle: try `quickplaygames`, then `quickplaygamesrbx`, then `playquickgames`. Use the same one on both apps.
-- One account on each app, same name, same icon. Bio: "Quick Play Games on Roblox. Quick 1v1 games, no waiting a day for your turn. 16+ for now."
+- One account on each app, same name, same icon. Bio: "Quick Play Games on Roblox. Quick 1v1 games, no waiting a day for your turn."
 - Post the same video on both. Upload the clean file to Instagram Reels, without a TikTok watermark.
 - Times to try: around 12:30 and 19:30 where your audience is. After two weeks keep the times that do best.
 
@@ -16,7 +16,7 @@
 | Pinned post | The trailer | The trailer, cut to upright, as a Reel |
 | Also | Two playlists: "Waiting on their turn", "Keeping it small" | Two highlights with the same names |
 
-**First post (both):** "Meet Quick Play Games: 1v1 games on Roblox you can start in seconds. 16+ for now."
+**First post (both):** "Meet Quick Play Games: 1v1 games on Roblox you can start in seconds."
 
 **Captions and tags**
 
@@ -28,7 +28,7 @@
 - Say GamePigeon only as words. No logo, no footage, no screenshots of it.
 - Never say or imply Roblox or GamePigeon made or backs this.
 - Promise only what the game does: CPU games start at once; a friend joins as fast as they can open Roblox.
-- Skits are clearly skits. Draw your own chat bubbles; do not copy a real app's screen or use anyone's real messages.
+- Skits are clearly skits. The chat may look like a phone's messages, but use no app or phone maker's logo or name, and no real messages.
 - Do not name or mock other creators or their games.
 - Say you build it with AI help when you show the building. Viewers find out, and honest is a better story.
 - No paid-for likes, follow-for-reward or giveaways.

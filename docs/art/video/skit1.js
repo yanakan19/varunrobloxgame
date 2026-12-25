@@ -1,4 +1,4 @@
-// Social skit 1, "Sent my move at 9am. It's 9pm.": 1080x1920, 30 fps, 12 s, no sound.
+// Social skit 1, "Sent my move at 9am. It's 9pm.": 1080x1920, 30 fps, 15 s, no sound.
 //   node docs/art/video/make.js <work> && node docs/art/video/skit1.js <work>
 // The chat bubbles are drawn here and copy no real app. The game screens are the
 // trailer's simulator renders, taken from <work>/shots.
@@ -7,7 +7,7 @@ const { chromium } = require("playwright");
 
 const WORK = path.resolve(process.argv[2] || path.join(os.tmpdir(), "quick-play-games-video"));
 const OUT = path.join(__dirname, "skit-1.mp4");
-const FPS = 30, SECONDS = 12;
+const FPS = 30, SECONDS = 15;
 
 const data = (file, type) => `data:${type};base64,` + fs.readFileSync(file).toString("base64");
 const shot = (name) => data(path.join(WORK, "shots", `t_${name}.png`), "image/png");
@@ -19,10 +19,21 @@ const page = () => `<style>
 body { width: 1080px; height: 1920px; overflow: hidden; background: #e8e0ff; color: #241640; position: relative }
 .title { position: absolute; top: 170px; left: 70px; right: 70px; text-align: center; font-size: 76px; line-height: 1.15 }
 .scene { position: absolute; top: 480px; left: 0; right: 0; bottom: 0; display: none }
-.clock { text-align: center; font-size: 150px }
-.bubble { position: absolute; max-width: 720px; padding: 34px 48px; border-radius: 48px; font-size: 60px; border: 7px solid #241640 }
-.me { right: 110px; background: #1f5fc9; color: #fff }
-.them { left: 90px; background: #fff }
+.chat { position: absolute; top: 440px; left: 60px; right: 60px; height: 1180px; background: #fff; border-radius: 60px; overflow: hidden; font-family: sans-serif }
+.chat * { font-family: -apple-system, Inter, Roboto, Arial, sans-serif }
+.head { position: relative; z-index: 2; height: 190px; background: #f6f6f8; border-bottom: 3px solid #d9d9de; text-align: center; padding-top: 22px; font-size: 34px; color: #111 }
+.head b { display: block; width: 92px; height: 92px; margin: 0 auto 8px; border-radius: 50%; background: #a9a9b0; color: #fff; font-size: 48px; line-height: 92px; font-weight: 600 }
+.back { z-index: 3; position: absolute; left: 36px; top: 60px; font-size: 80px; color: #0a7aff }
+.log { position: absolute; left: 36px; right: 36px; bottom: 140px; display: flex; flex-direction: column; gap: 16px }
+.msg { max-width: 660px; padding: 24px 36px; border-radius: 44px; font-size: 46px; line-height: 1.25; color: #000; background: #e9e9eb; align-self: flex-start }
+.msg.me { background: #0a7aff; color: #fff; align-self: flex-end }
+.stamp { align-self: center; font-size: 30px; color: #8a8a8e; margin: 14px 0 2px; font-weight: 600 }
+.read { align-self: flex-end; font-size: 30px; color: #8a8a8e; font-weight: 600; margin-top: -6px }
+.game { width: 440px; padding: 0; overflow: hidden }
+.game .art { height: 210px; font-size: 120px; line-height: 210px; text-align: center; background: #1f9d6b }
+.game span { display: block; padding: 18px 30px; font-size: 38px }
+.dots { font-size: 56px; letter-spacing: 8px; color: #8a8a8e }
+.input { position: absolute; left: 36px; right: 36px; bottom: 34px; height: 82px; border: 3px solid #d9d9de; border-radius: 42px; padding: 18px 32px; font-size: 34px; color: #a0a0a6 }
 .small { position: absolute; left: 0; right: 0; text-align: center; font-size: 52px; color: #64558c }
 .phones { display: flex; justify-content: center; gap: 36px }
 .phones img { width: 456px; border-radius: 44px; border: 9px solid #241640; background: #fff }
@@ -31,17 +42,25 @@ body { width: 1080px; height: 1920px; overflow: hidden; background: #e8e0ff; col
 </style>
 <div class="title" id="title">When your talking stage takes all day to move</div>
 
-<div class="scene" id="wait">
-  <div class="clock" id="clock">9:00 AM</div>
-  <div class="bubble me" id="sent" style="top:300px">your turn 👀</div>
-  <div class="small" id="seen" style="top:470px">Delivered</div>
-  <div class="bubble them" id="typing" style="top:600px">• • •</div>
-</div>
-
-<div class="scene" id="invite">
-  <div class="bubble me" style="top:80px">ok new plan</div>
-  <div class="bubble me" id="code" style="top:260px">join my code: ZH853</div>
-  <div class="bubble them" id="yes" style="top:470px">omw</div>
+<div class="chat" id="chat">
+  <div class="head"><b>S</b>Sam</div><div class="back">‹</div>
+  <div class="log">
+    <div class="stamp" data-at="0.2">Today 9:00 AM</div>
+    <div class="msg me game" data-at="0.3"><div class="art">🎱</div><span>Your turn</span></div>
+    <div class="msg dots" data-at="1.2" data-to="2.2">•••</div>
+    <div class="stamp" data-at="2.2">9:05 AM</div>
+    <div class="msg game" data-at="2.2"><div class="art">🎱</div><span>Your turn</span></div>
+    <div class="msg me game" data-at="3.4"><div class="art">🎱</div><span>Your turn</span></div>
+    <div class="read" data-at="3.9" data-to="7.6">Delivered</div>
+    <div class="msg dots" data-at="4.6" data-to="5.8">•••</div>
+    <div class="stamp" data-at="6.0">Today 11:48 PM</div>
+    <div class="stamp" data-at="6.8">Tomorrow 2:30 PM</div>
+    <div class="read" data-at="7.6">Read 9:06 AM</div>
+    <div class="msg me" data-at="8.3">ok new plan</div>
+    <div class="msg me" data-at="9.0">join my code: ZH853</div>
+    <div class="msg" data-at="9.8">omw</div>
+  </div>
+  <div class="input">Message</div>
 </div>
 
 <div class="scene" id="ready"><div class="phones"><img src="${shot("ready_a")}"><img src="${shot("ready_b")}"></div></div>
@@ -49,7 +68,7 @@ body { width: 1080px; height: 1920px; overflow: hidden; background: #e8e0ff; col
 
 <div class="scene" id="end">
   <div class="end" style="margin-top:160px">Same kind of games.<br>No waiting.</div>
-  <div class="end name">Quick Play Games<br>on Roblox · 16+</div>
+  <div class="end name">Quick Play Games<br>on Roblox</div>
 </div>
 
 <script>
@@ -61,19 +80,17 @@ const pop = (id, t, at) => {
   $(id).style.transform = "translateY(" + (1 - k) * 30 + "px)";
 };
 window.draw = (t) => {
-  const scene = t < 5 ? "wait" : t < 7.2 ? "invite" : t < 8.6 ? "ready" : t < 10 ? "play" : "end";
-  for (const id of ["wait", "invite", "ready", "play", "end"]) show(id, id === scene);
-  // 9 in the morning to 9 at night, between 1.6 s and 3.8 s
-  const minutes = 540 + Math.round(Math.min(1, Math.max(0, (t - 1.6) / 2.2)) * 48) * 15;
-  const h = Math.floor(minutes / 60);
-  $("clock").textContent = ((h + 11) % 12 + 1) + ":" + String(minutes % 60).padStart(2, "0") + (h < 12 ? " AM" : " PM");
-  pop("sent", t, 0.4);
-  pop("seen", t, 1.0);
-  pop("typing", t, 3.9);
-  if (t > 4.6) $("typing").style.opacity = 0; // they stop typing
-  pop("code", t, 5.7);
-  pop("yes", t, 6.4);
-  $("title").style.display = t < 10 ? "block" : "none";
+  const scene = t < 10.6 ? "chat" : t < 11.8 ? "ready" : t < 13 ? "play" : "end";
+  $("chat").style.display = scene === "chat" ? "block" : "none";
+  for (const id of ["ready", "play", "end"]) show(id, id === scene);
+  for (const el of document.querySelectorAll("[data-at]")) {
+    const at = +el.dataset.at, on = t >= at && t < +(el.dataset.to || 99);
+    const k = Math.min(1, (t - at) / 0.2);
+    el.style.display = on ? "block" : "none";
+    el.style.opacity = k;
+    el.style.transform = "translateY(" + (1 - k) * 24 + "px)";
+  }
+  $("title").style.display = t < 13 ? "block" : "none";
 };
 </script>`;
 
