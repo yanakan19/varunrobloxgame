@@ -1,0 +1,410 @@
+--!strict
+-- One match as the match screen sees it, whether the server runs it or this device does.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Games = require(script.Parent.Games)
+local Net = require(script.Parent.Net)
+local Store = require(script.Parent.Store)
+local Rng = require(ReplicatedStorage.Shared.Rng)
+local Types = require(ReplicatedStorage.Shared.Types)
+
+local TICK = 0.2
+local BACKLOG = 4
+local COUNTDOWN = 3
+
+export type Handlers = {
+	update: (state: any, events: { Types.Event }) -> (), -- may yield while animating
+	applied: () -> (), -- turn, deadline and state have moved on
+	ended: (Types.MatchEnd) -> (),
+}
+
+export type Session = {
+	online: boolean,
+	matchId: string,
+	gameId: string,
+	seat: number,
+	players: { Types.PlayerInfo },
+	level: Types.Level?,
+	state: any,
+	turn: number,
+	deadline: number?,
+	startedAt: number,
+	turnSeconds: number?,
+	ended: Types.MatchEnd?,
+	now: () -> number,
+	act: (action: any) -> (),
+	run: (handlers: Handlers) -> (),
+	destroy: () -> (),
+}
+
+type Item = { update: Types.MatchUpdate?, ending: Types.MatchEnd? }
+
+local Session = {}
+
+local function serverNow(): number
+	return workspace:GetServerTimeNow()
+end
+
+local function copy(value: any): any
+	if type(value) ~= "table" then
+		return value
+	end
+	local out = {}
+	for key, item in value do
+		out[key] = copy(item)
+	end
+	return out
+end
+
+-- The part both kinds share: updates reach the view strictly one at a time.
+local function base(): (Session, (Item) -> (), () -> boolean)
+	local self = { alive = true }
+	local queue: { Item } = {}
+	local handlers: Handlers? = nil
+	local pumping = false
+	local session = {} :: Session
+
+	local function pump()
+		if pumping or not handlers then
+			return
+		end
+		pumping = true
+		task.spawn(function()
+			while self.alive and #queue > 0 do
+				-- Far behind: skip the animations and redraw from the newest state.
+				if #queue > BACKLOG then
+					local newest: Types.MatchUpdate? = nil
+					while queue[1] and queue[1].update do
+						newest = (table.remove(queue, 1) :: Item).update
+					end
+					if newest then
+						local merged = table.clone(newest)
+						merged.events = { { kind = "resync" } }
+						table.insert(queue, 1, { update = merged })
+					end
+				end
+				local item = table.remove(queue, 1) :: Item
+				local current = handlers :: Handlers
+				local update = item.update
+				if update then
+					session.state, session.turn, session.deadline = update.state, update.turn, update.deadline
+					local ok, err = pcall(current.update, update.state, update.events)
+					if not ok then
+						warn("view update failed: " .. tostring(err))
+					end
+					if self.alive then
+						current.applied()
+					end
+				elseif item.ending then
+					session.ended = item.ending
+					current.ended(item.ending)
+				end
+			end
+			pumping = false
+		end)
+	end
+
+	function session.run(value: Handlers)
+		handlers = value
+		pump()
+	end
+
+	function session.destroy()
+		self.alive = false
+		handlers = nil
+		table.clear(queue)
+	end
+
+	function session.now(): number
+		return serverNow() - session.startedAt
+	end
+
+	local function push(item: Item)
+		if self.alive then
+			table.insert(queue, item)
+			pump()
+		end
+	end
+
+	local function idle(): boolean
+		return not pumping and #queue == 0
+	end
+
+	return session, push, idle
+end
+
+function Session.online(start: Types.MatchStart): Session
+	local session, push = base()
+	local rules = Games.rules(start.gameId)
+	session.online = true
+	session.matchId = start.matchId
+	session.gameId = start.gameId
+	session.seat = start.seat
+	session.players = start.players
+	session.state = start.state
+	session.turn = start.turn
+	session.deadline = start.deadline
+	session.startedAt = start.startedAt
+	session.turnSeconds = rules.turnSeconds
+
+	local seq = 0
+	local offUpdate = Net.on("update", function(update: Types.MatchUpdate)
+		if update.matchId == start.matchId and update.seq > seq then
+			seq = update.seq
+			push({ update = update })
+		end
+	end)
+	local offEnd = Net.on("end", function(ending: Types.MatchEnd)
+		if ending.matchId == start.matchId then
+			push({ ending = ending })
+		end
+	end)
+
+	function session.act(action: any)
+		Net.act(start.matchId, action)
+	end
+
+	local stop: () -> () = session.destroy
+	function session.destroy()
+		offUpdate()
+		offEnd()
+		stop()
+	end
+
+	return session
+end
+
+local matches = 0
+
+-- The engine loop from docs/ARCHITECTURE.md, run here. The player is seat 1.
+function Session.cpu(gameId: string, level: Types.Level): Session
+	local session, push, idle = base()
+	local rules = Games.rules(gameId)
+	local cpu = Games.cpu(gameId)
+	matches += 1
+	local random = Random.new()
+	local seed = random:NextInteger(1, 2 ^ 30)
+	local rng = Rng.new(seed + 7)
+	local state = rules.new(seed, random:NextInteger(1, 2))
+
+	local profile: Types.Profile? = Store.get("profile")
+	session.online = false
+	session.matchId = "cpu" .. matches
+	session.gameId = gameId
+	session.seat = 1
+	session.level = level
+	session.players = {
+		{
+			userId = if profile then profile.userId else 0,
+			name = if profile then profile.name else "You",
+			level = if profile then profile.level else 1,
+		},
+		{ userId = 0, name = "CPU", level = 0, cpu = level },
+	}
+	session.startedAt = serverNow() + COUNTDOWN
+	session.turnSeconds = rules.turnSeconds
+	session.state = copy(rules.view(state, 1))
+	session.turn = rules.turn(state)
+
+	local deadline: number? = nil
+	local function setDeadline(now: number, pause: number)
+		if rules.duration then
+			deadline = session.startedAt + rules.duration
+		elseif rules.turnSeconds and rules.turn(state) ~= 0 then
+			deadline = session.startedAt + math.max(now, 0) + rules.turnSeconds + pause
+		else
+			deadline = nil
+		end
+	end
+	setDeadline(0, 0)
+	session.deadline = deadline
+
+	local seq = 0
+	local done = false
+	local misses = { 0, 0 }
+	local queued: any = nil
+	local thinking = false
+	local wake = 0
+	local connection: RBXScriptConnection? = nil
+
+	local function halt()
+		done = true
+		if connection then
+			connection:Disconnect()
+			connection = nil
+		end
+	end
+
+	local function report(result: Types.Result, seconds: number)
+		local outcome: "win" | "loss" | "draw" = if result.winner == 0
+			then "draw"
+			elseif result.winner == 1 then "win"
+			else "loss"
+		task.spawn(function()
+			local reply = Net.call("CpuResult", {
+				gameId = gameId,
+				level = level,
+				outcome = outcome,
+				seconds = math.floor(seconds),
+				score = result.score,
+			})
+			local mine: Types.Profile? = Store.get("profile")
+			local xp: Types.XpGain = if reply.ok and reply.data
+				then reply.data
+				else {
+					gained = 0,
+					xp = if mine then mine.xp else 0,
+					level = if mine then mine.level else 1,
+					leveledUp = false,
+				}
+			if mine and reply.ok then
+				local updated = table.clone(mine)
+				updated.xp, updated.level = xp.xp, xp.level
+				Store.set("profile", updated)
+			end
+			push({ ending = { matchId = session.matchId, result = result, outcome = outcome, xp = xp } })
+		end)
+	end
+
+	local function send(events: { Types.Event }, result: Types.Result?)
+		seq += 1
+		local mine = {}
+		for _, event in events do
+			if event.only == nil or event.only == 1 then
+				table.insert(mine, copy(event))
+			end
+		end
+		local ending = result or rules.result(state)
+		if ending then
+			deadline = nil
+		end
+		push({
+			update = {
+				matchId = session.matchId,
+				seq = seq,
+				state = copy(rules.view(state, 1)),
+				events = mine,
+				deadline = deadline,
+				turn = rules.turn(state),
+			},
+		})
+		if ending then
+			halt()
+			report(ending, session.now())
+		end
+	end
+
+	local function apply(seat: number, action: any, now: number)
+		local events = rules.apply(state, seat, action, now)
+		local pause = 0
+		for _, event in events do
+			pause += event.pause or 0
+		end
+		setDeadline(now, pause)
+		send(events)
+	end
+
+	local function think(now: number)
+		thinking = true
+		task.spawn(function()
+			local ok, wait, action = pcall(cpu.next, state, 2, level, rng, now)
+			thinking = false
+			if done then
+				return
+			end
+			if not ok then
+				warn("cpu failed: " .. tostring(wait))
+				wait, action = 1, nil
+			end
+			queued = action
+			wake = session.now() + math.max(wait, 0.05)
+		end)
+	end
+
+	local function cpuStep(now: number)
+		local turn = rules.turn(state)
+		if thinking or now < wake or (turn ~= 0 and turn ~= 2) then
+			return
+		end
+		-- In turn games the CPU lets the player's animations finish first.
+		if turn == 2 and not idle() then
+			return
+		end
+		if queued ~= nil then
+			local action = queued
+			queued = nil
+			if rules.validate(state, 2, action, now) then
+				misses[2] = 0
+				apply(2, action, now)
+				return
+			end
+		end
+		think(now)
+	end
+
+	local elapsed = 0
+	local function step(delta: number)
+		if done then
+			return
+		end
+		local now = session.now()
+		if now < 0 then
+			return
+		end
+		cpuStep(now)
+		elapsed += delta
+		if done or elapsed < TICK then
+			return
+		end
+		elapsed = 0
+		if rules.tick then
+			local events = (rules.tick :: any)(state, now)
+			if #events > 0 or rules.result(state) then
+				send(events)
+			end
+		end
+		if done then
+			return
+		end
+		if rules.duration and now >= rules.duration then
+			local events = rules.finish(state, now)
+			send(events, rules.result(state) or { winner = 0, reason = "time" })
+			return
+		end
+		local turn = rules.turn(state)
+		-- The clock only runs once the board has caught up.
+		if turn ~= 0 and deadline and serverNow() > deadline and idle() and rules.timeout then
+			misses[turn] += 1
+			if misses[turn] >= 2 then
+				send({}, { winner = 3 - turn, reason = "timeout" })
+			else
+				apply(turn, (rules.timeout :: any)(state, turn), now)
+			end
+		end
+	end
+	connection = RunService.Heartbeat:Connect(step)
+
+	function session.act(action: any)
+		local now = session.now()
+		if done then
+			return
+		end
+		if now >= 0 and rules.validate(state, 1, action, now) then
+			misses[1] = 0
+			apply(1, action, now)
+		else
+			send({ { kind = "resync" } })
+		end
+	end
+
+	local stop: () -> () = session.destroy
+	function session.destroy()
+		halt()
+		stop()
+	end
+
+	return session
+end
+
+return Session

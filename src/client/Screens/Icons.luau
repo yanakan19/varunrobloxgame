@@ -1,0 +1,224 @@
+--!strict
+-- One small drawing per game, made of frames so both themes get it for free.
+local Kit = require(script.Parent.Parent.Ui.Kit)
+local Theme = require(script.Parent.Parent.Ui.Theme)
+
+local Icons = {}
+
+type Draw = (root: Frame, s: number) -> ()
+
+-- Everything is laid out on a 100 x 100 grid; `s` turns grid units into pixels.
+local function box(
+	parent: Instance,
+	x: number,
+	y: number,
+	w: number,
+	h: number,
+	token: Theme.Token,
+	round: number?,
+	rotation: number?
+): Frame
+	return Kit.new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(x / 100, y / 100),
+		Size = UDim2.fromScale(w / 100, h / 100),
+		Rotation = rotation or 0,
+		Theme = { BackgroundColor3 = token },
+		Parent = parent,
+	}, if round then { Kit.new("UICorner", { CornerRadius = UDim.new(round, 0) }) } else nil)
+end
+
+local function dot(parent: Instance, x: number, y: number, d: number, token: Theme.Token): Frame
+	return box(parent, x, y, d, d, token, 0.5)
+end
+
+local function ring(parent: Instance, x: number, y: number, d: number, token: Theme.Token, thick: number)
+	local frame = box(parent, x, y, d, d, token, 0.5)
+	frame.BackgroundTransparency = 1
+	Kit.new("UIStroke", { Thickness = math.max(1, thick), Theme = { Color = token }, Parent = frame })
+end
+
+local function letter(
+	parent: Instance,
+	x: number,
+	y: number,
+	d: number,
+	fill: Theme.Token,
+	ink: Theme.Token,
+	text: string,
+	s: number
+)
+	local tile = box(parent, x, y, d, d, fill, 0.22)
+	Kit.text(text, math.floor(d * s * 0.66), {
+		Size = UDim2.fromScale(1, 1),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextTruncate = Enum.TextTruncate.None,
+		FontFace = Theme.Bold,
+		Theme = { TextColor3 = ink },
+		Parent = tile,
+	})
+end
+
+local drawings: { [string]: Draw } = {}
+
+function drawings.FourInARow(root)
+	box(root, 50, 52, 96, 80, "well", 0.14)
+	local rows = {
+		{ "", "", "", "" },
+		{ "", "", "opp", "you" },
+		{ "", "opp", "you", "opp" },
+		{ "you", "you", "you", "you" },
+	}
+	for r, row in rows do
+		for c, who in row do
+			local x, y = 16 + (c - 1) * 22.7, 22 + (r - 1) * 20
+			dot(root, x, y, 16.5, if who == "" then "card" else who :: any)
+			if r == 4 then
+				dot(root, x, y, 6, "onColor")
+			end
+		end
+	end
+end
+
+function drawings.TicTacToe(root, s)
+	for _, at in { 35, 65 } do
+		box(root, at, 50, 4, 88, "line", 0.5)
+		box(root, 50, at, 88, 4, "line", 0.5)
+	end
+	for _, p in { { 20, 20 }, { 50, 50 }, { 80, 80 } } do
+		box(root, p[1], p[2], 24, 6.5, "you", 0.5, 45)
+		box(root, p[1], p[2], 24, 6.5, "you", 0.5, -45)
+	end
+	ring(root, 80, 20, 15, "opp", 5.5 * s)
+	ring(root, 20, 50, 15, "opp", 5.5 * s)
+end
+
+function drawings.DotsAndBoxes(root)
+	box(root, 33, 33, 29, 29, "youSoft")
+	box(root, 67, 67, 29, 29, "oppSoft")
+	-- across (column, row) and down (column, row)
+	local across: { { any } } =
+		{ { 1, 1, "you" }, { 1, 2, "you" }, { 2, 2, "opp" }, { 2, 3, "opp" }, { 2, 1, "opp" } }
+	local down: { { any } } =
+		{ { 1, 1, "you" }, { 2, 1, "you" }, { 2, 2, "opp" }, { 3, 2, "opp" }, { 1, 2, "you" } }
+	for _, line in across do
+		box(root, -1 + line[1] * 34, -18 + line[2] * 34, 34, 6, line[3] :: any)
+	end
+	for _, line in down do
+		box(root, -18 + line[1] * 34, -1 + line[2] * 34, 6, 34, line[3] :: any)
+	end
+	for r = 0, 2 do
+		for c = 0, 2 do
+			dot(root, 16 + c * 34, 16 + r * 34, 11, "text")
+		end
+	end
+end
+
+function drawings.WordGuess(root, s)
+	local rows = {
+		{ "well", "near", "well" },
+		{ "near", "good", "well" },
+		{ "good", "good", "good" },
+	}
+	local word = { "W", "I", "N" }
+	for r, row in rows do
+		for c, fill in row do
+			local x, y = 18 + (c - 1) * 32, 18 + (r - 1) * 32
+			if r == 3 then
+				letter(root, x, y, 29, fill :: any, "onColor", word[c], s)
+			else
+				box(root, x, y, 29, 29, fill :: any, 0.22)
+			end
+		end
+	end
+end
+
+function drawings.WordHunt(root, s)
+	local letters = { "C", "A", "S", "O", "T", "E", "R", "N", "P" }
+	local path = { [1] = true, [2] = true, [5] = true }
+	-- The swipe: C across to A, then down to T.
+	box(root, 34, 18, 32, 9, "you", 0.5)
+	box(root, 50, 34, 9, 32, "you", 0.5)
+	for i, char in letters do
+		local c, r = (i - 1) % 3, (i - 1) // 3
+		letter(
+			root,
+			18 + c * 32,
+			18 + r * 32,
+			27,
+			if path[i] then "you" else "well",
+			if path[i] then "onColor" else "text",
+			char,
+			s
+		)
+	end
+end
+
+function drawings.MathBattle(root)
+	box(root, 27, 30, 44, 44, "you", 0.26)
+	box(root, 73, 30, 44, 44, "opp", 0.26)
+	box(root, 27, 30, 24, 7, "onColor", 0.5)
+	box(root, 27, 30, 7, 24, "onColor", 0.5)
+	box(root, 73, 30, 26, 7, "onColor", 0.5, 45)
+	box(root, 73, 30, 26, 7, "onColor", 0.5, -45)
+	-- the tug of war
+	box(root, 50, 75, 92, 15, "oppSoft", 0.5)
+	box(root, 33, 75, 58, 15, "you", 0.5)
+	box(root, 62, 75, 7, 30, "text", 0.5)
+end
+
+function drawings.Flags(root)
+	box(root, 15, 53, 7, 88, "text", 0.5)
+	dot(root, 15, 9, 13, "near")
+	for i, token in { "you", "well", "opp" } do
+		box(root, 30 + (i - 1) * 24.5, 36, 25, 50, token :: any)
+	end
+	dot(root, 54.5, 36, 15, "near")
+	-- four choices, one right
+	for i = 0, 3 do
+		box(root, 36 + (i % 2) * 37, 74 + (i // 2) * 17, 33, 12, if i == 1 then "good" else "line", 0.4)
+	end
+end
+
+function drawings.CupPong(root)
+	local function cup(x: number, y: number, token: Theme.Token)
+		box(root, x, y + 8, 21, 20, token, 0.2)
+		box(root, x, y - 2, 27, 8, token, 0.5)
+		box(root, x, y - 2, 19, 3.5, "card", 0.5)
+	end
+	cup(22, 45, "opp")
+	cup(50, 45, "opp")
+	cup(78, 45, "opp")
+	cup(36, 67, "you")
+	cup(64, 67, "you")
+	cup(50, 86, "you")
+	-- the throw
+	for _, p in { { 8, 34, 4 }, { 18, 20, 5 }, { 31, 11, 6 } } do
+		dot(root, p[1], p[2], p[3], "line")
+	end
+	dot(root, 50, 13, 18, "text")
+end
+
+local function fallback(root: Frame)
+	box(root, 36, 40, 44, 44, "you", 0.25, -10)
+	box(root, 64, 60, 44, 44, "opp", 0.5)
+	dot(root, 50, 50, 14, "card")
+end
+
+-- A square drawing `size` pixels across.
+function Icons.draw(gameId: string, size: number, props: Kit.Props?): Frame
+	local all: Kit.Props = { Name = "Icon", Size = UDim2.fromOffset(size, size) }
+	for key, value in props or {} do
+		all[key] = value
+	end
+	local root = Kit.group(all)
+	local drawing = drawings[gameId]
+	if drawing then
+		drawing(root, size / 100)
+	else
+		fallback(root)
+	end
+	return root
+end
+
+return Icons

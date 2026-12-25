@@ -1,0 +1,526 @@
+--!strict
+-- Where the app goes next: the actions screens call, and what server pushes do.
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+
+local Friends = require(script.Parent.Friends)
+local Games = require(script.Parent.Games)
+local Net = require(script.Parent.Net)
+local Router = require(script.Parent.Router)
+local Session = require(script.Parent.Session)
+local Store = require(script.Parent.Store)
+
+local Screens = script.Parent.Parent.Screens
+local Banner = require(Screens.Banner)
+local Boot = require(Screens.Boot)
+local Common = require(Screens.Common)
+local JoinCode = require(Screens.JoinCode)
+local Match = require(Screens.Match)
+local Profile = require(Screens.Profile)
+local Room = require(Screens.Room)
+local Search = require(Screens.Search)
+local Sheets = require(Screens.Sheets)
+local Shell = require(Screens.Shell)
+local Toast = require(Screens.Toast)
+
+local Kit = require(script.Parent.Parent.Ui.Kit)
+local Sound = require(script.Parent.Parent.Ui.Sound)
+local Theme = require(script.Parent.Parent.Ui.Theme)
+local Types = require(game:GetService("ReplicatedStorage").Shared.Types)
+
+local MEET = 1.5 -- seconds the "match found" moment gets before the board covers it
+
+local App = {}
+
+-- Screens receive this table; typed loosely so they need not require it back.
+local app: any = { versus = {} }
+
+local shell: Shell.Shell
+local match: Match.Controller? = nil
+local room: Room.RoomScreen? = nil
+local search: Search.Search? = nil
+local searchSince = 0
+local metAt = 0
+local busy = false
+
+local invites: { { invite: Types.Invite, at: number } } = {}
+local banner: Banner.Banner? = nil
+
+function app.toast(text: string)
+	Toast.show(app.overlay, text)
+end
+
+local function call(op: any, payload: any?): Types.Reply
+	local reply = Net.call(op, payload)
+	if not reply.ok then
+		app.toast(reply.err or "That did not work. Try again.")
+	end
+	return reply
+end
+
+-- Invites -------------------------------------------------------------------
+
+local showInvite: () -> ()
+
+local function matchOpen(): boolean
+	return match ~= nil and match.screen.alive
+end
+
+local function joined(data: any)
+	if data and data.room then
+		app.onRoom(data.room)
+	elseif data and data.moving then
+		app.moving()
+	end
+end
+
+function showInvite()
+	if banner or matchOpen() then
+		return
+	end
+	while invites[1] and os.clock() - invites[1].at >= Banner.LIFE do
+		table.remove(invites, 1)
+	end
+	local entry = table.remove(invites, 1)
+	if not entry then
+		return
+	end
+	local shown: Banner.Banner
+	shown = Banner.show(app.overlay, entry.invite, function(accept: boolean)
+		banner = nil
+		task.spawn(function()
+			local reply = call("InviteReply", { id = entry.invite.id, accept = accept })
+			if reply.ok and accept then
+				joined(reply.data)
+			end
+			showInvite()
+		end)
+	end)
+	banner = shown
+	task.delay(Banner.LIFE + 0.5, function()
+		if banner == shown then
+			banner = nil
+			showInvite()
+		end
+	end)
+end
+
+-- Matches -------------------------------------------------------------------
+
+function app.closeMatch()
+	local open = match
+	match = nil
+	if open then
+		open.close()
+	end
+	task.defer(showInvite)
+end
+
+local function openMatch(session: any, warmup: string?)
+	if banner then
+		banner.close()
+		banner = nil
+	end
+	local opened: Match.Controller
+	opened = Match.open(app, session, warmup)
+	match = opened
+	-- However it closes (Escape, a new screen), forget it.
+	opened.screen.maid:add(function()
+		if match == opened then
+			match = nil
+			task.defer(showInvite)
+		end
+	end)
+end
+
+function app.playCpu(gameId: string, level: Types.Level, warmup: string?)
+	if not Games.has(gameId) or not Games.hasCpu(gameId) then
+		app.toast("The CPU cannot play that one yet.")
+		return
+	end
+	Router.dismiss()
+	openMatch(Session.cpu(gameId, level), warmup)
+end
+
+function app.warmupKind(): string?
+	return if match then match.warmup else nil
+end
+
+function app.react(index: number)
+	task.spawn(Net.call, "React", { emoji = index })
+end
+
+local function onStart(start: Types.MatchStart)
+	if not Games.has(start.gameId) then
+		app.toast("This game is not available here.")
+		return
+	end
+	if match and match.session.matchId == start.matchId then
+		return
+	end
+	app.endSearch()
+	Router.dismiss()
+	app.closeMatch()
+	local session = Session.online(start) -- listens straight away
+	-- Let the two cards meet first, if there is time before the match begins.
+	local wait = math.min(MEET - (os.clock() - metAt), start.startedAt - workspace:GetServerTimeNow())
+	if wait > 0 then
+		task.wait(wait)
+		if not Store.get("room") then
+			session.destroy() -- left while the cards were meeting
+			return
+		end
+	end
+	openMatch(session, nil)
+end
+
+-- Rooms ---------------------------------------------------------------------
+
+function app.roomCode(): string?
+	local current: Types.Room? = Store.get("room")
+	return if current then current.code else nil
+end
+
+local function closeRoom()
+	local open = room
+	room = nil
+	if open then
+		open.screen.close()
+	end
+end
+
+local function showRoom(value: Types.Room)
+	if room and room.screen.alive then
+		room.update(value)
+	else
+		room = Room.open(app, value)
+	end
+end
+
+function app.onRoom(value: Types.Room?)
+	local before: Types.Room? = Store.get("room")
+	Store.set("room", value)
+	local current = match
+	if not value then
+		closeRoom()
+		if current then
+			current.roomChanged(nil)
+		end
+		return
+	end
+	if value.phase == "starting" and (not before or before.phase ~= "starting") then
+		metAt = os.clock()
+	end
+	app.endSearch()
+	Router.dismissJoin()
+	if current and current.screen.alive then
+		if not current.session.online then
+			if value.phase ~= "starting" and current.warmup == "room" then
+				showRoom(value)
+				return
+			end
+			app.closeMatch()
+		elseif current.over() and value.phase == "starting" then
+			app.closeMatch()
+		else
+			current.roomChanged(value)
+			if room and room.screen.alive then
+				room.update(value)
+			end
+			return
+		end
+	end
+	showRoom(value)
+end
+
+function app.playFriend(gameId: string)
+	if busy then
+		return
+	end
+	busy = true
+	Router.dismiss()
+	task.spawn(function()
+		if Store.get("room") then
+			call("RoomGame", { gameId = gameId })
+		else
+			local reply = call("RoomCreate", { gameId = gameId })
+			if reply.ok and reply.data then
+				app.onRoom(reply.data)
+			end
+		end
+		busy = false
+	end)
+end
+
+function app.changeGame()
+	Sheets.pick("Change game", function(gameId: string)
+		task.spawn(function()
+			call("RoomGame", { gameId = gameId })
+			if match and match.over() then
+				match.showResult()
+			end
+		end)
+	end)
+end
+
+function app.rematch()
+	task.spawn(call, "Rematch", {})
+end
+
+function app.roomInvite(userId: number)
+	task.spawn(call, "RoomInvite", { userId = userId })
+end
+
+function app.leaveRoom()
+	Router.dismiss()
+	app.closeMatch()
+	closeRoom()
+	Store.set("room", nil)
+	task.spawn(call, "RoomLeave", {})
+end
+
+function app.confirmLeaveRoom()
+	local current: Types.Room? = Store.get("room")
+	if current and (#current.members > 1 or #current.invites > 0) then
+		Sheets.confirm(
+			"Leave this room?",
+			"Its code will stop working for you.",
+			"Leave",
+			"Stay",
+			app.leaveRoom
+		)
+	else
+		app.leaveRoom()
+	end
+end
+
+-- Invite from the Friends tab: make a room first if there is none.
+function app.inviteFriend(friend: Friends.Friend?)
+	local function send()
+		local code = app.roomCode()
+		if not code then
+			return
+		end
+		if friend and friend.inGame then
+			app.roomInvite(friend.userId)
+		elseif not Friends.prompt(code, if friend then friend.userId else nil) then
+			app.toast("Roblox invites are not available here. Share the code instead.")
+		end
+	end
+	Sheets.pick("What do you want to play?", function(gameId: string)
+		task.spawn(function()
+			local reply = call("RoomCreate", { gameId = gameId })
+			if reply.ok and reply.data then
+				app.onRoom(reply.data)
+				send()
+			end
+		end)
+	end)
+end
+
+function app.joinScreen()
+	JoinCode.open(app)
+end
+
+-- Returns the text to show when it did not work. Yields.
+function app.joinCode(code: string): string?
+	local reply = Net.call("RoomJoin", { code = code })
+	if not reply.ok then
+		return reply.err
+	end
+	joined(reply.data)
+	return nil
+end
+
+-- Shown while Roblox teleports us to the room's server.
+function app.moving()
+	Router.push("Moving", "none", function(screen)
+		local column = Common.page(screen.frame, 420, 12, 180)
+		Common.centered("Moving you over", 28, nil, { LayoutOrder = 1, Parent = column })
+		Common.centered("Joining your friend's server.", 16, "quiet", { LayoutOrder = 2, Parent = column })
+		Common.button("Stay here", "soft", screen.close, { LayoutOrder = 3, Parent = column })
+		screen.maid:add(task.delay(40, function()
+			screen.close()
+			app.toast("Could not move servers. Try the code again.")
+		end))
+	end)
+end
+
+-- Matchmaking ---------------------------------------------------------------
+
+function app.searchSince(): number
+	return searchSince
+end
+
+function app.endSearch()
+	local open = search
+	search = nil
+	if open then
+		open.screen.close()
+	end
+end
+
+local function openSearch(gameIds: { string })
+	searchSince = os.clock()
+	search = Search.open(app, gameIds, searchSince)
+end
+
+function app.quickPicker()
+	Sheets.quick(app)
+end
+
+function app.quickMatch(gameIds: { string })
+	if search then
+		return
+	end
+	Router.dismiss()
+	openSearch(gameIds)
+	local mine = search
+	task.spawn(function()
+		local reply = call("QueueJoin", { gameIds = gameIds })
+		if not reply.ok and search == mine then
+			app.endSearch()
+		end
+	end)
+end
+
+function app.cancelQueue()
+	app.endSearch()
+	task.spawn(call, "QueueLeave", {})
+end
+
+local function onQueue(data: any)
+	if data.state == "idle" then
+		app.endSearch()
+		return
+	end
+	if not search then
+		return
+	end
+	if data.state == "found" or data.state == "moving" then
+		search.status(if data.state == "found" then "Found someone" else "Joining their server")
+		if match and match.warmup == "queue" then
+			app.closeMatch()
+		end
+	end
+end
+
+-- Everything else -----------------------------------------------------------
+
+function app.openGame(gameId: string, from: GuiObject?)
+	Sheets.game(app, gameId, from)
+end
+
+function app.tab(name: string)
+	Router.closeAll()
+	shell.show(name)
+end
+
+function app.showProfile(userId: number, name: string?)
+	if userId == Players.LocalPlayer.UserId then
+		app.tab("Profile")
+	else
+		Profile.open(app, userId, name)
+	end
+end
+
+local function applySettings(settings: Types.Settings)
+	Sound.enabled = settings.sound
+	Theme.set(settings.theme)
+	Store.set("settings", settings)
+end
+
+function app.saveSettings(settings: Types.Settings)
+	applySettings(settings)
+	task.spawn(call, "Settings", settings)
+end
+
+local function listen()
+	Net.on("counts", function(counts)
+		Store.set("counts", counts)
+	end)
+	Net.on("room", function(data)
+		app.onRoom(data.room)
+	end)
+	Net.on("start", onStart)
+	Net.on("queue", onQueue)
+	Net.on("invite", function(invite: Types.Invite)
+		table.insert(invites, { invite = invite, at = os.clock() })
+		showInvite()
+	end)
+	Net.on("inviteClosed", function(data)
+		for i = #invites, 1, -1 do
+			if invites[i].invite.id == data.id then
+				table.remove(invites, i)
+			end
+		end
+		if banner and banner.id == data.id then
+			banner.close()
+			banner = nil
+			showInvite()
+		end
+	end)
+	Net.on("toast", function(data)
+		app.toast(data.text)
+	end)
+	Net.on("react", function(data)
+		if match and match.session.online then
+			match.react(data.userId, data.emoji)
+		end
+	end)
+	Net.on("opponentAway", function(data)
+		if match and match.session.online then
+			match.away(data.away, data["until"])
+		end
+	end)
+end
+
+local function keys()
+	UserInputService.InputBegan:Connect(function(input: InputObject)
+		local key = input.KeyCode
+		if key == Enum.KeyCode.Escape or key == Enum.KeyCode.ButtonB then
+			Router.back()
+		elseif
+			(key == Enum.KeyCode.Return or key == Enum.KeyCode.KeypadEnter)
+			and not UserInputService:GetFocusedTextBox()
+		then
+			Router.enter()
+		end
+	end)
+end
+
+-- `root` holds the app; `overlay` sits above it for banners and toasts.
+function App.start(root: Frame, overlay: Frame)
+	app.overlay = overlay
+	local boot = Boot.open(overlay)
+	Net.start()
+	listen()
+
+	local function load()
+		local reply = Net.call("Bootstrap", {})
+		if not reply.ok or not reply.data then
+			boot.fail(reply.err or "Could not load. Try again.", function()
+				task.spawn(load)
+			end)
+			return
+		end
+		local data: Types.Bootstrap = reply.data
+		applySettings(data.settings)
+		Store.set("profile", data.profile)
+		Store.set("counts", data.counts)
+		local tabs = Kit.group({ Name = "Tabs", Parent = root })
+		Router.start(root, tabs)
+		shell = Shell.build(tabs, app)
+		keys()
+		boot.done()
+		if data.room then
+			app.onRoom(data.room)
+		end
+		if data.notice then
+			app.toast(data.notice)
+		end
+	end
+	load()
+end
+
+return App
