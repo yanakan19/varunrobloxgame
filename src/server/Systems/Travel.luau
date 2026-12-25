@@ -186,7 +186,22 @@ function Travel.join(player: Player, code: string, hint: Rooms.Entry?, arrival: 
 				if hops >= 2 then
 					return nil, "That room is full"
 				end
-				go(player, code, entry, hops)
+				-- Still in their lobby if it fails; the push puts it back on screen.
+				local mine = Rooms.of(userId)
+				go(
+					player,
+					code,
+					entry,
+					hops,
+					if mine and mine.lobby
+						then function()
+							local still = Rooms.of(userId)
+							if still then
+								Rooms.push(still)
+							end
+						end
+						else nil
+				)
 				return { moving = true }
 			end
 		end
@@ -239,8 +254,14 @@ function Travel.arrive(player: Player): string?
 	return err
 end
 
+-- Gone while on the way to another room: they have left this lobby, not dropped.
 function Travel.forget(player: Player)
+	local trip = trips[player]
 	trips[player] = nil
+	local room = Rooms.of(player.UserId)
+	if trip and room and room.lobby and room.code ~= trip.code then
+		Rooms.leave(player.UserId)
+	end
 end
 
 function Travel.init()
@@ -280,6 +301,10 @@ function Travel.init()
 			lobby = room.entry.lobby,
 			members = room.entry.members,
 		}
+		-- We know the newest choices; the mover only read what was last written.
+		if entry.lobby then
+			Rooms.publish(room.code, entry)
+		end
 		go(host, room.code, entry, 0, function()
 			room.moved = false
 			Rooms.publish(room.code, room.entry)

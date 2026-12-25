@@ -415,6 +415,8 @@ function Records.record(summary: Summary): { Outcome }
 	local function saveable(userId: number): boolean
 		return Profiles.data(userId) == nil or Profiles.loaded(userId)
 	end
+	-- Given up before there was a game to speak of. A real finish always counts.
+	local quick = summary.quitter ~= nil and summary.seconds < Xp.MIN_MATCH_SECONDS
 	local bothSaveable = saveable(a.userId) and saveable(b.userId)
 
 	for seat, player in summary.players do
@@ -438,7 +440,10 @@ function Records.record(summary: Summary): { Outcome }
 		local gained = 0
 		local best: Types.Best? = nil
 		local data = Profiles.data(player.userId)
-		if data and Profiles.loaded(player.userId) then
+		if quick and summary.quitter ~= seat then
+			-- Nothing was played: no win, streak, board or flair from it.
+			data = nil
+		elseif data and Profiles.loaded(player.userId) then
 			gained, best = apply(data, match, player.userId)
 		else
 			-- Moved servers with the match unfinished: their new session applies it.
@@ -451,7 +456,7 @@ function Records.record(summary: Summary): { Outcome }
 		outcomes[seat] = { outcome = outcome, xp = gain(data, gained), best = best }
 	end
 
-	if bothSaveable then
+	if bothSaveable and not quick then
 		local pair = key(a.userId, b.userId)
 		local smaller = if a.userId < b.userId then 1 else 2
 		local outcome = outcomes[smaller].outcome

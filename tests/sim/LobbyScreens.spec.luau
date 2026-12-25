@@ -284,4 +284,38 @@ return function(t)
 		tap(world, a, "Done", 1)
 		t.eq(theirs(), 2)
 	end)
+
+	t.test("friends are asked for once, however often the lobby redraws", function()
+		local world, a, _, one = boot(PHONE)
+		tap(world, a, "CreateLobby", 1.5)
+		seen(world, a, "Sam")
+		local c = one:join({ UserId = 3, Name = "Zed", viewport = PHONE })
+		world:setFriends(1, 3)
+		world:advance(2)
+		for _, name in { "One Game", "Game Mix" } do
+			tap(world, a, name, 1)
+		end
+		t.ok(not a:findText("Zed"), "not asked again\n" .. a:tree())
+		seen(world, a, "Sam")
+		t.ok(c)
+	end)
+
+	t.test("accepting an invite elsewhere that fails keeps your lobby", function()
+		local world, a, b = boot(PHONE, true)
+		tap(world, a, "CreateLobby", 1.5)
+		local code = codeOf(a)
+		world.teleportHook = function()
+			return { result = Enum.TeleportResult.Failure }
+		end
+		b:run(function()
+			local call = game:GetService("ReplicatedStorage").Remotes.Call
+			call:InvokeServer("LobbyCreate")
+			call:InvokeServer("RoomInvite", { userId = 1 })
+		end)
+		world:advance(2)
+		tap(world, a, "Accept", 1)
+		tap(world, a, "Confirm", 20)
+		t.ok(a:find({ Name = "RoomCode" }), "still in the lobby\n" .. a:tree())
+		t.eq(codeOf(a), code)
+	end)
 end

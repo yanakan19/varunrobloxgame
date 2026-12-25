@@ -64,7 +64,6 @@ export type Room = {
 	moved: boolean, -- now lives elsewhere: leave the published code alone
 	closed: boolean,
 	lobby: any?, -- Lobby's own state, when the room is one
-	published: string?, -- Lobby's: what the registry was last told
 }
 
 -- What a room asks of the lobby system.

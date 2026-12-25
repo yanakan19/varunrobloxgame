@@ -117,7 +117,22 @@ function showInvite()
 			end)
 		end
 		if accept and inLobby() then
-			app.confirmLeaveRoom(answer)
+			-- The server takes them out only once they really go.
+			Sheets.confirm(
+				"Leave the lobby?",
+				"You leave it for their invite.",
+				"Leave Lobby",
+				"Stay",
+				function()
+					local now: Types.Room? = Store.get("room")
+					if now and now.lobby and now.lobby.stage == "game" then
+						app.leaveLobby(answer)
+					else
+						app.closeMatch() -- a warm-up
+						answer()
+					end
+				end
+			)
 		else
 			answer()
 		end

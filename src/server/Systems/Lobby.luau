@@ -8,7 +8,6 @@ local Matches = require(script.Parent.Matches)
 local Net = require(script.Parent.Net)
 local Profiles = require(script.Parent.Profiles)
 local Rooms = require(script.Parent.Rooms)
-local Travel = require(script.Parent.Travel)
 local Catalog = require(ReplicatedStorage.Shared.Catalog)
 local Settings = require(ReplicatedStorage.Shared.Settings)
 local Types = require(ReplicatedStorage.Shared.Types)
@@ -17,6 +16,7 @@ local IDLE = 10 * 60 -- alone, or waiting with nothing happening
 local WARNING = 60
 local SHOW_BOARD = 2 -- the finished board is seen before the countdown is
 local COUNTDOWN = 10
+local WRITE_EVERY = 5 -- seconds between writes of the choices to the code registry
 local KEPT = 60 -- a lost player's place: 30 s for the game, then a little longer
 local MOST = 10
 local SURPRISE = 6
@@ -43,6 +43,10 @@ type State = {
 	activity: number,
 	aloneSince: number,
 	warned: boolean,
+	who: string?, -- host, members and code as last written
+	what: string?, -- the choices as last written
+	wroteAt: number,
+	writing: boolean, -- a later write is waiting
 }
 
 local Lobby = {}
@@ -111,7 +115,39 @@ local function current(lobby: State): string
 	return if lobby.play == "mix" then lobby.picks[1] or lobby.gameId else lobby.gameId
 end
 
--- Tells both, and keeps what is published under the code up to date.
+local function choices(room: Rooms.Room): string
+	local lobby = state(room)
+	return `{room.entry.gameId} {lobby.play} {lobby.gameId} {lobby.rounds} {table.concat(lobby.picks, ",")} {lobby.order} {lobby.length}`
+end
+
+-- Keeps what is published under the code up to date. Who is in it, the host and the
+-- code go at once; choices at most every few seconds, always ending with the newest.
+local function write(room: Rooms.Room)
+	local lobby = state(room)
+	if room.closed then
+		return
+	end
+	local who = `{room.code} {room.hostId} {table.concat(room.entry.members or {}, ",")}`
+	local what = choices(room)
+	if who == lobby.who then
+		if what == lobby.what or lobby.writing then
+			return
+		end
+		local wait = lobby.wroteAt + WRITE_EVERY - os.clock()
+		if wait > 0 then
+			lobby.writing = true
+			task.delay(wait, function()
+				lobby.writing = false
+				write(room)
+			end)
+			return
+		end
+	end
+	lobby.who, lobby.what, lobby.wroteAt = who, what, os.clock()
+	Rooms.register(room)
+end
+
+-- Tells both, and the registry.
 local function publish(room: Rooms.Room)
 	if room.closed then
 		return
@@ -123,13 +159,9 @@ local function publish(room: Rooms.Room)
 		table.insert(ids, member.userId)
 	end
 	local entry = room.entry
-	local signature = `{room.gameId} {room.hostId} {table.concat(ids, ",")} {lobby.rev}`
 	entry.gameId, entry.hostId = room.gameId, room.hostId
 	entry.members, entry.lobby = ids, config(lobby)
-	if room.published ~= signature then
-		room.published = signature
-		Rooms.register(room)
-	end
+	write(room)
 	Rooms.push(room)
 	Rooms.changed()
 end
@@ -367,6 +399,8 @@ function hooks.new(room, from)
 		activity = os.clock(),
 		aloneSince = os.clock(),
 		warned = false,
+		wroteAt = -math.huge,
+		writing = false,
 	}
 	room.lobby = lobby
 end
@@ -784,14 +818,6 @@ function Lobby.init()
 			Rooms.push(room)
 		end
 		return nil
-	end)
-
-	-- Off to another room: this lobby is left properly, not dropped.
-	Travel.onDepart(function(userId)
-		local room = Rooms.of(userId)
-		if room and room.lobby and not room.moved then
-			Rooms.leave(userId)
-		end
 	end)
 end
 

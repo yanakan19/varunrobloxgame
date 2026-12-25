@@ -618,7 +618,7 @@ return function(t)
 		t.eq(b:room(), nil)
 		t.eq(a:ok("Profile", { userId = 101 }).total, { w = 0, l = 1, d = 0 })
 		world:advance(1)
-		t.eq(a:ok("Profile", { userId = 202 }).total, { w = 1, l = 0, d = 0 })
+		t.eq(a:ok("Profile", { userId = 202 }).total, { w = 0, l = 0, d = 0 }, "seconds in: no win")
 		t.eq(a:err("RoomJoin", { code = room.code }), "That lobby has closed")
 
 		a:ok("LobbyCreate")
@@ -770,5 +770,95 @@ return function(t)
 		a:ok("RoomCreate", { gameId = "TicTacToe" })
 		world:advance(0.3)
 		t.eq(a:room().lobby, nil)
+	end)
+
+	t.test("the registry is written only for changes, and not faster than every 5 s", function()
+		local world, a, b, room, one = pair(false)
+		local writes = 0
+		world.memoryStoreFailure = function(op, name)
+			if tostring(name):find("RoomCodes") and op == "UpdateAsync" then
+				writes += 1
+			end
+			return nil
+		end
+		local function published()
+			return one:run(function()
+				return game:GetService("MemoryStoreService"):GetHashMap("RoomCodes"):GetAsync(room.code)
+			end)
+		end
+		world:advance(6)
+		writes = 0
+		for _ = 1, 4 do
+			a:ok("LobbySet", { order = "shuffled" })
+			world:advance(0.3)
+		end
+		t.eq(writes, 0, "nothing changed")
+		for i = 1, 8 do
+			a:ok("LobbySet", { order = if i % 2 == 0 then "shuffled" else "picked" })
+			a:ok("LobbySet", { length = if i == 8 then "short" else "usual" })
+			world:advance(0.5)
+		end
+		t.ok(writes <= 2, "writes " .. writes)
+		world:advance(6)
+		t.ok(writes <= 3, "writes " .. writes)
+		t.eq(published().lobby.length, "short", "ends with the newest")
+		t.eq(published().lobby.order, "shuffled")
+		a:ok("LobbySet", { order = "picked" })
+		writes = 0
+		enter(world, b, room.code)
+		t.eq(writes, 1, "members go at once")
+		t.eq(published().members, { 101, 202 })
+	end)
+
+	-- Ann's lobby is on one server; Bob and Cat share one on another.
+	local function twoLobbies()
+		local world = boot()
+		local one, two = world:startServer(), world:startServer()
+		local a = join(one, 101, "Ann")
+		local b = join(two, 202, "Bob")
+		local c = join(two, 303, "Cat")
+		local theirs = a:ok("LobbyCreate")
+		local mine = b:ok("LobbyCreate")
+		world:advance(0.5)
+		c:ok("RoomJoin", { code = mine.code })
+		world:advance(1)
+		return world, a, b, c, theirs, mine
+	end
+
+	t.test("a move to another server that fails leaves you in your lobby", function()
+		local world, _, b, c, theirs, mine = twoLobbies()
+		world.teleportHook = function()
+			return { result = Enum.TeleportResult.Failure }
+		end
+		t.eq(b:ok("RoomJoin", { code = theirs.code }).moving, true)
+		world:advance(20, { dt = 0.1 })
+		t.ok(b:toasted("Couldn't move you"))
+		t.eq(b:room().code, mine.code)
+		t.eq(#c:room().members, 2)
+		t.eq(c:lobby().note, nil)
+	end)
+
+	t.test("really going leaves the old lobby", function()
+		local world, a, b, c, theirs = twoLobbies()
+		t.eq(b:ok("RoomJoin", { code = theirs.code }).moving, true)
+		world:advance(4)
+		b:ok("Bootstrap")
+		world:advance(1)
+		t.eq(#a:room().members, 2)
+		t.eq(#c:room().members, 1)
+		t.eq(c:lobby().note.kind, "left")
+	end)
+
+	t.test("disconnecting on the way counts as left, at once", function()
+		local world, _, b, c, theirs = twoLobbies()
+		world.teleportHook = function()
+			return { result = Enum.TeleportResult.Failure }
+		end
+		b:ok("RoomJoin", { code = theirs.code })
+		world:advance(1)
+		b.h:leave()
+		world:advance(1)
+		t.eq(#c:room().members, 1)
+		t.eq(c:lobby().note.kind, "left")
 	end)
 end

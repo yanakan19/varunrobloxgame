@@ -223,6 +223,7 @@ function Lobby.open(app: any, first: Types.Room): LobbyScreen
 		})
 
 		local drawn = screen.maid:add(Maid.new())
+		local friends: ((Frame, Maid.Maid) -> () -> ())? = nil -- made when first alone
 		local cards: { [number]: GuiObject } = {}
 		local syncPicker: (() -> ())? = nil
 		local shownStage = ""
@@ -561,9 +562,11 @@ function Lobby.open(app: any, first: Types.Room): LobbyScreen
 					line("Invite a friend, or give them the code.", 16, "quiet")
 					local list = place(Common.card({ Name = "Friends" }, { Kit.stack("y", 8), Kit.pad(16) }))
 					drawn:add(list)
-					Room.friends(app, screen, list :: Frame, function()
+					local show = friends or Room.friends(app, screen, function()
 						return room
 					end)
+					friends = show
+					show(list :: Frame, drawn)
 				end
 				if away then
 					half(1)

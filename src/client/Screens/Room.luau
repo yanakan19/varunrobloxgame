@@ -77,14 +77,24 @@ function Room.playerCard(
 	return card
 end
 
--- The friends who can be asked into this room, kept in `list`. Returns a redraw.
-function Room.friends(app: any, screen: Router.Screen, list: Frame, current: () -> Types.Room): () -> ()
+-- The friends who can be asked into this room, asked for once per open screen. The
+-- function returned shows them in `list`, whose rows go with `maid`; it returns a redraw.
+function Room.friends(
+	app: any,
+	screen: Router.Screen,
+	current: () -> Types.Room
+): (list: Frame, maid: Maid.Maid) -> () -> ()
 	local friends: { Friends.Friend }? = nil
 	local loaded = false
 	local prompted: { [number]: boolean } = {} -- invited through Roblox; the server cannot see these
-	local rowMaid = screen.maid:add(Maid.new())
+	local shown: Frame? = nil
+	local rowMaid = Maid.new()
 
 	local function drawInvites()
+		local list = shown
+		if not list then
+			return
+		end
 		local room = current()
 		rowMaid:clean()
 		local function message(text: string)
@@ -174,7 +184,17 @@ function Room.friends(app: any, screen: Router.Screen, list: Frame, current: () 
 			drawInvites()
 		end
 	end)
-	return drawInvites
+	return function(list: Frame, maid: Maid.Maid): () -> ()
+		rowMaid = maid:add(Maid.new())
+		shown = list
+		maid:add(function()
+			if shown == list then
+				shown = nil
+			end
+		end)
+		drawInvites()
+		return drawInvites
+	end
 end
 
 function Room.open(app: any, first: Types.Room): RoomScreen
@@ -278,9 +298,9 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 			end
 		end))
 
-		local drawInvites = Room.friends(app, screen, list, function()
+		local drawInvites = Room.friends(app, screen, function()
 			return room
-		end)
+		end)(list, screen.maid)
 
 		local gameMaid = screen.maid:add(Maid.new())
 		local playerMaid = screen.maid:add(Maid.new())
