@@ -1,6 +1,6 @@
 # Pocket Duels: redesign plan
 
-Nothing here is built yet. The look is in `docs/art/theme-board.png`.
+Direction approved 25 December. Renders come next, and nothing is built until those are approved. The look is in `docs/art/theme-board.png`.
 
 ## 1. Theme
 
@@ -42,18 +42,19 @@ Each one on phone and PC, in dark and light.
 10. Profile
 11. Levels popup
 12. Personalise
-13. Settings, with the reset confirmation
+13. Settings, with the reset steps
+14. Shop
 
 **In every match**
 
-14. Match frame: player bars, turn or timer, board area
-15. How to Play popup
-16. Round start and round end banner
-17. Leave match popup
-18. Result
-19. Change opponent
+15. Match frame: player bars, turn or timer, board area
+16. How to Play popup
+17. Round start and round end banner
+18. Leave match popup
+19. Result
+20. Change opponent
 
-**Small parts used everywhere:** button, game card, player bar, name tag (name, level badge, game flair), popup, tabs, switch, short message, empty list.
+**Small parts used everywhere:** button, game card, player bar, name tag (name and up to three flairs), popup, tabs, switch, short message, empty list.
 
 **Games that need their own render:** Cup Pong, 8 Ball Pool, Mini Golf, 21 Race, Four in a Row, Five in a Row, Filler.
 
@@ -123,8 +124,19 @@ Chosen on the game page and in the lobby. Quick Match always uses the usual numb
 
 - Total matches, record against people, win rate against people, record against CPU, win rate against CPU. The same split for each game.
 - A **Levels** button at the bottom right of the level card opens a popup with every level, the XP it needs and what it unlocks.
-- **Level badges** next to your name at 5, 10, 20, 35, 50, 75 and 100, each a different shape and colour.
-- **Game flair:** after 25 finished matches of a game, you can show its icon next to your name. Chosen in **Personalise**, with the badge.
+- **Flairs** are small pictures next to your name. You own as many as you unlock and show up to three.
+- **Personalise** has three boxes: 1st, 2nd, 3rd. Tap a box to choose a flair, drag to swap the order. The last one or two can stay empty, and an emptied box closes the gap.
+
+| Kind of flair | How you get it |
+| --- | --- |
+| Level medals | Bronze at level 5, Silver 10, Gold 20, Platinum 35, Diamond 50, Ruby 75, Legend 100. A picture only, never a number |
+| Game | The game's icon, after 25 finished matches of it |
+| Achievement | Win 10 in a row; 100 wins against people; play every game; beat the hard CPU in 5 different games; 10 Perfect 21s |
+| Founder | Played during the first month. Never available again |
+| Supporter | Comes with the Supporter pass (`MONEY-PLAN.md`) |
+
+- Locked flairs show greyed out with what to do and how far along you are.
+- Flairs show in matches, the lobby, results, the leaderboard and Friends.
 
 ## 8. Settings (its own tab, last)
 
@@ -136,7 +148,7 @@ Chosen on the game page and in the lobby. Quick Match always uses the usual numb
 - Show me on leaderboards
 - Quick messages from opponents: on or off
 - How to Play popups: show again
-- **Reset all progress**, paid with Robux. It lists what will be lost, you type RESET, then Roblox shows its own payment box. It cannot be undone. You must create the product and price in the Creator Dashboard, and the questionnaire answer about purchases changes. Deletion requests under privacy law come through Roblox and are always free.
+- **Reset all progress**, paid with Robux. The full steps are in `MONEY-PLAN.md`.
 
 ## 9. Left over from before
 
@@ -151,37 +163,23 @@ Chosen on the game page and in the lobby. Quick Match always uses the usual numb
 
 ## 10. Games to make
 
-Suggested order, most popular kinds first. "Together" means both play at once.
+**Next batch, one at a time.** Each game is finished, tested, saved and sent before the next starts, so work can stop after any of them.
 
-| # | Game | Group | Plays | Alone |
+| Order | Game | Group | Plays | Alone |
 | --- | --- | --- | --- | --- |
 | 1 | 2048 | Brain | Together | Practice |
 | 2 | Ultimate Tic-Tac-Toe | Board | Turns | CPU |
-| 3 | Bowling | Arcade | Together | Practice |
-| 4 | Colour Connect | Brain | Together | Practice |
-| 5 | Colour Sort | Brain | Together | Practice |
-| 6 | Word Cross | Brain | Together | Practice |
-| 7 | Word Bits | Brain | Together | Practice |
-| 8 | Penalty Shootout | Arcade | Turns | CPU |
-| 9 | Capitals | Brain | Together | Practice |
-| 10 | Map Pin | Brain | Together | Practice |
-| 11 | Darts | Arcade | Turns | CPU |
-| 12 | Archery | Arcade | Together | Practice |
-| 13 | Country Shapes | Brain | Together | Practice |
-| 14 | Higher or Lower | Brain | Together | Practice |
-| 15 | Emoji Riddles | Brain | Together | Practice |
-| 16 | Word Rescue | Brain | Together | Practice |
-| 17 | Tank Duel | Arcade | Turns | CPU |
-| 18 | Block Tower | Arcade | Turns | CPU |
-| 19 | Shuffleboard | Arcade | Turns | CPU |
-| 20 | Knockout | Arcade | Turns | CPU |
-| 21 | Reaction Duel | Arcade | Together | CPU |
-| 22 | Name Them All | Brain | Together | Practice |
-| 23 | Mystery Animal | Brain | Together | Practice |
-| 24 | Air Hockey | Arcade | Together | CPU |
-| 25 | Table Tennis | Arcade | Together | CPU |
+| 3 | Colour Connect | Brain | Together | Practice |
+| 4 | Penalty Shootout | Arcade | Turns | CPU |
+| 5 | Map Pin | Brain | Together | Practice |
+| 6 | Darts | Arcade | Turns | CPU |
+| 7 | Country Shapes | Brain | Together | Practice |
+| 8 | Higher or Lower | Brain | Together | Practice |
+| 9 | Tank Duel | Arcade | Turns | CPU |
 
-Air Hockey and Table Tennis are last because both players hit the same moving ball. Delay between two phones could spoil them, so each needs a small trial first.
+**Later:** Bowling, Colour Sort, Word Cross, Word Bits, Capitals, Archery, Emoji Riddles, Word Rescue, Block Tower, Shuffleboard, Knockout, Reaction Duel, Name Them All, Mystery Animal, Air Hockey, Table Tennis.
+
+Air Hockey and Table Tennis need a small trial first: both players hit the same moving ball, and delay between two phones could spoil them.
 
 ## 11. Agents
 
@@ -189,15 +187,16 @@ All Sonnet, never more than two at once. You approve after step 1, and can test 
 
 | Step | Slot A | Slot B |
 | --- | --- | --- |
-| 1. Renders | Menu screens, badges and icons | Match screens and the seven games |
+| 1. Renders | Menu screens, flairs and shop | Match screens and the seven games |
 | | **You approve or ask for changes** | |
 | 2. Base | Theme, fonts, gaps, shared parts, icon sheet (alone) | |
 | 3. Main screens | Home, All Games, favourites, sorting, Quick Match | Match frame, centring, How to Play, rounds, result |
-| 4. People | Social and leaderboards | Profile, levels, badges, flair, Settings, reset |
+| 4. People | Social and leaderboards | Profile, levels, flairs, Personalise, Settings |
 | 5. Games | Realistic Cup Pong, Pool and Mini Golf (alone) | |
 | 6. Games | 21 Race, Four and Five in a Row, Filler | |
-| 7. New games | One agent, one game at a time, in the order above | |
+| 7. Shop | Supporter pass, themes, styles, paid reset | |
+| 8. New games | One agent, one game at a time, stopping whenever you say | |
 
-Past agents used roughly 140,000 to 200,000 tokens and 6 to 15 minutes per game. The 25 new games are therefore the largest part by far.
+Past agents used roughly 140,000 to 200,000 tokens and 6 to 15 minutes per game. The nine games in the next batch are therefore the largest part.
 
 I check each agent's pictures and run every test before anything reaches you.
