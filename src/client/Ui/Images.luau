@@ -10,6 +10,7 @@ Images.sheets = {
 	["play-cup"] = "rbxassetid://110296095023053",
 	["play-golf"] = "rbxassetid://72133928057089",
 	["play-pool"] = "rbxassetid://102577867477063",
+	["play-sea"] = "",
 	["flairs-1"] = "rbxassetid://139346256787720",
 }
 
@@ -37,6 +38,7 @@ Images.map = {
 	WordGuess = { sheet = "games-1", cell = 16 },
 	Anagrams = { sheet = "games-2", cell = 1 },
 	Game2048 = { sheet = "games-2", cell = 2 },
+	UltimateTicTacToe = { sheet = "games-2", cell = 3 },
 	-- Plain white interface icons, tinted with ImageColor3.
 	["ui:play"] = { sheet = "games-2", cell = 5 },
 	["ui:social"] = { sheet = "games-2", cell = 6 },

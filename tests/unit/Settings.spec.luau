@@ -43,6 +43,8 @@ t.test("rounds", function()
 		t.ok(not Settings.round("MiniGolf", bad))
 	end
 	t.ok(not Settings.round("ColourSort", 3))
+	t.eq({ Settings.round("UltimateTicTacToe", 3) }, { true, 3 })
+	t.ok(not Settings.round("UltimateTicTacToe", 5))
 	for id, each in Settings.rounds do
 		t.ok(table.find(each.choices, each.usual) ~= nil, id)
 	end

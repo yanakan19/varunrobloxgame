@@ -103,7 +103,11 @@ rounds(3, { 3, 6, 9 }, { "MiniGolf" })
 rounds(1, { 1, 3, 5 }, { "FourInARow", "FiveInARow", "Filler", "DotsAndBoxes" })
 rounds(1, { 1, 3 }, { "WordGuess", "WordHunt", "Anagrams", "WordBits", "WordCross" })
 rounds(5, { 3, 5, 7 }, { "TwentyOne" })
-rounds(1, { 1, 3 }, { "CupPong", "CupPongAim", "Pool", "SeaBattle", "StackUp", "Game2048" })
+rounds(
+	1,
+	{ 1, 3 },
+	{ "UltimateTicTacToe", "CupPong", "CupPongAim", "Pool", "SeaBattle", "StackUp", "Game2048" }
+)
 rounds(1, { 1 }, { "Chess" })
 
 -- Games with a choice of length. A game not listed has only one.

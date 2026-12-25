@@ -82,6 +82,7 @@ local GAMES = {
 	Filler = { 1, 3, 5 },
 	DotsAndBoxes = { 1, 3, 5 },
 	TicTacToe = { 1, 3, 5 },
+	UltimateTicTacToe = { 1, 3 },
 	WordGuess = { 1, 3 },
 	WordHunt = { 1, 3 },
 	Anagrams = { 1, 3 },

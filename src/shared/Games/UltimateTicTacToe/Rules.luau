@@ -130,10 +130,9 @@ function Rules.apply(state: State, seat: number, action: any, _now: number): { T
 	local taken = if lineOf(small, seat) then seat elseif not table.find(small, 0) then DRAWN else 0
 	if taken ~= 0 then
 		state.boards[board] = taken
-		table.insert(
-			events,
+		local won: any =
 			{ kind = "board", board = board, seat = if taken == DRAWN then 0 else taken, pause = 0.4 }
-		)
+		table.insert(events, won)
 		local line = if taken == seat then lineOf(state.boards, seat) else nil
 		if line or not table.find(state.boards, 0) then
 			local a, b = Rules.count(state.boards, 1), Rules.count(state.boards, 2)
@@ -141,7 +140,7 @@ function Rules.apply(state: State, seat: number, action: any, _now: number): { T
 			state.line = if line then table.clone(line) else {}
 			state.done = true
 			state.forced = 0
-			table.insert(events, { kind = "over", seat = state.winner, pause = 0.8 })
+			table.insert(events, { kind = "over", seat = state.winner, pause = 0.8 } :: any)
 			return events
 		end
 	end

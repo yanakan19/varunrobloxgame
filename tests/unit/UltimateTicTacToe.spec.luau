@@ -59,24 +59,21 @@ t.test("three small boards in a line win", function()
 end)
 
 t.test("with no line, the most boards win and equal is a draw", function()
-	for _, case in { { { 1, 2, 1, 1, 2, 2, 2, 1, 0 }, 1 }, { { 1, 2, 3, 1, 2, 2, 2, 1, 0 }, 0 } } do
-		local s = Rules.new(1, 1)
-		s.boards = table.clone(case[1])
-		if case[2] == 0 then
-			-- Four each after the last board draws.
-			for square, seat in { 1, 2, 1, 1, 2, 2, 2, 1, 0 } do
-				s.cells[Rules.cell(9, square)] = seat
-			end
-			s.boards[3] = Rules.DRAWN
-			s.boards = { 1, 2, 3, 1, 2, 2, 1, 1, 0 }
-			move(s, 9, 9)
-		else
-			nearly(s, 9)
-			move(s, 9, 3)
-		end
-		t.eq(Rules.result(s).winner, case[2])
-		t.eq(Rules.result(s).reason, "boards")
+	-- Boards 1 to 8 as they stand; the last move settles board 9.
+	local s = Rules.new(1, 1)
+	s.boards = { 1, 2, 3, 1, 2, 2, 2, 1, 0 }
+	s.boards[3], s.boards[7] = 1, 3
+	nearly(s, 9)
+	move(s, 9, 3)
+	t.eq(Rules.result(s), { winner = 1, reason = "boards", score = { 5, 3 } })
+
+	s = Rules.new(1, 1)
+	s.boards = { 1, 2, 1, 1, 2, 2, 2, 1, 0 }
+	for square, seat in { 1, 2, 1, 1, 2, 2, 2, 1, 0 } do
+		s.cells[Rules.cell(9, square)] = seat
 	end
+	move(s, 9, 9) -- board 9 fills with no line: four each
+	t.eq(Rules.result(s), { winner = 0, reason = "boards", score = { 4, 4 } })
 end)
 
 t.test("rejects bad moves", function()

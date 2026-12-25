@@ -48,6 +48,10 @@ function MatchText.reason(why: string, outcome: Outcome, them: string): string
 		return if won then them .. " left the game" else "You left the game"
 	elseif why == "four" then
 		return if won then "You connected four" else them .. " connected four"
+	elseif why == "line" and outcome ~= "draw" then
+		return if won then "Three boards in a row" else them .. " got three boards in a row"
+	elseif why == "boards" and outcome ~= "draw" then
+		return if won then "You won more boards" else them .. " won more boards"
 	elseif why == "eight" then
 		return if won then "You potted the 8" else them .. " potted the 8"
 	elseif why == "early8" then

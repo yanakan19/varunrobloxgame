@@ -125,6 +125,28 @@ function drawings.TicTacToe(root, s)
 	ring(root, 20, 50, 15, "opp", 5.5 * s)
 end
 
+function drawings.UltimateTicTacToe(root)
+	box(root, 50, 50, 96, 96, "well", 0.14)
+	for r = 0, 2 do
+		for c = 0, 2 do
+			local x, y = 20 + c * 30, 20 + r * 30
+			box(root, x, y, 27, 27, "card", 0.16)
+			if r == c then
+				box(root, x, y, 22, 6, "you", 0.5, 45)
+				box(root, x, y, 22, 6, "you", 0.5, -45)
+			elseif r + c == 2 then
+				dot(root, x, y, 19, "opp")
+				dot(root, x, y, 9, "card")
+			else
+				for _, at in { -4.5, 4.5 } do
+					box(root, x + at, y, 1.5, 22, "line")
+					box(root, x, y + at, 22, 1.5, "line")
+				end
+			end
+		end
+	end
+end
+
 function drawings.DotsAndBoxes(root)
 	box(root, 33, 33, 29, 29, "youSoft")
 	box(root, 67, 67, 29, 29, "oppSoft")

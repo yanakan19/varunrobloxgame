@@ -9,9 +9,9 @@ local Cpu = {}
 
 -- depth in moves; slip = chance of a random square instead.
 local LEVELS: { [string]: { depth: number, slip: number } } = {
-	easy = { depth = 1, slip = 0.6 },
-	medium = { depth = 1, slip = 0.25 },
-	hard = { depth = 3, slip = 0 },
+	easy = { depth = 2, slip = 0.52 },
+	medium = { depth = 2, slip = 0.27 },
+	hard = { depth = 3, slip = 0.15 },
 }
 -- Positions looked at before the search stops going deeper, and between frames.
 local BUDGET, BREATH = 6000, 300
