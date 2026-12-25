@@ -1,0 +1,801 @@
+--!strict
+-- Eight ball from above, long side upright. Their rack and yours on the left,
+-- the power pull on the right. The shot is replayed with the same Physics the
+-- server runs, so it starts the moment the pull is released.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+local Art = require(script.Parent.PoolArt)
+local Kit = require(script.Parent.Parent.Ui.Kit)
+local Maid = require(script.Parent.Parent.Ui.Maid)
+local Motion = require(script.Parent.Parent.Ui.Motion)
+local Sound = require(script.Parent.Parent.Ui.Sound)
+local Theme = require(script.Parent.Parent.Ui.Theme)
+local Physics = require(ReplicatedStorage.Shared.Games.Pool.Physics)
+local Rules = require(ReplicatedStorage.Shared.Games.Pool.Rules)
+local Types = require(ReplicatedStorage.Shared.Types)
+
+local RACK_W, SLIDER_W, GAP = 34, 44, 2 -- as narrow as they go: the table gets the rest
+local BALL = Physics.RADIUS * 2
+local CUE_LENGTH = 72
+local CANCEL = 0.05 -- a weaker pull than this is a change of mind
+
+local View = {}
+
+local function copy(balls: any): { Physics.Ball }
+	local out = {}
+	for i, ball in balls do
+		out[i] = { x = ball.x, y = ball.y, on = ball.on }
+	end
+	return out
+end
+
+local function plural(group: string): string
+	return if group == "solid" then "solids" else "stripes"
+end
+
+function View.mount(ctx: Types.ViewContext): Types.GameView
+	local maid = Maid.new()
+	local seat = ctx.seat
+	local state: any = ctx.state
+	local balls = copy(state.balls)
+	local mine = false
+	local awaiting = false -- our shot is out and the server has not confirmed it
+	local flying = false
+	local generation = 0 -- bumped to abandon whatever is animating
+	local alive = true
+	local aimX, aimY = 0, -1
+	local power = 0
+	local moved = false -- the cue ball was placed by hand this turn
+	local aimed = false -- this turn already has its starting aim
+
+	local root = maid:add(Kit.group({ Name = "Pool", ClipsDescendants = true, Parent = ctx.parent }))
+	local board = Kit.group({ Name = "Board", Parent = root })
+	local repaint = Art.table(board)
+
+	local art: { Frame } = {}
+	for i = 1, 16 do
+		local ball = Art.ball(i - 1, board)
+		ball.ZIndex = 8
+		art[i] = ball
+	end
+
+	-- Guide: where the cue ball goes, and where the ball it meets will go.
+	local function bar(name: string, z: number, props: { [string]: any }): Frame
+		local all: { [string]: any } = {
+			Name = name,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Visible = false,
+			ZIndex = z,
+			Parent = board,
+		}
+		for key, value in props do
+			all[key] = value
+		end
+		return Kit.new("Frame", all)
+	end
+	local guide = bar("Guide", 6, { BackgroundTransparency = 0.2, Theme = { BackgroundColor3 = "text" } })
+	local deflect = bar("Deflect", 9, { BackgroundTransparency = 0.1, Theme = { BackgroundColor3 = "text" } })
+	local ghost = bar("Ghost", 7, { BackgroundTransparency = 1, Size = Art.span(BALL, BALL), Corner = 1 })
+	Kit.new("UIStroke", { Thickness = 1.5, Theme = { Color = "text" }, Parent = ghost })
+	local cross = Kit.text("✕", 13, {
+		Name = "Illegal",
+		Size = UDim2.fromScale(1, 1),
+		TextScaled = true,
+		TextTruncate = Enum.TextTruncate.None,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Visible = false,
+		Parent = ghost,
+	})
+
+	-- The cue: shaft, butt and tip.
+	local shaft = bar("Cue", 12, { Corner = 1 })
+	local butt = bar("Butt", 13, { Corner = 1 })
+	local tip = bar("Tip", 13, { Corner = 1, Theme = { BackgroundColor3 = "card" } })
+
+	local function colours()
+		repaint()
+		shaft.BackgroundColor3 = Theme.color("near"):Lerp(Color3.new(1, 1, 1), 0.35)
+		butt.BackgroundColor3 = Theme.color("near"):Lerp(Color3.new(0, 0, 0), 0.6)
+	end
+	colours()
+	-- Theme has no change signal, but anything bound to it changes colour.
+	local probe = Kit.new("Frame", { Visible = false, Theme = { BackgroundColor3 = "bg" }, Parent = root })
+	local painted = Theme.name
+	maid:add(probe:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
+		if painted ~= Theme.name then
+			painted = Theme.name
+			colours()
+		end
+	end))
+
+	-- Side columns ------------------------------------------------------------
+
+	-- above the table, so a long cue passes under them
+	local racks = Kit.group({ Name = "Racks", ZIndex = 2, Parent = root })
+	type Rack = { name: TextLabel, sort: TextLabel, slots: { Frame }, shown: { Frame? } }
+	local function rackFor(owner: number): Rack
+		local me = owner == seat
+		local frame = Kit.group({
+			Name = if me then "MyRack" else "TheirRack",
+			AnchorPoint = Vector2.new(0, if me then 1 else 0),
+			Position = UDim2.fromScale(0, if me then 1 else 0),
+			Size = UDim2.new(1, 0, 0.5, -4),
+			Parent = racks,
+		})
+		local function label(text: string, offset: number, token: Theme.Token): TextLabel
+			return Kit.text(text, 13, {
+				AnchorPoint = Vector2.new(0, if me then 1 else 0),
+				Position = UDim2.new(0, 0, if me then 1 else 0, if me then -offset else offset),
+				Size = UDim2.new(1, 0, 0, 16),
+				TextXAlignment = Enum.TextXAlignment.Center,
+				TextTruncate = Enum.TextTruncate.None,
+				Theme = { TextColor3 = token },
+				Parent = frame,
+			})
+		end
+		local name = label(if me then "You" else "Them", 0, if me then "you" else "opp")
+		local sort = label("", 15, "quiet")
+		sort.TextSize = 11
+		local slots: { Frame } = {}
+		for i = 1, 7 do
+			local slot = Kit.new("Frame", {
+				Name = "Slot" .. i,
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				BackgroundTransparency = 1,
+				Corner = 1,
+				Parent = frame,
+			})
+			Kit.new(
+				"UIStroke",
+				{ Thickness = 1.5, Theme = { Color = if me then "you" else "opp" }, Parent = slot }
+			)
+			slots[i] = slot
+		end
+		return { name = name, sort = sort, slots = slots, shown = {} }
+	end
+	local rackArt = { rackFor(1), rackFor(2) }
+
+	local function showRacks()
+		for owner = 1, 2 do
+			local rack = rackArt[owner]
+			local group = state.groups[owner]
+			rack.sort.Text = if group == "" then "Open" elseif group == "solid" then "Solids" else "Stripes"
+			local numbers = {}
+			if group ~= "" then
+				for n = 1, 15 do
+					if Rules.group(n) == group and balls[n + 1].on then
+						table.insert(numbers, n)
+					end
+				end
+				if #numbers == 0 and balls[9].on then
+					numbers = { 8 }
+				end
+			end
+			for i, slot in rack.slots do
+				local old = rack.shown[i]
+				local n = numbers[i]
+				if old and old.Name ~= "Ball" .. tostring(n) then
+					old:Destroy()
+					rack.shown[i] = nil
+					old = nil
+				end
+				if n and not old then
+					local ball = Art.ball(n, slot, true)
+					ball.Position = UDim2.fromScale(0.5, 0.5)
+					ball.Size = UDim2.fromScale(1, 1)
+					rack.shown[i] = ball
+				end
+				local stroke = slot:FindFirstChildOfClass("UIStroke") :: UIStroke
+				stroke.Transparency = if n then 1 elseif group == "" then 0.6 else 0.35
+			end
+		end
+	end
+
+	local slider = Kit.new("TextButton", {
+		Name = "Power",
+		BackgroundTransparency = 1,
+		ZIndex = 2,
+		Parent = root,
+	})
+	local track = Kit.new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 20),
+		Size = UDim2.new(0, 16, 1, -40),
+		Corner = 1,
+		Theme = { BackgroundColor3 = "well" },
+		Parent = slider,
+	})
+	local fill = Kit.new("Frame", {
+		Size = UDim2.fromScale(1, 0),
+		Corner = 1,
+		Theme = { BackgroundColor3 = "you" },
+		Parent = track,
+	})
+	local knob = Kit.new("Frame", {
+		Name = "Knob",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0),
+		Size = UDim2.fromOffset(36, 28),
+		Corner = 10,
+		ZIndex = 2,
+		Theme = { BackgroundColor3 = "ink" },
+		Parent = track,
+	})
+	for i = -1, 1 do
+		Kit.new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, i * 6),
+			Size = UDim2.fromOffset(18, 2),
+			ZIndex = 3,
+			Theme = { BackgroundColor3 = "onInk" },
+			Parent = knob,
+		})
+	end
+	local sliderLabel = Kit.text("Pull", 13, {
+		Name = "PullLabel",
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.fromScale(0, 1),
+		Size = UDim2.new(1, 0, 0, 16),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Theme = { TextColor3 = "quiet" },
+		Parent = slider,
+	})
+
+	-- Notes over the table ----------------------------------------------------
+
+	local function pill(name: string, size: number): TextLabel
+		local label = Kit.text("", size, {
+			Name = name,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			AutomaticSize = Enum.AutomaticSize.XY,
+			Size = UDim2.new(),
+			TextXAlignment = Enum.TextXAlignment.Center,
+			TextTruncate = Enum.TextTruncate.None,
+			BackgroundTransparency = 0.05,
+			Visible = false,
+			ZIndex = 20,
+			Theme = { BackgroundColor3 = "ink", TextColor3 = "onInk" },
+			Parent = root,
+		})
+		Kit.new("UICorner", { CornerRadius = UDim.new(0, 12), Parent = label })
+		Kit.pad(12, 7).Parent = label
+		return label
+	end
+	local note = pill("Note", 16)
+	local hint = pill("Hint", 13)
+	local noteCount = 0
+	local function say(text: string, seconds: number?)
+		noteCount += 1
+		local this = noteCount
+		note.Text = text
+		note.Visible = true
+		Motion.pop(note, 0.7)
+		task.delay(seconds or 2.2, function()
+			if alive and noteCount == this then
+				note.Visible = false
+			end
+		end)
+	end
+
+	-- Drawing -----------------------------------------------------------------
+
+	local function place(index: number)
+		local ball = balls[index]
+		local frame = art[index]
+		frame.Visible = ball.on
+		if ball.on then
+			frame.Position = Art.at(ball.x, ball.y)
+			frame.Size = Art.span(BALL, BALL)
+		end
+	end
+
+	local function drawBalls()
+		for i = 1, 16 do
+			place(i)
+		end
+	end
+
+	local function hideAim()
+		for _, part in { guide, deflect, ghost, shaft, butt, tip } do
+			part.Visible = false
+		end
+	end
+
+	-- The cue behind the cue ball, drawn back by `pull` table units.
+	local function drawCue(pull: number)
+		local cue = balls[1]
+		local thick = math.max(4, board.AbsoluteSize.X / Art.BOARD_W * 2)
+		local start = Physics.RADIUS + 1.5 + pull
+		local function at(distance: number): (number, number)
+			return cue.x - aimX * distance, cue.y - aimY * distance
+		end
+		local x0, y0 = at(start)
+		local x1, y1 = at(start + CUE_LENGTH)
+		Art.stroke(shaft, x0, y0, x1, y1, thick)
+		local bx, by = at(start + CUE_LENGTH * 0.62)
+		Art.stroke(butt, bx, by, x1, y1, thick + 1.5)
+		local tx, ty = at(start + 2)
+		Art.stroke(tip, x0, y0, tx, ty, thick)
+	end
+
+	local function canShoot(): boolean
+		return mine and state.turn == seat and not flying and not awaiting and not state.done
+	end
+
+	local function drawAim()
+		if not canShoot() then
+			hideAim()
+			return
+		end
+		local cue = balls[1]
+		local far, hit = Physics.cast(balls, cue.x, cue.y, aimX, aimY)
+		local gx, gy = cue.x + aimX * far, cue.y + aimY * far
+		local from = Physics.RADIUS + 0.5
+		if far - Physics.RADIUS > from then
+			local to = far - Physics.RADIUS
+			Art.stroke(
+				guide,
+				cue.x + aimX * from,
+				cue.y + aimY * from,
+				cue.x + aimX * to,
+				cue.y + aimY * to,
+				2
+			)
+		else
+			guide.Visible = false
+		end
+		ghost.Position = Art.at(gx, gy)
+		ghost.Visible = true
+		local legal = true
+		deflect.Visible = false
+		if hit then
+			legal = not state.broken or Rules.legalTarget(balls, state.groups[seat], hit - 1)
+			local target = balls[hit]
+			local ux, uy = Physics.unit(target.x - gx, target.y - gy)
+			if legal then
+				local reach = Physics.RADIUS + 16 * math.max(0.25, ux * aimX + uy * aimY)
+				Art.stroke(
+					deflect,
+					target.x + ux * Physics.RADIUS,
+					target.y + uy * Physics.RADIUS,
+					target.x + ux * reach,
+					target.y + uy * reach,
+					2
+				)
+			end
+		end
+		cross.Visible = not legal
+		drawCue(power * 24)
+	end
+
+	local function setPower(value: number)
+		power = value
+		fill.Size = UDim2.fromScale(1, value)
+		knob.Position = UDim2.fromScale(0.5, value)
+		sliderLabel.Text = if value >= CANCEL then `{math.floor(value * 100 + 0.5)}%` else "Pull"
+	end
+
+	local function showHint()
+		local text = ""
+		if canShoot() then
+			if not state.broken then
+				text = "Aim, then pull to break"
+			elseif state.hand then
+				text = "Drag the white ball to place it"
+			end
+		end
+		hint.Text = text
+		hint.Visible = text ~= ""
+		slider.Visible = not state.done
+		local dim = if canShoot() then 0 else 0.65
+		knob.BackgroundTransparency = dim
+		sliderLabel.TextTransparency = dim
+	end
+
+	-- A sensible first aim: at the nearest ball that may be hit.
+	local function startAim()
+		if aimed or not canShoot() then
+			return
+		end
+		aimed = true
+		local cue = balls[1]
+		if not state.broken then
+			aimX, aimY = Physics.unit(balls[2].x - cue.x, balls[2].y - cue.y)
+			return
+		end
+		local action = Rules.timeout({ balls = balls, groups = state.groups } :: any, seat)
+		aimX, aimY = action.x, action.y
+	end
+
+	local function refresh()
+		startAim()
+		drawBalls()
+		showRacks()
+		drawAim()
+		showHint()
+	end
+
+	-- Animation ---------------------------------------------------------------
+
+	local function sink(index: number, pocket: number)
+		local hole = Physics.POCKETS[pocket]
+		local frame = art[index]
+		balls[index].on = false
+		Motion.to(frame, 0.22, {
+			Position = Art.at(hole.x, hole.y),
+			Size = Art.span(BALL * 0.2, BALL * 0.2),
+		}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		local run = generation
+		task.delay(0.25, function()
+			if alive and run == generation and not balls[index].on then
+				frame.Visible = false
+			end
+		end)
+		Sound.play("good")
+	end
+
+	-- Plays one shot from the strike to the last ball stopping. Yields.
+	local function play(start: { Physics.Ball }, x: number, y: number, strength: number)
+		local run = generation
+		flying = true
+		hint.Visible = false
+		balls = copy(start)
+		drawBalls()
+		local ux, uy = Physics.unit(x, y)
+		aimX, aimY = ux, uy
+		-- how long it takes, so a long rattle can be played a little faster
+		local length = Physics.run(Physics.start(balls, ux, uy, strength)).time
+		local rate = if Motion.reduced() then 3 else math.max(1, length / 5.8)
+		for _, part in { guide, deflect, ghost } do
+			part.Visible = false
+		end
+		-- the stroke
+		local began = os.clock()
+		while alive and generation == run do
+			local t = (os.clock() - began) / 0.16
+			if t >= 1 or Motion.reduced() then
+				break
+			end
+			drawCue(strength * 24 * (1 - t * t))
+			task.wait()
+		end
+		if not alive or generation ~= run then
+			return
+		end
+		drawCue(0)
+		Sound.play("place")
+		local sim = Physics.start(balls, ux, uy, strength)
+		local potted, clicks, lastClick = 0, 0, 0
+		began = os.clock()
+		while alive and generation == run and not sim.done do
+			task.wait()
+			if not alive or generation ~= run then
+				return
+			end
+			local due = (os.clock() - began) * rate
+			while sim.time < due and not sim.done do
+				Physics.step(sim)
+			end
+			for i, body in sim.bodies do
+				if body.on then
+					balls[i].x, balls[i].y = body.x, body.y
+					art[i].Position = Art.at(body.x, body.y)
+				end
+			end
+			while potted < #sim.potted do
+				potted += 1
+				sink(sim.potted[potted] + 1, sim.pocket[potted])
+			end
+			if sim.clicks > clicks and os.clock() - lastClick > 0.07 then
+				clicks, lastClick = sim.clicks, os.clock()
+				Sound.play("tap")
+			end
+			if sim.time > 0.3 then
+				shaft.Visible, butt.Visible, tip.Visible = false, false, false
+			end
+		end
+		Motion.wait(0.25)
+		if alive and generation == run then
+			flying = false
+			hideAim()
+		end
+	end
+
+	-- Input -------------------------------------------------------------------
+
+	local held: InputObject? = nil
+	local holding = "" -- "aim" | "place" | "power"
+	local pressAt = Vector2.zero
+	local lastAt = Vector2.zero
+	local travelled = 0
+
+	local felt = Kit.new("TextButton", {
+		Name = "Felt",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = 30,
+		Parent = board,
+	})
+
+	local function toTable(at: Vector2): (number, number)
+		local unit = board.AbsoluteSize.X / Art.BOARD_W
+		return (at.X - board.AbsolutePosition.X) / unit - Art.RAIL,
+			(at.Y - board.AbsolutePosition.Y) / unit - Art.RAIL
+	end
+
+	local function shoot()
+		local strength = power
+		setPower(0)
+		if not canShoot() or strength < CANCEL then
+			drawAim()
+			return
+		end
+		local cue = balls[1]
+		local action: any = { x = aimX, y = aimY, power = strength }
+		if moved then
+			action.cx, action.cy = cue.x, cue.y
+		end
+		awaiting = true
+		local start = copy(balls)
+		task.spawn(play, start, aimX, aimY, strength)
+		showHint()
+		ctx.act(action)
+	end
+
+	local function point(input: InputObject): Vector2
+		return Vector2.new(input.Position.X, input.Position.Y)
+	end
+
+	local function drag(at: Vector2)
+		if holding == "power" then
+			local reach = math.max(80, track.AbsoluteSize.Y * 0.8)
+			setPower(math.clamp((at.Y - pressAt.Y) / reach, 0, 1))
+			drawAim()
+			return
+		end
+		travelled += (at - lastAt).Magnitude
+		local x, y = toTable(at)
+		local cue = balls[1]
+		if holding == "place" then
+			local head = not state.broken
+			x = math.clamp(x, Physics.RADIUS, Physics.WIDTH - Physics.RADIUS)
+			y = math.clamp(y, if head then Rules.HEAD else Physics.RADIUS, Physics.LENGTH - Physics.RADIUS)
+			if Rules.canPlace(balls, x, y, head) then
+				cue.x, cue.y = x, y
+				moved = true
+				place(1)
+			end
+		elseif travelled > 6 then
+			-- turn the aim as far as the finger turned around the cue ball, so
+			-- the farther out it is the finer the control
+			local px, py = toTable(lastAt)
+			local ax, ay, bx, by = px - cue.x, py - cue.y, x - cue.x, y - cue.y
+			local a, b = math.sqrt(ax * ax + ay * ay), math.sqrt(bx * bx + by * by)
+			if a > 4 and b > 4 then
+				local turn = (ax * by - ay * bx) / (math.max(a, 25) * math.max(b, 25))
+				aimX, aimY = Physics.unit(aimX - aimY * turn, aimY + aimX * turn)
+			end
+		end
+		lastAt = at
+		drawAim()
+	end
+
+	local function begin(input: InputObject, kind: string)
+		local source = input.UserInputType
+		if held or not canShoot() then
+			return
+		end
+		if source ~= Enum.UserInputType.MouseButton1 and source ~= Enum.UserInputType.Touch then
+			return
+		end
+		held, holding = input, kind
+		pressAt = point(input)
+		lastAt, travelled = pressAt, 0
+		if kind == "aim" and state.hand then
+			local x, y = toTable(pressAt)
+			local cue = balls[1]
+			local dx, dy = x - cue.x, y - cue.y
+			-- a finger is bigger than a ball
+			if math.sqrt(dx * dx + dy * dy) * board.AbsoluteSize.X / Art.BOARD_W < 26 then
+				holding = "place"
+			end
+		end
+		hint.Visible = false
+	end
+
+	maid:add(felt.InputBegan:Connect(function(input: InputObject)
+		begin(input, "aim")
+	end))
+	maid:add(slider.InputBegan:Connect(function(input: InputObject)
+		begin(input, "power")
+	end))
+
+	local function follows(input: InputObject): boolean
+		local current = held
+		if not current then
+			return false
+		end
+		if current.UserInputType == Enum.UserInputType.Touch then
+			return input == current
+		end
+		return input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.MouseButton1
+	end
+
+	maid:add(UserInputService.InputChanged:Connect(function(input: InputObject)
+		if follows(input) then
+			drag(point(input))
+		end
+	end))
+
+	maid:add(UserInputService.InputEnded:Connect(function(input: InputObject)
+		if not follows(input) then
+			return
+		end
+		local kind = holding
+		held, holding = nil, ""
+		if kind == "power" then
+			shoot()
+		elseif kind == "aim" and travelled <= 6 then
+			-- a tap aims straight at that spot
+			local x, y = toTable(point(input))
+			local cue = balls[1]
+			if (x - cue.x) * (x - cue.x) + (y - cue.y) * (y - cue.y) > 16 then
+				aimX, aimY = Physics.unit(x - cue.x, y - cue.y)
+				drawAim()
+			end
+		end
+	end))
+
+	local function dropDrag()
+		held, holding = nil, ""
+		setPower(0)
+	end
+
+	-- Layout ------------------------------------------------------------------
+
+	local function layout()
+		local size = root.AbsoluteSize
+		if size.X < 1 or size.Y < 1 then
+			return
+		end
+		local sides = RACK_W + SLIDER_W + 2 * GAP
+		local unit = math.min((size.X - sides) / Art.BOARD_W, size.Y / Art.BOARD_H)
+		local w, h = math.floor(unit * Art.BOARD_W), math.floor(unit * Art.BOARD_H)
+		local left = (size.X - w - sides) // 2
+		local top = (size.Y - h) // 2
+		racks.Position = UDim2.fromOffset(left, top)
+		racks.Size = UDim2.fromOffset(RACK_W, h)
+		board.Position = UDim2.fromOffset(left + RACK_W + GAP, top)
+		board.Size = UDim2.fromOffset(w, h)
+		slider.Position = UDim2.fromOffset(left + RACK_W + w + 2 * GAP, top + math.floor(h * 0.22))
+		slider.Size = UDim2.fromOffset(SLIDER_W, math.floor(h * 0.7))
+		local middle = left + RACK_W + GAP + w // 2
+		note.Position = UDim2.fromOffset(middle, top + math.floor(h * 0.44))
+		hint.Position = UDim2.fromOffset(middle, top + math.floor(h * 0.08))
+		local slot = math.min(24, (h // 2 - 40) // 7 - 3)
+		for owner = 1, 2 do
+			local down = owner == seat
+			for i, frame in rackArt[owner].slots do
+				frame.Size = UDim2.fromOffset(slot, slot)
+				local offset = 36 + (i - 0.5) * (slot + 3)
+				frame.Position = UDim2.new(0.5, 0, if down then 1 else 0, if down then -offset else offset)
+			end
+		end
+		dropDrag()
+		drawAim()
+	end
+
+	maid:add(root:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout))
+	layout()
+	task.defer(function()
+		if alive then
+			layout()
+		end
+	end)
+	refresh()
+
+	-- Updates -----------------------------------------------------------------
+
+	local function takeState(value: any)
+		state = value
+		balls = copy(value.balls)
+		moved = false
+	end
+
+	local function announce(event: any)
+		local me = event.seat == seat
+		if event.over then
+			if event.reason == "early8" then
+				say(if me then "You potted the 8 too soon" else "They potted the 8 too soon", 3)
+			elseif event.reason == "eight" then
+				say(if me then "You sank the 8" else "They sank the 8", 3)
+			end
+		elseif event.foul ~= "" then
+			say(if me then "Foul: " .. event.foul else `Foul! Your ball in hand`)
+		elseif event.group ~= "" then
+			local own = if me then event.group elseif event.group == "solid" then "stripe" else "solid"
+			say("You are " .. plural(own))
+		elseif event.breaking and state.balls[9].on and table.find(event.potted, 8) then
+			say("The 8 comes back up")
+		end
+	end
+
+	local function update(value: any, events: { Types.Event })
+		for _, event in events do
+			if event.kind == "resync" then
+				generation += 1
+				flying, awaiting, aimed = false, false, false
+				dropDrag()
+				takeState(value)
+				refresh()
+				return
+			end
+		end
+		for _, event in events do
+			if event.kind ~= "shot" then
+				continue
+			end
+			if event.seat == seat and awaiting then
+				while flying and alive do
+					task.wait()
+				end
+				awaiting = false
+			else
+				-- theirs, or ours played for us when the clock ran out
+				local run = generation
+				dropDrag()
+				flying = true
+				balls = copy(event.balls)
+				drawBalls()
+				hideAim()
+				hint.Visible = false
+				aimX, aimY = Physics.unit(event.x, event.y)
+				local began = os.clock()
+				while alive and generation == run and not Motion.reduced() do
+					local t = math.min(1, (os.clock() - began) / 0.55)
+					drawCue(event.power * 24 * t)
+					if t >= 1 then
+						break
+					end
+					task.wait()
+				end
+				play(event.balls, event.x, event.y, event.power)
+			end
+			if not alive then
+				return
+			end
+			takeState(value)
+			aimed = false
+			announce(event)
+		end
+		if not alive then
+			return
+		end
+		takeState(value)
+		refresh()
+	end
+
+	return {
+		update = update,
+		setTurn = function(value: boolean)
+			mine = value
+			if not value then
+				dropDrag()
+			end
+			if not flying then
+				startAim()
+				drawAim()
+				showHint()
+			end
+		end,
+		destroy = function()
+			alive = false
+			generation += 1
+			maid:clean()
+		end,
+	}
+end
+
+return View

@@ -5,6 +5,7 @@ local RunService = game:GetService("RunService")
 local Common = require(script.Parent.Common)
 local Confetti = require(script.Parent.Confetti)
 local Result = require(script.Parent.Result)
+local Score = require(script.Parent.Score)
 local Sheets = require(script.Parent.Sheets)
 local Bests = require(script.Parent.Parent.Core.Bests)
 local Games = require(script.Parent.Parent.Core.Games)
@@ -343,11 +344,13 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 		end
 		maid:add(Layout.watch(layout))
 
+		local setMine = Score.new(myBar.frame, myBar.score, "you")
+		local setTheirs = oppBar and Score.new(oppBar.frame, oppBar.score, "opp")
 		local function score(state: any)
 			local value = state and state.score
-			myBar.score.Text = if value then tostring(value[seat]) else ""
-			if oppBar then
-				oppBar.score.Text = if value then tostring(value[3 - seat]) else ""
+			setMine(value and value[seat])
+			if setTheirs then
+				setTheirs(value and value[3 - seat])
 			end
 		end
 

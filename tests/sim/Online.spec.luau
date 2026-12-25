@@ -12,6 +12,11 @@ return function(t)
 		"MathBattle",
 		"Flags",
 		"CupPong",
+		"CupPongAim",
+		"Pool",
+		"MiniGolf",
+		"SeaBattle",
+		"Anagrams",
 	}
 
 	t.test("every game online between two screens", function()
@@ -50,6 +55,7 @@ return function(t)
 		local Rng = server:require("ReplicatedStorage.Shared.Rng")
 		local rng = Rng.new(5)
 		local sizes = {}
+		local floated = {}
 
 		for index, id in IDS do
 			local Rules = server:require("ReplicatedStorage.Shared.Games." .. id .. ".Rules")
@@ -100,6 +106,16 @@ return function(t)
 				end
 				world:advance(0.1)
 				clock += 0.1
+				for i, client in clients do
+					for _, change in client:findAll({ Name = "ScoreChange" }) do
+						local name = change.Parent.Name
+						if not floated[i .. name] then
+							floated[i .. name] = true
+							world:advance(0.15)
+							client:shot("online-score-" .. i .. "-" .. name)
+						end
+					end
+				end
 				if not shot and clock > 12 then
 					shot = true
 					clients[1]:shot("online-" .. id .. "-phone")
@@ -131,7 +147,11 @@ return function(t)
 		t.ok(sizes[#IDS] < sizes[1] * 2, "the screen keeps growing: " .. table.concat(sizes, " "))
 		print("instances on screen after each match: " .. table.concat(sizes, " "))
 
-		-- Eight matches later, both agree on the score between them.
+		for _, seen in { "1You", "1Opponent", "2You", "2Opponent" } do
+			t.ok(floated[seen], "a changing score is shown: " .. seen)
+		end
+
+		-- Many matches later, both agree on the score between them.
 		local mine = call(1, "Profile", { userId = 2 }).versus.total
 		local theirs = call(2, "Profile", { userId = 1 }).versus.total
 		t.eq(mine.w + mine.l + mine.d, #IDS)
