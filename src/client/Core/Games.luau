@@ -53,6 +53,17 @@ function Games.listed(): { Types.GameInfo }
 	return out
 end
 
+-- In the catalogue but not built yet: shown as coming soon, and cannot be opened.
+function Games.soon(): { Types.GameInfo }
+	local out = {}
+	for _, game in Catalog.list do
+		if not Games.has(game.id) and not game.variantOf then
+			table.insert(out, game)
+		end
+	end
+	return out
+end
+
 function Games.base(id: string): string
 	local info = Catalog.byId[id]
 	return if info and info.variantOf then info.variantOf else id

@@ -3,6 +3,7 @@
 local Common = require(script.Parent.Common)
 local Icons = require(script.Parent.Icons)
 local GameCard = require(script.Parent.GameCard)
+local Games = require(script.Parent.Parent.Core.Games)
 local Layout = require(script.Parent.Parent.Core.Layout)
 local Listing = require(script.Parent.Parent.Core.Listing)
 local Router = require(script.Parent.Parent.Core.Router)
@@ -120,7 +121,7 @@ function AllGames.open(app: any, group: string?, sort: string?)
 		}, { layout, Kit.pad(Theme.Gap.xs) })
 		local empty = Common.empty(column, "No games found", "Try another name or group.", 4)
 
-		local cards: { [string]: TextButton } = {}
+		local cards: { [string]: GuiObject } = {}
 		local cardMaid = screen.maid:add(Maid.new())
 
 		function refresh()
@@ -129,6 +130,20 @@ function AllGames.open(app: any, group: string?, sort: string?)
 				elseif chosenSort == "newest" then Listing.newest()
 				elseif chosenSort == "favourites" then Listing.favouritesFirst()
 				else Listing.popular()
+			-- Games on the way go last, or in their place from A to Z.
+			if chosenSort ~= "favourites" then
+				for _, info in Games.soon() do
+					table.insert(list, info)
+				end
+				if chosenSort == "az" then
+					table.sort(list, function(a, b)
+						return string.lower(a.name) < string.lower(b.name)
+					end)
+				end
+			end
+			for id, card in cards do
+				card.Visible = false
+			end
 			local shown = 0
 			for i, info in list do
 				local card = cards[info.id]
@@ -164,6 +179,9 @@ function AllGames.open(app: any, group: string?, sort: string?)
 				table.clear(cards)
 				for _, info in Listing.popular() do
 					cards[info.id] = cardMaid:add(GameCard.new(app, info, cell, icon, cardMaid, grid))
+				end
+				for _, info in Games.soon() do
+					cards[info.id] = cardMaid:add(GameCard.soon(info, cell, icon, grid))
 				end
 				refresh()
 			end

@@ -513,6 +513,62 @@ local games: { Types.GameInfo } = {
 			"The CPU draws to 16 and stops on 17.",
 		},
 	},
+	{
+		id = "Sudoku",
+		name = "Sudoku",
+		category = "brain",
+		blurb = "Fill the grid",
+		howTo = { "Fill every row, column and box with each number once." },
+	},
+	{
+		id = "Backwords",
+		name = "Backwords",
+		category = "brain",
+		blurb = "Find words for the colours",
+		howTo = { "Type a word that would get the colours shown." },
+	},
+	{
+		id = "MemoryMatch",
+		name = "Memory Match",
+		category = "brain",
+		blurb = "Find the pairs",
+		howTo = { "Turn over two cards to find a pair." },
+	},
+	{
+		id = "Minesweeper",
+		name = "Minesweeper Race",
+		category = "brain",
+		blurb = "Clear the field first",
+		howTo = { "Numbers show how many mines are next to a square." },
+	},
+	{
+		id = "Checkers",
+		name = "Checkers",
+		category = "board",
+		blurb = "Jump and crown",
+		howTo = { "Jump over the other pieces to capture them." },
+	},
+	{
+		id = "Reversi",
+		name = "Reversi",
+		category = "board",
+		blurb = "Flip the discs",
+		howTo = { "Trap the other discs to flip them." },
+	},
+	{
+		id = "Mancala",
+		name = "Mancala",
+		category = "board",
+		blurb = "Collect the stones",
+		howTo = { "Move stones round the board into your store." },
+	},
+	{
+		id = "AirHockey",
+		name = "Air Hockey",
+		category = "arcade",
+		blurb = "Hit the puck in",
+		howTo = { "Knock the puck into the other goal." },
+	},
 }
 
 local byId: { [string]: Types.GameInfo } = {}

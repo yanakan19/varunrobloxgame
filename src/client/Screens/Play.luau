@@ -13,6 +13,7 @@ local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
 local Theme = require(script.Parent.Parent.Ui.Theme)
+local Games = require(script.Parent.Parent.Core.Games)
 local Types = require(game:GetService("ReplicatedStorage").Shared.Types)
 local Xp = require(game:GetService("ReplicatedStorage").Shared.Xp)
 
@@ -42,6 +43,13 @@ local function gamesFor(key: string): { Types.GameInfo }
 			end
 		elseif info.category == key then
 			table.insert(out, info)
+		end
+	end
+	if key ~= "popular" then
+		for _, info in Games.soon() do
+			if info.category == key then
+				table.insert(out, info)
+			end
 		end
 	end
 	return out
@@ -137,7 +145,10 @@ local function drawRow(app: any, row: Row)
 		Parent = row.frame,
 	}, { Kit.stack("x", Theme.Gap.l, nil, Enum.VerticalAlignment.Top), Kit.pad(Theme.Gap.xs) }))
 	for i, info in list do
-		GameCard.new(app, info, width, icon, row.maid, strip).LayoutOrder = i
+		local card: GuiObject = if Games.has(info.id)
+			then GameCard.new(app, info, width, icon, row.maid, strip)
+			else row.maid:add(GameCard.soon(info, width, icon, strip))
+		card.LayoutOrder = i
 	end
 
 	if wide and #list > across then

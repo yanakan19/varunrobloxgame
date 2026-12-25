@@ -116,4 +116,31 @@ function GameCard.new(
 	return card
 end
 
+-- A game that is not built yet: blacked out, and nothing happens when tapped.
+function GameCard.soon(info: Types.GameInfo, width: number, icon: number, parent: Instance): Frame
+	local card: Frame = Kit.new("Frame", {
+		Name = info.id,
+		Size = UDim2.fromOffset(width, GameCard.height(icon)),
+		Corner = Theme.Corner.card,
+		Theme = { BackgroundColor3 = "edge" },
+		Parent = parent,
+	})
+	Kit.outline(card)
+	local function line(name: string, text: string, size: number, y: number, fade: number)
+		Kit.text(text, size, {
+			Name = name,
+			Position = UDim2.new(0, Theme.Gap.s, 0, y),
+			Size = UDim2.new(1, -Theme.Gap.l, 0, math.ceil(size * 1.3)),
+			TextXAlignment = Enum.TextXAlignment.Center,
+			Theme = { TextColor3 = "onBrand" },
+			TextTransparency = fade,
+			Parent = card,
+		})
+	end
+	line("Mark", "?", Theme.Size.Display, Theme.Gap.l + icon // 2 - 26, 0.6)
+	line("Game", info.name, Theme.Size.Body, icon + 28, 0.35)
+	line("Soon", "Coming soon", Theme.Size.Label, icon + 53, 0.2)
+	return card
+end
+
 return GameCard
