@@ -263,6 +263,7 @@ Final score with each game's result, then **Play Again** (same games, new order)
 
 ### When someone leaves
 
+- The other player's game ends at once with a win and a clear message: "Sam forfeited. You win!" After Leave Game both go back to the lobby. After Leave Lobby it says "Sam left the lobby", and the other player stays in it. After a lost connection it says "Sam lost connection" with the 30 seconds counting down first.
 - The other player stays, becomes host, and can invite someone else. The mix ends and the score starts again.
 - Leaving between games costs nothing. Leaving during a game loses that game only, never the ones still to come.
 - If Roblox closes the server, nobody loses a game for it. Finished games keep their results and XP.
