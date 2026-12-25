@@ -97,6 +97,7 @@ local GAMES = {
 	MapPin = { 3, 5, 10 },
 	MiniGolf = { 3, 6, 9 },
 	TwentyOne = { 3, 5, 7 },
+	Darts = { 1, 3 },
 }
 local COUNTED =
 	{ Flags = true, CountryShapes = true, MapPin = true, MiniGolf = true, TicTacToe = true, TwentyOne = true }

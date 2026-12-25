@@ -51,6 +51,10 @@ local pieces: { [string]: Piece } = {
 	keeperOpp = piece("goal", 800, 350, 180, 250),
 }
 pieces.worldMap = piece("map", 0, 0, 1024, 512) -- Map Pin's world (map.js)
+pieces.dartBoard = piece("darts", 0, 0, 800, 800)
+pieces.dartYou = piece("darts", 812, 0, 200, 200)
+pieces.dartOpp = piece("darts", 812, 204, 200, 200)
+pieces.heldYou = piece("darts", 812, 408, 100, 300)
 -- Sea Battle: boats bow to the right at 120 px a square, yours then theirs, and the marks.
 for n, side in { "You", "Opp" } do
 	local y = (n - 1) * 384

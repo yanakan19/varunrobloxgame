@@ -8,6 +8,7 @@ Images.sheets = {
 	["games-1"] = "rbxassetid://82913098771104",
 	["games-2"] = "rbxassetid://112203540470543",
 	["games-3"] = "",
+	["play-darts"] = "",
 	["play-cup"] = "rbxassetid://110296095023053",
 	["play-goal"] = "",
 	["play-golf"] = "rbxassetid://72133928057089",
@@ -48,6 +49,7 @@ Images.map = {
 	PenaltyShootout = { sheet = "games-3", cell = 1 },
 	MapPin = { sheet = "games-3", cell = 2 },
 	CountryShapes = { sheet = "games-3", cell = 4 },
+	Darts = { sheet = "games-3", cell = 3 },
 	-- Plain white interface icons, tinted with ImageColor3.
 	["ui:play"] = { sheet = "games-2", cell = 5 },
 	["ui:social"] = { sheet = "games-2", cell = 6 },

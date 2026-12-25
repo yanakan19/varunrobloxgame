@@ -34,6 +34,7 @@ local PLAIN = {
 	penalties = "Decided on penalties",
 	["sudden death"] = "Decided in sudden death",
 	["all square"] = "All square after ten each",
+	zero = "Checked out on zero",
 	tiles = "Most tiles wins",
 	checkmate = "Checkmate",
 	stalemate = "Stalemate: no legal moves",

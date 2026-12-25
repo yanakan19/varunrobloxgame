@@ -328,9 +328,9 @@ local games: { Types.GameInfo } = {
 		category = "arcade",
 		blurb = "Race from 301 to zero",
 		howTo = {
-			"Three darts a turn.",
-			"Everything you score comes off your 301.",
-			"Land on exactly zero to win.",
+			"Drag down from the dart to aim, then let go or flick up.",
+			"Three darts a turn come off your 301.",
+			"Land on exactly zero to win. Going below gives the turn back.",
 		},
 	},
 	{

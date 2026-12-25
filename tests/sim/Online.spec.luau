@@ -24,6 +24,7 @@ return function(t)
 		{ "Pool", "SeaBattle", "Anagrams", "Filler" },
 		{ "Chess", "TwentyOne", "StackUp", "FiveInARow", "Game2048" },
 		{ "UltimateTicTacToe", "ColourConnect", "PenaltyShootout", "MapPin", "CountryShapes" },
+		{ "Darts" },
 	}
 
 	local function play(IDS)

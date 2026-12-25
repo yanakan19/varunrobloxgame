@@ -366,6 +366,19 @@ function drawings.CountryShapes(root, s)
 	end
 end
 
+function drawings.Darts(root, s)
+	-- the board's rings, and a dart in the middle
+	dot(root, 50, 50, 88, "text")
+	dot(root, 50, 50, 72, "opp")
+	dot(root, 50, 50, 60, "card")
+	dot(root, 50, 50, 40, "good")
+	dot(root, 50, 50, 28, "card")
+	dot(root, 50, 50, 14, "opp")
+	box(root, 64, 36, 38, 6, "text", 1, -45)
+	box(root, 78, 22, 18, 18, "you", 0.2)
+	ring(root, 50, 50, 88, "quiet", 2 * s)
+end
+
 function drawings.Filler(root)
 	local rows: { { Theme.Token } } = {
 		{ "near", "good", "well", "opp" },
