@@ -1,0 +1,426 @@
+diff --git a/src/shared/Games/Reversi/Cpu.luau b/src/shared/Games/Reversi/Cpu.luau
+new file mode 100644
+index 0000000..188160b
+--- /dev/null
++++ b/src/shared/Games/Reversi/Cpu.luau
+@@ -0,0 +1,137 @@
++--!strict
++-- easy: the biggest grab, often a random square. medium: judges each square by
++-- where it is. hard: looks ahead, with corners and freedom to move counting, and
++-- plays the last few squares out. The whole board is public.
++local Rounds = require("../../Rounds")
++local Breathe = require("../../Breathe")
++local Rules = require("./Rules")
++
++local Cpu = {}
++
++local DEPTH = 3
++local ENDGAME = 7 -- empty squares left at which the game is played out
++
++-- Chances of a careless move at each level, set against the player in the spec.
++local CARELESS = { easy = 0.4, medium = 0.28, hard = 0.45 }
++
++local QUARTER = {
++	{ 100, -20, 10, 5 },
++	{ -20, -40, -2, -2 },
++	{ 10, -2, 2, 1 },
++	{ 5, -2, 1, 1 },
++}
++local WEIGHT: { number } = {}
++local CORNER: { number } = {} -- the nearest corner of each cell
++for cell = 1, 64 do
++	local x, y = (cell - 1) % 8, (cell - 1) // 8
++	WEIGHT[cell] = QUARTER[math.min(y, 7 - y) + 1][math.min(x, 7 - x) + 1]
++	CORNER[cell] = (if y < 4 then 0 else 56) + (if x < 4 then 1 else 8)
++end
++Cpu.WEIGHT = WEIGHT
++
++-- What a square is worth: the squares round a corner only hurt while it is empty.
++local function worth(cells: { number }, cell: number): number
++	local weight = WEIGHT[cell]
++	if weight < 0 and cells[CORNER[cell]] ~= 0 then
++		return 2
++	end
++	return weight
++end
++Cpu.worth = worth
++
++local function evaluate(cells: { number }, me: number): number
++	local score = 0
++	for cell = 1, 64 do
++		local who = cells[cell]
++		if who ~= 0 then
++			score += if who == me then worth(cells, cell) else -worth(cells, cell)
++		end
++	end
++	return score + 8 * (#Rules.moves(cells, me) - #Rules.moves(cells, 3 - me))
++end
++
++local nodes = 0
++
++-- Best value for `seat` to move, looking `depth` moves on. Changes `cells` and
++-- puts them back.
++local function search(cells: { number }, seat: number, depth: number, alpha: number, beta: number): number
++	nodes += 1
++	if nodes % 60 == 0 then
++		Breathe()
++	end
++	if depth == 0 then
++		return evaluate(cells, seat)
++	end
++	local moves = Rules.moves(cells, seat)
++	if #moves == 0 then
++		if #Rules.moves(cells, 3 - seat) == 0 then
++			return 1000 * (Rules.count(cells, seat) - Rules.count(cells, 3 - seat))
++		end
++		return -search(cells, 3 - seat, depth - 1, -beta, -alpha)
++	end
++	for _, cell in moves do
++		local flips = Rules.flips(cells, cell, seat)
++		cells[cell] = seat
++		for _, other in flips do
++			cells[other] = seat
++		end
++		local score = -search(cells, 3 - seat, depth - 1, -beta, -alpha)
++		cells[cell] = 0
++		for _, other in flips do
++			cells[other] = 3 - seat
++		end
++		if score > alpha then
++			alpha = score
++			if alpha >= beta then
++				break
++			end
++		end
++	end
++	return alpha
++end
++
++function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, _now: number): (number, any?)
++	-- Long enough for the discs of the last move to finish turning.
++	local wait = rng:range(0.9, 1.4)
++	local cells = table.clone(state.cells)
++	local moves = Rules.moves(cells, seat)
++	if #moves == 0 then
++		return wait, nil
++	end
++	local careless = rng:chance(CARELESS[level] or CARELESS.medium)
++	if careless and level ~= "hard" then
++		return wait, { cell = rng:pick(moves) }
++	end
++
++	local empty = Rules.count(cells, 0)
++	local best, choices = -math.huge, {}
++	for _, cell in moves do
++		local score: number
++		if level == "hard" and not careless then
++			local flips = Rules.flips(cells, cell, seat)
++			cells[cell] = seat
++			for _, other in flips do
++				cells[other] = seat
++			end
++			local depth = if empty <= ENDGAME then empty else DEPTH - 1
++			score = -search(cells, 3 - seat, depth, -math.huge, math.huge)
++			cells[cell] = 0
++			for _, other in flips do
++				cells[other] = 3 - seat
++			end
++			Breathe()
++		elseif level == "easy" then
++			score = #Rules.flips(cells, cell, seat)
++		else
++			score = worth(cells, cell) + #Rules.flips(cells, cell, seat)
++		end
++		if score > best then
++			best, choices = score, { cell }
++		elseif score == best then
++			table.insert(choices, cell)
++		end
++	end
++	return wait, { cell = rng:pick(choices) }
++end
++
++return Rounds.cpu(Cpu)
+diff --git a/src/shared/Games/Reversi/Rules.luau b/src/shared/Games/Reversi/Rules.luau
+new file mode 100644
+index 0000000..ed88165
+--- /dev/null
++++ b/src/shared/Games/Reversi/Rules.luau
+@@ -0,0 +1,161 @@
++--!strict
++-- Reversi on 8 by 8. Cells are 1..64, left to right, top to bottom. A move traps
++-- a line of the other player's discs between the new disc and one of your own,
++-- and they turn over. A player with no move is passed over; when neither can
++-- move, most discs wins.
++-- Action: { cell = 1..64 }.
++local Rounds = require("../../Rounds")
++local Check = require("../../Check")
++local Types = require("../../Types")
++
++export type State = {
++	cells: { number }, -- 0 empty, otherwise the seat
++	turn: number,
++	last: number, -- cell of the newest disc, 0 before the first
++	passed: number, -- the seat passed over by the last move, 0 for none
++	done: boolean,
++}
++
++local Rules = {
++	turnSeconds = 30,
++}
++
++local CELLS = 64
++
++-- For every cell, the lines leading away from it that are long enough to trap in.
++local RAYS: { { { number } } } = {}
++for cell = 1, CELLS do
++	local x, y = (cell - 1) % 8, (cell - 1) // 8
++	local rays = {}
++	for dy = -1, 1 do
++		for dx = -1, 1 do
++			local ray = {}
++			local i, j = x + dx, y + dy
++			while (dx ~= 0 or dy ~= 0) and i >= 0 and i < 8 and j >= 0 and j < 8 do
++				table.insert(ray, j * 8 + i + 1)
++				i += dx
++				j += dy
++			end
++			if #ray >= 2 then
++				table.insert(rays, ray)
++			end
++		end
++	end
++	RAYS[cell] = rays
++end
++
++-- The discs `seat` would turn over by playing `cell`. Empty means not allowed.
++function Rules.flips(cells: { number }, cell: number, seat: number): { number }
++	local taken: { number } = {}
++	if cells[cell] ~= 0 then
++		return taken
++	end
++	local other = 3 - seat
++	for _, ray in RAYS[cell] do
++		local n = 1
++		while n <= #ray and cells[ray[n]] == other do
++			n += 1
++		end
++		if n > 1 and n <= #ray and cells[ray[n]] == seat then
++			for i = 1, n - 1 do
++				table.insert(taken, ray[i])
++			end
++		end
++	end
++	return taken
++end
++
++function Rules.moves(cells: { number }, seat: number): { number }
++	local out: { number } = {}
++	for cell = 1, CELLS do
++		if cells[cell] == 0 and #Rules.flips(cells, cell, seat) > 0 then
++			table.insert(out, cell)
++		end
++	end
++	return out
++end
++
++function Rules.count(cells: { number }, seat: number): number
++	local n = 0
++	for cell = 1, CELLS do
++		if cells[cell] == seat then
++			n += 1
++		end
++	end
++	return n
++end
++
++function Rules.new(_seed: number, first: number): State
++	local cells = table.create(CELLS, 0)
++	-- The usual cross in the middle: whoever starts has the up-right diagonal.
++	cells[29], cells[36] = first, first
++	cells[28], cells[37] = 3 - first, 3 - first
++	return { cells = cells, turn = first, last = 0, passed = 0, done = false }
++end
++
++function Rules.turn(state: State): number
++	return state.turn
++end
++
++function Rules.validate(state: State, seat: number, action: unknown, _now: number): boolean
++	if state.done or state.turn ~= seat or type(action) ~= "table" then
++		return false
++	end
++	local cell = (action :: any).cell
++	return Check.int(cell, 1, CELLS) and #Rules.flips(state.cells, cell, seat) > 0
++end
++
++function Rules.apply(state: State, seat: number, action: any, _now: number): { Types.Event }
++	local cell: number = action.cell
++	local flips = Rules.flips(state.cells, cell, seat)
++	state.cells[cell] = seat
++	for _, other in flips do
++		state.cells[other] = seat
++	end
++	state.last = cell
++	state.passed = 0
++	local other = 3 - seat
++	if #Rules.moves(state.cells, other) > 0 then
++		state.turn = other
++	elseif #Rules.moves(state.cells, seat) > 0 then
++		state.passed = other
++		state.turn = seat
++	else
++		state.done = true
++		state.turn = other
++	end
++	-- The pause covers the ripple the view plays, and the note about a pass.
++	local events: { Types.Event } = {
++		{ kind = "place", seat = seat, cell = cell, flips = flips, pause = 0.9 },
++	}
++	if state.passed ~= 0 then
++		table.insert(events, { kind = "pass", seat = other, pause = 1.2 })
++	end
++	return events
++end
++
++-- A player who runs out of time gets the first legal square, not the best one.
++function Rules.timeout(state: State, seat: number): any
++	return { cell = Rules.moves(state.cells, seat)[1] }
++end
++
++function Rules.result(state: State): Types.Result?
++	if not state.done then
++		return nil
++	end
++	local a, b = Rules.count(state.cells, 1), Rules.count(state.cells, 2)
++	return { winner = if a == b then 0 elseif a > b then 1 else 2, reason = "discs", score = { a, b } }
++end
++
++function Rules.view(state: State, _seat: number): any
++	return {
++		cells = table.clone(state.cells),
++		turn = state.turn,
++		last = state.last,
++		passed = state.passed,
++		done = state.done,
++		score = { Rules.count(state.cells, 1), Rules.count(state.cells, 2) },
++	}
++end
++
++return Rounds.wrap(Rules, { choices = { 1, 3 }, usual = 1 })
+diff --git a/tests/unit/Reversi.spec.luau b/tests/unit/Reversi.spec.luau
+new file mode 100644
+index 0000000..c73a290
+--- /dev/null
++++ b/tests/unit/Reversi.spec.luau
+@@ -0,0 +1,110 @@
++local Cpu = require("../../src/shared/Games/Reversi/Cpu")
++local Rng = require("../../src/shared/Rng")
++local Rules = require("../../src/shared/Games/Reversi/Rules")
++local t = require("./t")
++
++local function empty()
++	return table.create(64, 0)
++end
++
++t.test("the start: a cross, two each, four squares for whoever begins", function()
++	for first = 1, 2 do
++		local s = Rules.new(1, first)
++		t.eq(Rules.view(s, 1).score, { 2, 2 })
++		t.eq(s.turn, first)
++		t.eq(#Rules.moves(s.cells, first), 4)
++	end
++	t.eq(Rules.moves(Rules.new(1, 1).cells, 1), { 20, 27, 38, 45 })
++end)
++
++t.test("a move turns every trapped line, and only closed ones", function()
++	local cells = empty()
++	cells[2], cells[3] = 2, 1 -- along the top
++	cells[9], cells[17] = 2, 1 -- down the side
++	cells[10], cells[19] = 2, 2 -- a diagonal nobody closes
++	local flips = Rules.flips(cells, 1, 1)
++	table.sort(flips)
++	t.eq(flips, { 2, 9 })
++	t.eq(Rules.flips(cells, 2, 1), {}, "taken square")
++	-- Lines do not wrap round an edge.
++	cells = empty()
++	cells[9], cells[10] = 2, 1
++	t.eq(Rules.flips(cells, 8, 1), {})
++end)
++
++t.test("no move means a pass, and nobody able ends the game", function()
++	local s = Rules.new(1, 1)
++	s.cells = empty()
++	s.cells[1], s.cells[2] = 1, 2
++	s.cells[57], s.cells[58] = 1, 2
++	local events = Rules.apply(s, 1, { cell = 3 }, 0)
++	t.eq(events[2].kind, "pass")
++	t.eq(events[2].seat, 2)
++	t.eq(s.turn, 1)
++	t.eq(Rules.view(s, 2).passed, 2)
++	t.ok(not Rules.result(s))
++	events = Rules.apply(s, 1, { cell = 59 }, 0)
++	t.eq(#events, 1)
++	t.eq(Rules.result(s), { winner = 1, reason = "discs", score = { 6, 0 } })
++end)
++
++t.test("rejects hostile input, closed squares and the wrong turn", function()
++	local s = Rules.new(2, 1)
++	t.rejectsHostile(Rules, s, 1)
++	for _, bad in { 0, 65, 20.5, 0 / 0, "20", 1, 28 } do
++		t.ok(not Rules.validate(s, 1, { cell = bad }, 0), "accepted " .. tostring(bad))
++	end
++	t.ok(not Rules.validate(s, 2, { cell = 20 }, 0), "not their turn")
++	t.ok(Rules.validate(s, 1, Rules.timeout(s, 1), 0))
++	t.serialisable(Rules.view(s, 2))
++end)
++
++-- A sensible person: likes corners, keeps off the squares beside an empty one,
++-- otherwise takes a good grab, and is not always paying attention.
++local function person(s, rng)
++	local moves = Rules.moves(s.cells, s.turn)
++	if rng:chance(0.25) then
++		return { cell = rng:pick(moves) }
++	end
++	local best, chosen = -math.huge, nil
++	for _, cell in moves do
++		local score = Cpu.worth(s.cells, cell) / 4 + #Rules.flips(s.cells, cell, s.turn) + rng:range(0, 4)
++		if score > best then
++			best, chosen = score, cell
++		end
++	end
++	return { cell = chosen }
++end
++
++t.test("CPU levels win about a quarter, half and three quarters", function()
++	local games = tonumber(os and os.getenv and os.getenv("GAMES")) or 40
++	for _, row in { { "easy", 0.08, 0.42 }, { "medium", 0.32, 0.68 }, { "hard", 0.6, 0.92 } } do
++		local level = row[1]
++		local rng = Rng.new(31)
++		local points = 0
++		for seed = 1, games do
++			local seat = 1 + seed % 2
++			local s = Rules.new(seed, 1 + (seed // 2) % 2)
++			local moves = 0
++			while not Rules.result(s) do
++				local action
++				if s.turn == seat then
++					local _, chosen = Cpu.next(s, seat, level, rng, 0)
++					action = chosen
++				else
++					action = person(s, rng)
++				end
++				t.ok(Rules.validate(s, s.turn, action, 0), "illegal move")
++				Rules.apply(s, s.turn, action, 0)
++				moves += 1
++				t.ok(moves <= 60, "never ended")
++			end
++			local winner = Rules.result(s).winner
++			points += if winner == seat then 1 elseif winner == 0 then 0.5 else 0
++		end
++		print(`{level}: {points / games}`)
++		t.ok(points / games >= row[2] and points / games <= row[3], level .. " is off: " .. points / games)
++	end
++end)
++
++t.done()

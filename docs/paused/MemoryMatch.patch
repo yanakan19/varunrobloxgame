@@ -1,0 +1,1190 @@
+diff --git a/docs/art/store-art.js b/docs/art/store-art.js
+index 5075642..f7ef85f 100644
+--- a/docs/art/store-art.js
++++ b/docs/art/store-art.js
+@@ -42,7 +42,8 @@ const games = {
+   elements: ['#d9663b', () => G('translate(128 82) rotate(10)', R(-44, -52, 88, 104, 14, '#ffd84d', 7)) + G('translate(82 112) rotate(-7)', R(-60, -70, 120, 140, 16, '#fff', 8) + T(-30, -44, 28, '79', K) + T(0, 8, 72, 'Au', K) + R(-36, 44, 72, 12, 6, '#5aa5ff', 4))],
+   // tile shuffle: Shuffleboard
+   // tile coloursort: ColourSort
+-  // tile memory: MemoryMatch
++  // four cards, a pair of stars turned up
++  memory: ['#d65a9a', () => [[58, 58, 1], [142, 58, 0], [58, 142, 0], [142, 142, 1]].map(([x, y, up]) => R(x - 36, y - 36, 72, 72, 14, up ? '#fff' : '#5b3fd6', 7) + (up ? P(`M${x} ${y - 24} L${x + 7} ${y - 8} L${x + 24} ${y - 6} L${x + 11} ${y + 6} L${x + 15} ${y + 23} L${x} ${y + 14} L${x - 15} ${y + 23} L${x - 11} ${y + 6} L${x - 24} ${y - 6} L${x - 7} ${y - 8} Z`, '#ffd84d', 6) : G(`rotate(45 ${x} ${y})`, R(x - 12, y - 12, 24, 24, 4, '#a993ff', 5)))).join('')],
+   // tile checkers: Checkers
+   // tile reversi: Reversi
+   // tile archery: Archery
+diff --git a/src/client/Games/MemoryMatchView.luau b/src/client/Games/MemoryMatchView.luau
+new file mode 100644
+index 0000000..df7b215
+--- /dev/null
++++ b/src/client/Games/MemoryMatchView.luau
+@@ -0,0 +1,413 @@
++--!strict
++-- A grid of cards. Faces are only known once the server shows them, so a tap just
++-- presses the card and it turns over when the flip comes back.
++local ReplicatedStorage = game:GetService("ReplicatedStorage")
++
++local Kit = require(script.Parent.Parent.Ui.Kit)
++local Maid = require(script.Parent.Parent.Ui.Maid)
++local Motion = require(script.Parent.Parent.Ui.Motion)
++local Sound = require(script.Parent.Parent.Ui.Sound)
++local Theme = require(script.Parent.Parent.Ui.Theme)
++local Rules = require(ReplicatedStorage.Shared.Games.MemoryMatch.Rules)
++local Types = require(ReplicatedStorage.Shared.Types)
++
++local View = {}
++
++local TURN = 0.09 -- half a flip
++local READ = 1.05 -- how long two cards that differ stay up
++
++-- Cards look the same in both themes, like real ones, so the symbols keep their
++-- colours and contrast.
++local FACE = Color3.fromHex("FFF9EC")
++local BACK_TOP, BACK_BOTTOM = Color3.fromHex("7652DC"), Color3.fromHex("4C30A4")
++local RIM = Color3.fromHex("241640")
++
++local RED = Color3.fromHex("DC3B30")
++local ORANGE = Color3.fromHex("EC7410")
++local YELLOW = Color3.fromHex("D69A00")
++local GREEN = Color3.fromHex("17924A")
++local TEAL = Color3.fromHex("078C99")
++local BLUE = Color3.fromHex("2866D8")
++local PURPLE = Color3.fromHex("7C3FD0")
++local PINK = Color3.fromHex("D93684")
++local BROWN = Color3.fromHex("8A5630")
++local NAVY = Color3.fromHex("2B2470")
++
++-- Symbols are drawn on a 100 x 100 square from discs, blocks and round-ended bars.
++local function block(
++	parent: Instance,
++	x: number,
++	y: number,
++	w: number,
++	h: number,
++	color: Color3,
++	corner: number?,
++	rotation: number?
++): Frame
++	local frame = Kit.new("Frame", {
++		AnchorPoint = Vector2.new(0.5, 0.5),
++		Position = UDim2.fromScale(x / 100, y / 100),
++		Size = UDim2.fromScale(w / 100, h / 100),
++		Rotation = rotation or 0,
++		BackgroundColor3 = color,
++		Parent = parent,
++	})
++	if corner then
++		Kit.new("UICorner", { CornerRadius = UDim.new(corner, 0), Parent = frame })
++	end
++	return frame
++end
++
++local function dot(parent: Instance, x: number, y: number, d: number, color: Color3)
++	block(parent, x, y, d, d, color, 0.5)
++end
++
++local function bar(
++	parent: Instance,
++	x1: number,
++	y1: number,
++	x2: number,
++	y2: number,
++	thick: number,
++	color: Color3
++)
++	local dx, dy = x2 - x1, y2 - y1
++	local length = math.sqrt(dx * dx + dy * dy) + thick
++	block(parent, (x1 + x2) / 2, (y1 + y2) / 2, length, thick, color, 0.5, math.deg(math.atan2(dy, dx)))
++end
++
++local function path(parent: Instance, points: { { number } }, thick: number, color: Color3)
++	for i = 1, #points - 1 do
++		bar(parent, points[i][1], points[i][2], points[i + 1][1], points[i + 1][2], thick, color)
++	end
++end
++
++local SYMBOLS: { (Frame) -> () } = {
++	function(root) -- sun
++		dot(root, 50, 50, 40, ORANGE)
++		for i = 0, 7 do
++			local c, s = math.cos(i * math.pi / 4), math.sin(i * math.pi / 4)
++			bar(root, 50 + c * 30, 50 + s * 30, 50 + c * 39, 50 + s * 39, 10, ORANGE)
++		end
++	end,
++	function(root) -- ring
++		dot(root, 50, 50, 80, BLUE)
++		dot(root, 50, 50, 44, FACE)
++	end,
++	function(root) -- square
++		block(root, 50, 50, 66, 66, GREEN, 0.14)
++	end,
++	function(root) -- triangle
++		path(root, { { 50, 18 }, { 84, 78 }, { 16, 78 }, { 50, 18 } }, 14, TEAL)
++	end,
++	function(root) -- star
++		local points = {}
++		for i = 0, 5 do
++			local angle = -math.pi / 2 + i * math.pi * 4 / 5
++			table.insert(points, { 50 + math.cos(angle) * 40, 53 + math.sin(angle) * 40 })
++		end
++		path(root, points, 10, YELLOW)
++	end,
++	function(root) -- plus
++		block(root, 50, 50, 78, 28, RED, 0.2)
++		block(root, 50, 50, 28, 78, RED, 0.2)
++	end,
++	function(root) -- heart
++		block(root, 50, 52, 42, 42, PINK, nil, 45)
++		dot(root, 35.2, 37.2, 42, PINK)
++		dot(root, 64.8, 37.2, 42, PINK)
++	end,
++	function(root) -- moon
++		dot(root, 48, 50, 76, NAVY)
++		dot(root, 66, 39, 62, FACE)
++	end,
++	function(root) -- lightning
++		path(root, { { 62, 14 }, { 34, 53 }, { 66, 47 }, { 38, 86 } }, 14, YELLOW)
++	end,
++	function(root) -- arrow
++		path(root, { { 50, 82 }, { 50, 20 } }, 15, TEAL)
++		path(root, { { 23, 46 }, { 50, 19 }, { 77, 46 } }, 15, TEAL)
++	end,
++	function(root) -- three dots
++		dot(root, 50, 29, 36, BROWN)
++		dot(root, 29, 68, 36, BROWN)
++		dot(root, 71, 68, 36, BROWN)
++	end,
++	function(root) -- stripes
++		for _, y in { 27, 50, 73 } do
++			block(root, 50, y, 72, 15, BLUE, 0.5)
++		end
++	end,
++	function(root) -- diamond
++		block(root, 50, 50, 54, 54, RED, 0.08, 45)
++	end,
++	function(root) -- flower
++		for i = 0, 5 do
++			local angle = i * math.pi / 3
++			dot(root, 50 + math.cos(angle) * 25, 50 + math.sin(angle) * 25, 30, PURPLE)
++		end
++		dot(root, 50, 50, 30, YELLOW)
++	end,
++	function(root) -- drop
++		block(root, 50, 40, 27, 27, BLUE, nil, 45)
++		dot(root, 50, 59, 54, BLUE)
++	end,
++	function(root) -- house
++		block(root, 50, 65, 50, 40, BROWN)
++		path(root, { { 16, 49 }, { 50, 19 }, { 84, 49 } }, 14, RED)
++		block(root, 50, 73, 15, 24, FACE)
++	end,
++	function(root) -- key
++		dot(root, 30, 50, 44, NAVY)
++		dot(root, 30, 50, 18, FACE)
++		path(root, { { 46, 50 }, { 84, 50 } }, 13, NAVY)
++		path(root, { { 70, 50 }, { 70, 68 } }, 11, NAVY)
++		path(root, { { 84, 50 }, { 84, 68 } }, 11, NAVY)
++	end,
++	function(root) -- fish
++		block(root, 73, 50, 30, 30, ORANGE, nil, 45)
++		block(root, 43, 50, 62, 44, ORANGE, 0.5)
++		dot(root, 28, 45, 11, FACE)
++		dot(root, 28, 45, 5, NAVY)
++	end,
++}
++
++type Card = {
++	button: TextButton,
++	body: Frame,
++	face: Frame,
++	back: Frame,
++	rim: UIStroke,
++	badge: Frame?,
++	symbol: number, -- drawn on the face, 0 before it has been seen
++	up: boolean,
++}
++
++function View.mount(ctx: Types.ViewContext): Types.GameView
++	local maid = Maid.new()
++	local current = ctx.state
++	local mine = false
++	local pending = false -- a tap on its way
++	local showing = false -- two cards that differ are still up
++	local count: number = ctx.state.pairs * 2
++	local columns: number = Rules.COLUMNS[ctx.state.pairs]
++	local rows = count // columns
++
++	local root = maid:add(Kit.group({
++		Name = "MemoryMatch",
++		AnchorPoint = Vector2.new(0.5, 0.5),
++		Position = UDim2.fromScale(0.5, 0.5),
++		Parent = ctx.parent,
++	}, { Kit.new("UIAspectRatioConstraint", { AspectRatio = columns / rows }) }))
++
++	local cards: { Card } = {}
++
++	local function canPlay(): boolean
++		return mine and not pending and not showing and not current.done and current.turn == ctx.seat
++	end
++
++	-- A ring for you, a diamond for them, on a card that has been won.
++	local function claim(card: Card, seat: number)
++		local yours = seat == ctx.seat
++		local token: Theme.Token = if yours then "you" else "opp"
++		Theme.bind(card.rim, { Color = token })
++		card.rim.Thickness = 3
++		if card.badge then
++			return
++		end
++		local badge = Kit.new("Frame", {
++			Name = "Badge",
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			Position = UDim2.fromScale(0.83, 0.83),
++			Size = UDim2.fromScale(0.2, 0.2),
++			Rotation = if yours then 0 else 45,
++			Theme = { BackgroundColor3 = token },
++			ZIndex = 3,
++			Parent = card.face,
++		})
++		if yours then
++			Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = badge })
++		end
++		card.badge = badge
++	end
++
++	local function unclaim(card: Card)
++		card.rim.Color = RIM
++		card.rim.Thickness = 2
++		if card.badge then
++			card.badge:Destroy()
++			card.badge = nil
++		end
++	end
++
++	local function paint(card: Card, symbol: number)
++		if card.symbol == symbol then
++			return
++		end
++		local old = card.face:FindFirstChild("Symbol")
++		if old then
++			old:Destroy()
++		end
++		local holder = Kit.group({
++			Name = "Symbol",
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			Position = UDim2.fromScale(0.5, 0.5),
++			Size = UDim2.fromScale(0.74, 0.74),
++			Parent = card.face,
++		})
++		SYMBOLS[symbol](holder)
++		card.symbol = symbol
++	end
++
++	local function face(card: Card, up: boolean)
++		card.face.Visible = up
++		card.back.Visible = not up
++	end
++
++	-- Turns a card to show `symbol`, or face down for 0.
++	local function turn(card: Card, symbol: number, animate: boolean)
++		local up = symbol ~= 0
++		if up then
++			paint(card, symbol)
++		end
++		card.button:SetAttribute("Symbol", symbol)
++		if card.up == up then
++			return
++		end
++		card.up = up
++		if not animate or Motion.reduced() then
++			card.body.Size = UDim2.fromScale(1, 1)
++			face(card, up)
++			return
++		end
++		Motion.to(
++			card.body,
++			TURN,
++			{ Size = UDim2.fromScale(0, 1) },
++			Enum.EasingStyle.Sine,
++			Enum.EasingDirection.In
++		)
++		task.delay(TURN, function()
++			if card.body.Parent and card.up == up then
++				face(card, up)
++				Motion.to(card.body, TURN, { Size = UDim2.fromScale(1, 1) }, Enum.EasingStyle.Sine)
++			end
++		end)
++	end
++
++	local function tap(cell: number)
++		if not canPlay() or cards[cell].up then
++			return
++		end
++		pending = true
++		Motion.pulse(cards[cell].body, 1, 0.92)
++		Sound.play("place")
++		ctx.act({ cell = cell })
++	end
++
++	-- A hair of space between cards, as a fraction of one card.
++	local inset = 0.05
++	for cell = 1, count do
++		local column, row = (cell - 1) % columns, (cell - 1) // columns
++		local button: TextButton = Kit.new("TextButton", {
++			Name = "Card" .. cell,
++			Position = UDim2.fromScale(column / columns, row / rows),
++			Size = UDim2.fromScale(1 / columns, 1 / rows),
++			BackgroundTransparency = 1,
++			Parent = root,
++		})
++		local body = Kit.group({
++			Name = "Body",
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			Position = UDim2.fromScale(0.5, 0.5),
++			Parent = button,
++		})
++		local function side(name: string, color: Color3): (Frame, UIStroke)
++			local frame = Kit.new("Frame", {
++				Name = name,
++				AnchorPoint = Vector2.new(0.5, 0.5),
++				Position = UDim2.fromScale(0.5, 0.5),
++				Size = UDim2.fromScale(1 - inset * 2, 1 - inset * 2),
++				BackgroundColor3 = color,
++				Corner = 8,
++				Parent = body,
++			})
++			return frame, Kit.new("UIStroke", { Thickness = 2, Color = RIM, Parent = frame })
++		end
++		local front, rim = side("Face", FACE)
++		local back = side("Back", Color3.new(1, 1, 1))
++		Kit.new("UIGradient", {
++			Rotation = 90,
++			Color = ColorSequence.new(BACK_TOP, BACK_BOTTOM),
++			Parent = back,
++		})
++		local motif = block(back, 50, 50, 30, 30, FACE, 0.12, 45)
++		motif.BackgroundTransparency = 0.7
++		front.Visible = false
++		cards[cell] =
++			{ button = button, body = body, face = front, back = back, rim = rim, symbol = 0, up = false }
++		button.Activated:Connect(function()
++			tap(cell)
++		end)
++	end
++
++	local function redraw(state: any)
++		showing = false
++		for cell, card in cards do
++			unclaim(card)
++			turn(card, state.cards[cell], false)
++			if state.owner[cell] ~= 0 then
++				claim(card, state.owner[cell])
++			end
++		end
++	end
++
++	redraw(ctx.state)
++
++	local function update(state: any, events: { Types.Event })
++		current = state
++		for _, event in events do
++			if event.kind == "resync" then
++				pending = false
++				redraw(state)
++			elseif event.kind == "flip" then
++				if event.seat == ctx.seat then
++					pending = false
++				end
++				turn(cards[event.cell], event.symbol, true)
++				Motion.wait(TURN * 2)
++			elseif event.kind == "pair" then
++				for _, cell in event.cells do
++					claim(cards[cell], event.seat :: number)
++					Motion.pulse(cards[cell].body, 1, 1.1)
++				end
++				Sound.play(if event.seat == ctx.seat then "good" else "bad")
++				Motion.wait(0.35)
++			elseif event.kind == "miss" then
++				showing = true
++				-- Reading time, with less movement too.
++				task.wait(READ)
++				if not root.Parent then
++					return
++				end
++				for _, cell in event.cells do
++					turn(cards[cell], 0, true)
++				end
++				Motion.wait(TURN * 2)
++				showing = false
++			end
++		end
++	end
++
++	return {
++		update = update,
++		setTurn = function(value: boolean)
++			mine = value
++		end,
++		destroy = function()
++			maid:clean()
++		end,
++	}
++end
++
++return View
+diff --git a/src/client/Screens/GamePage.luau b/src/client/Screens/GamePage.luau
+index 0e249c2..096ed5f 100644
+--- a/src/client/Screens/GamePage.luau
++++ b/src/client/Screens/GamePage.luau
+@@ -38,6 +38,7 @@ local COUNTED = {
+ 	Anagrams = "Rounds",
+ 	NameThemAll = "Categories",
+ 	Sudoku = "Grid: 4x4, 6x6 or 9x9",
++	MemoryMatch = "Pairs",
+ 	ElementSymbols = "Questions",
+ }
+ -- Choices that are named rather than counted.
+diff --git a/src/client/Screens/Icons.luau b/src/client/Screens/Icons.luau
+index 5e7f3e5..0d9a8b1 100644
+--- a/src/client/Screens/Icons.luau
++++ b/src/client/Screens/Icons.luau
+@@ -522,7 +522,22 @@ end
+ 
+ -- icon ColourSort
+ 
+--- icon MemoryMatch
++function drawings.MemoryMatch(root, s)
++	-- two cards turned up with the same mark, two still face down
++	for i, x in { 29, 71, 29, 71 } do
++		local up = i == 1 or i == 4
++		local y = if i <= 2 then 29 else 71
++		box(root, x, y, 36, 36, if up then "card" else "brand", 0.2)
++		if up then
++			dot(root, x, y, 20, "good")
++		else
++			box(root, x, y, 12, 12, "onBrand", 0.1, 45)
++		end
++		local edge = box(root, x, y, 36, 36, "text", 0.2)
++		edge.BackgroundTransparency = 1
++		Kit.new("UIStroke", { Thickness = math.max(1, 2 * s), Theme = { Color = "edge" }, Parent = edge })
++	end
++end
+ 
+ -- icon Checkers
+ 
+diff --git a/src/client/Screens/MatchText.luau b/src/client/Screens/MatchText.luau
+index 05fae5b..295e3af 100644
+--- a/src/client/Screens/MatchText.luau
++++ b/src/client/Screens/MatchText.luau
+@@ -39,7 +39,7 @@ local PLAIN = {
+ 	pins = "Most points wins",
+ 	-- reason Shuffleboard
+ 	-- reason ColourSort
+-	-- reason MemoryMatch
++	pairs = "Most pairs wins",
+ 	-- reason Checkers
+ 	-- reason Reversi
+ 	-- reason Archery
+diff --git a/src/shared/Catalog.luau b/src/shared/Catalog.luau
+index a41b09f..1dbc9d9 100644
+--- a/src/shared/Catalog.luau
++++ b/src/shared/Catalog.luau
+@@ -546,7 +546,11 @@ local games: { Types.GameInfo } = {
+ 		name = "Memory Match",
+ 		category = "brain",
+ 		blurb = "Find the pairs",
+-		howTo = { "Turn over two cards to find a pair." },
++		howTo = {
++			"Tap two cards to turn them over.",
++			"A matching pair is yours, and you go again.",
++			"No match? They turn back, so remember them. Most pairs wins.",
++		},
+ 	},
+ 	{
+ 		id = "Minesweeper",
+diff --git a/src/shared/Games/MemoryMatch/Cpu.luau b/src/shared/Games/MemoryMatch/Cpu.luau
+new file mode 100644
+index 0000000..4406e30
+--- /dev/null
++++ b/src/shared/Games/MemoryMatch/Cpu.luau
+@@ -0,0 +1,58 @@
++--!strict
++-- Remembers a share of the cards that have been shown, and for a while only; the
++-- level sets both. It reads a card's symbol only when it remembers seeing it.
++local Rng = require("../../Rng")
++local Rules = require("./Rules")
++
++local Cpu = {}
++
++-- share: how likely one sight of a card sticks. span: for how many flips.
++local LEVELS: { [string]: { share: number, span: number } } = {
++	easy = { share = 0.5, span = 9 },
++	medium = { share = 0.65, span = 11 },
++	hard = { share = 0.8, span = 16 },
++}
++
++local function remembers(state: Rules.State, cell: number, level: string): boolean
++	local skill = LEVELS[level] or LEVELS.medium
++	local shows = state.shows[cell]
++	if shows == 0 or state.flips - state.when[cell] > skill.span then
++		return false
++	end
++	-- The same answer however often it is asked, until the card is shown again.
++	local rng = Rng.new(state.noise + cell * 7919 + shows * 104729)
++	rng:float()
++	return rng:float() < skill.share
++end
++
++function Cpu.next(state: Rules.State, _seat: number, level: string, rng: any, now: number): (number, any?)
++	local first = state.up[1]
++	local wait = rng:range(0.5, 1.1) + math.max(0, state.busyUntil - now)
++
++	local open: { number } = {} -- face down, not remembered
++	local all: { number } = {} -- face down
++	local known: { [number]: number } = {} -- symbol -> a remembered card
++	local pair: number? = nil
++	for cell = 1, state.pairs * 2 do
++		if state.owner[cell] ~= 0 or cell == first then
++			continue
++		end
++		table.insert(all, cell)
++		if remembers(state, cell, level) then
++			local symbol = state.cards[cell]
++			if first and symbol == state.cards[first] then
++				return wait, { cell = cell }
++			end
++			pair = pair or known[symbol]
++			known[symbol] = cell
++		else
++			table.insert(open, cell)
++		end
++	end
++	if pair and not first then
++		return wait, { cell = pair }
++	end
++	return wait, { cell = rng:pick(if #open > 0 then open else all) }
++end
++
++return Cpu
+diff --git a/src/shared/Games/MemoryMatch/Rules.luau b/src/shared/Games/MemoryMatch/Rules.luau
+new file mode 100644
+index 0000000..9be91db
+--- /dev/null
++++ b/src/shared/Games/MemoryMatch/Rules.luau
+@@ -0,0 +1,163 @@
++--!strict
++-- Pairs on one board of face-down cards, taking turns. Two cards a go: a pair is
++-- kept and earns another go. options.rounds is the number of pairs, not a count.
++-- Action: { cell = 1..pairs*2 }, turning that card over.
++-- `cards` never leaves this side: the view holds only what is face up.
++local Check = require("../../Check")
++local Rng = require("../../Rng")
++local Types = require("../../Types")
++
++export type State = {
++	pairs: number,
++	cards: { number }, -- the symbol under each square
++	owner: { number }, -- 0, or the seat that took the pair
++	up: { number }, -- cards turned over this go (none or one)
++	turn: number,
++	score: { number },
++	done: boolean,
++	-- What has been shown, which is all a computer player may remember.
++	shows: { number }, -- times each card has been face up
++	when: { number }, -- the flip number of the latest
++	flips: number,
++	noise: number, -- what a computer player forgets
++	busyUntil: number, -- match time until which cards are still moving
++}
++
++local SYMBOLS = 18
++local USUAL = 10
++local FLIP = 0.25
++local PAIR = 0.5
++local MISS = 1.5 -- both cards are read, then turn back
++
++-- How many across for each number of pairs.
++local COLUMNS: { [number]: number } = { [8] = 4, [10] = 4, [18] = 6 }
++
++local Rules = { turnSeconds = 20, SYMBOLS = SYMBOLS, COLUMNS = COLUMNS, MISS = MISS }
++
++function Rules.new(seed: number, first: number, options: Types.Options?): State
++	local wanted = options and options.rounds
++	local pairs: number = if wanted and COLUMNS[wanted] then wanted else USUAL
++	local rng = Rng.new(seed)
++	local symbols = {}
++	for i = 1, SYMBOLS do
++		symbols[i] = i
++	end
++	rng:shuffle(symbols)
++	local cards = {}
++	for i = 1, pairs do
++		table.insert(cards, symbols[i])
++		table.insert(cards, symbols[i])
++	end
++	rng:shuffle(cards)
++	return {
++		pairs = pairs,
++		cards = cards,
++		owner = table.create(pairs * 2, 0),
++		up = {},
++		turn = first,
++		score = { 0, 0 },
++		done = false,
++		shows = table.create(pairs * 2, 0),
++		when = table.create(pairs * 2, 0),
++		flips = 0,
++		noise = rng:int(1, 1000000),
++		busyUntil = 0,
++	}
++end
++
++function Rules.turn(state: State): number
++	return state.turn
++end
++
++local function down(state: State, cell: number): boolean
++	return state.owner[cell] == 0 and table.find(state.up, cell) == nil
++end
++
++function Rules.validate(state: State, seat: number, action: unknown, _now: number): boolean
++	if state.done or state.turn ~= seat or type(action) ~= "table" then
++		return false
++	end
++	local cell = (action :: any).cell
++	return Check.int(cell, 1, state.pairs * 2) and down(state, cell)
++end
++
++function Rules.apply(state: State, seat: number, action: any, now: number): { Types.Event }
++	local cell: number = action.cell
++	local symbol = state.cards[cell]
++	state.flips += 1
++	state.shows[cell] += 1
++	state.when[cell] = state.flips
++	local events: { Types.Event } =
++		{ { kind = "flip", seat = seat, cell = cell, symbol = symbol, pause = FLIP } }
++
++	local first = state.up[1]
++	if not first then
++		state.up = { cell }
++		state.busyUntil = now + FLIP
++		return events
++	end
++
++	state.up = {}
++	local cells = { first, cell }
++	if state.cards[first] == symbol then
++		state.owner[first], state.owner[cell] = seat, seat
++		state.score[seat] += 1
++		state.done = state.score[1] + state.score[2] == state.pairs
++		state.busyUntil = now + FLIP + PAIR
++		table.insert(events, { kind = "pair", seat = seat, cells = cells, pause = PAIR } :: Types.Event)
++	else
++		state.turn = 3 - seat
++		state.busyUntil = now + FLIP + MISS
++		table.insert(
++			events,
++			{
++				kind = "miss",
++				seat = seat,
++				cells = cells,
++				symbols = { state.cards[first], symbol },
++				pause = MISS,
++			} :: Types.Event
++		)
++	end
++	return events
++end
++
++-- Any card that is face down, chosen from what both can see.
++function Rules.timeout(state: State, _seat: number): any
++	local open = {}
++	for cell = 1, state.pairs * 2 do
++		if down(state, cell) then
++			table.insert(open, cell)
++		end
++	end
++	return { cell = Rng.new(state.flips * 7919 + #open):pick(open) }
++end
++
++function Rules.result(state: State): Types.Result?
++	if not state.done then
++		return nil
++	end
++	local a, b = state.score[1], state.score[2]
++	local winner = if a == b then 0 elseif a > b then 1 else 2
++	return { winner = winner, reason = "pairs", score = { a, b } }
++end
++
++function Rules.view(state: State, _seat: number): any
++	local shown = table.create(state.pairs * 2, 0)
++	for cell, symbol in state.cards do
++		if not down(state, cell) then
++			shown[cell] = symbol
++		end
++	end
++	return {
++		pairs = state.pairs,
++		cards = shown,
++		owner = table.clone(state.owner),
++		up = table.clone(state.up),
++		turn = state.turn,
++		score = table.clone(state.score),
++		done = state.done,
++	}
++end
++
++return Rules
+diff --git a/src/shared/Settings.luau b/src/shared/Settings.luau
+index b116464..fdffd09 100644
+--- a/src/shared/Settings.luau
++++ b/src/shared/Settings.luau
+@@ -126,7 +126,7 @@ rounds(6, { 4, 6, 9 }, { "Sudoku" }) -- the grid's size: easy, medium, hard
+ 
+ -- rounds Shuffleboard
+ -- rounds ColourSort
+--- rounds MemoryMatch
++rounds(10, { 8, 10, 18 }, { "MemoryMatch" }) -- the number of pairs
+ -- rounds Checkers
+ -- rounds Reversi
+ -- rounds Archery
+diff --git a/tests/sim/MemoryMatch.spec.luau b/tests/sim/MemoryMatch.spec.luau
+new file mode 100644
+index 0000000..4d27ef6
+--- /dev/null
++++ b/tests/sim/MemoryMatch.spec.luau
+@@ -0,0 +1,206 @@
++--!nocheck
++-- Memory Match in the real match screen against the computer: every size on a
++-- small phone, a phone and a PC, then the view against the Rules.
++local SCREENS = {
++	{ "small", Vector2.new(320, 568), "light" },
++	{ "phone", Vector2.new(390, 844), "dark" },
++	{ "pc", Vector2.new(1440, 810), "light" },
++}
++
++return function(t)
++	local function boot(viewport, theme)
++		local world = t.World.new()
++		local server = world:startServer()
++		local c = server:join({ UserId = 1, Name = "Robin", viewport = viewport })
++		world:advance(3)
++		local scripts = c.ctx.playerScripts.Client
++		local s = { world = world, c = c }
++		local Store = c:require(scripts.Core.Store)
++		s.Session = c:require(scripts.Core.Session)
++		s.Match = c:require(scripts.Screens.Match)
++		local Theme = c:require(scripts.Ui.Theme)
++		c:run(function()
++			Theme.set(theme)
++			local settings = table.clone(Store.get("settings"))
++			settings.howToSeen = { MemoryMatch = true }
++			Store.set("settings", settings)
++		end)
++		function s.open(pairs)
++			local app = { overlay = c.gui, versus = {} }
++			function app.warmupKind()
++				return nil
++			end
++			function app.roomCode()
++				return nil
++			end
++			for _, name in { "mainMenu", "closeMatch", "react", "rematch", "changeGame", "changeOpponent" } do
++				app[name] = function() end
++			end
++			c:run(function()
++				s.session = s.Session.cpu("MemoryMatch", "medium", pairs)
++				s.match = s.Match.open(app, s.session, nil)
++			end)
++			world:advance(4.5)
++		end
++		return s
++	end
++
++	-- Taps cards as someone with a perfect memory of this board would.
++	local function play(s, count, known)
++		local state = s.session.state
++		for cell = 1, count do
++			if state.cards[cell] ~= 0 then
++				known[cell] = state.cards[cell]
++			end
++		end
++		local first = state.up[1]
++		local pick
++		for cell = 1, count do
++			if state.owner[cell] == 0 and cell ~= first and known[cell] then
++				if first and known[cell] == known[first] then
++					pick = cell
++				elseif not first then
++					for other = cell + 1, count do
++						if state.owner[other] == 0 and known[other] == known[cell] then
++							pick = cell
++						end
++					end
++				end
++			end
++		end
++		if not pick then
++			for cell = 1, count do
++				if state.owner[cell] == 0 and cell ~= first and not known[cell] then
++					pick = pick or cell
++				end
++			end
++		end
++		return pick
++	end
++
++	for _, screen in SCREENS do
++		local tag, viewport, theme = screen[1], screen[2], screen[3]
++		for _, pairs in { 8, 10, 18 } do
++			t.test(`a whole match, {pairs} pairs, {tag}`, function()
++				local s = boot(viewport, theme)
++				s.open(pairs)
++				local count = pairs * 2
++				for cell = 1, count do
++					local card = s.c:find({ Name = "Card" .. cell })
++					local low, size = card.AbsolutePosition, card.AbsoluteSize
++					t.ok(size.X >= 44 and size.Y >= 44, "card too small: " .. size.X)
++					t.ok(low.X >= 0 and low.X + size.X <= viewport.X, "off screen")
++					t.ok(low.Y >= 0 and low.Y + size.Y <= viewport.Y, "off screen")
++				end
++				s.c:shot(`memory_start_{tag}_{pairs}`)
++				local known, shot, steps = {}, 0, 0
++				while not s.session.ended and s.session.state and not s.session.state.done do
++					steps += 1
++					t.ok(steps < 600, "never finished")
++					local state = s.session.state
++					if s.session.turn == 1 then
++						local cell = play(s, count, known)
++						-- Miss on purpose now and then, so both sides get a go.
++						if state.up[1] and steps % 3 == 0 then
++							for other = 1, count do
++								if
++									state.owner[other] == 0
++									and other ~= state.up[1]
++									and known[other] ~= known[state.up[1]]
++								then
++									cell = other
++								end
++							end
++						end
++						s.c:tap(s.c:find({ Name = "Card" .. cell }))
++					end
++					s.world:advance(0.7)
++					play(s, count, known)
++					local taken = s.session.state.score[1] + s.session.state.score[2]
++					if shot == 0 and taken >= pairs // 2 and #s.session.state.up == 1 then
++						shot = 1
++						s.world:advance(0.3)
++						s.c:shot(`memory_mid_{tag}_{pairs}`)
++					end
++				end
++				s.world:advance(4)
++				local score = s.session.state.score
++				t.eq(score[1] + score[2], pairs)
++				s.c:shot(`memory_end_{tag}_{pairs}`)
++			end)
++		end
++	end
++
++	t.test("a tap shows nothing until the server does, and only once", function()
++		local world = t.World.new()
++		local server = world:startServer()
++		local c = server:join({ UserId = 7, Name = "Tester" })
++		world:advance(5)
++		local globals = c.ctx.globals
++		local Rules = c:require(globals.game:GetService("ReplicatedStorage").Shared.Games.MemoryMatch.Rules)
++		local View = c:require(c.ctx.playerScripts.Client.Games.MemoryMatchView)
++		local state = Rules.new(2, 1)
++		local sent, view, area = {}, nil, nil
++		c:run(function()
++			c.player.PlayerGui:ClearAllChildren()
++			local gui = globals.Instance.new("ScreenGui")
++			area = globals.Instance.new("Frame")
++			area.Size = UDim2.fromOffset(358, 430)
++			area.Parent = gui
++			gui.Parent = c.player.PlayerGui
++			view = View.mount({
++				parent = area,
++				seat = 1,
++				state = Rules.view(state, 1),
++				act = function(action)
++					table.insert(sent, action)
++				end,
++				now = function()
++					return world:now()
++				end,
++			})
++			view.setTurn(true)
++		end)
++		world:advance(0.5)
++		local function card(cell)
++			return c:find({ Name = "Card" .. cell })
++		end
++		c:tap(card(1))
++		world:advance(0.5)
++		c:tap(card(2))
++		world:advance(0.5)
++		t.eq(sent, { { cell = 1 } }, "one tap on its way at a time")
++		t.eq(card(1):GetAttribute("Symbol"), 0)
++
++		local function apply(cell)
++			local events = Rules.apply(state, state.turn, { cell = cell }, 0)
++			c:run(function()
++				view.update(Rules.view(state, 1), events)
++			end)
++		end
++		apply(1)
++		world:advance(0.5)
++		t.eq(card(1):GetAttribute("Symbol"), state.cards[1])
++		local wrong = 2
++		while state.cards[wrong] == state.cards[1] do
++			wrong += 1
++		end
++		apply(wrong)
++		world:advance(0.5)
++		t.eq(card(wrong):GetAttribute("Symbol"), state.cards[wrong], "both are read")
++		world:advance(2)
++		t.eq(card(1):GetAttribute("Symbol"), 0)
++		t.eq(card(wrong):GetAttribute("Symbol"), 0)
++		c:tap(card(3))
++		t.eq(#sent, 1, "not my turn")
++
++		c:run(function()
++			view.update(Rules.view(state, 1), { { kind = "resync" } })
++		end)
++		world:advance(0.5)
++		t.eq(card(1):GetAttribute("Symbol"), 0)
++		c:run(function()
++			view.destroy()
++		end)
++	end)
++end
+diff --git a/tests/sim/Online.spec.luau b/tests/sim/Online.spec.luau
+index 82ff4cc..902fce3 100644
+--- a/tests/sim/Online.spec.luau
++++ b/tests/sim/Online.spec.luau
+@@ -30,7 +30,7 @@ return function(t)
+ 		{ "Backwords" },
+ 		-- group Shuffleboard
+ 		-- group ColourSort
+-		-- group MemoryMatch
++		{ "MemoryMatch" },
+ 		-- group Checkers
+ 		-- group Reversi
+ 		-- group Archery
+diff --git a/tests/unit/MemoryMatch.spec.luau b/tests/unit/MemoryMatch.spec.luau
+new file mode 100644
+index 0000000..5c02a99
+--- /dev/null
++++ b/tests/unit/MemoryMatch.spec.luau
+@@ -0,0 +1,190 @@
++local Cpu = require("../../src/shared/Games/MemoryMatch/Cpu")
++local Rng = require("../../src/shared/Rng")
++local Rules = require("../../src/shared/Games/MemoryMatch/Rules")
++local t = require("./t")
++
++-- The two cards of a pair, and two that do not match.
++local function pairOf(s, cell): number
++	for other, symbol in s.cards do
++		if other ~= cell and symbol == s.cards[cell] then
++			return other
++		end
++	end
++	error("no pair")
++end
++
++local function wrongFor(s, cell): number
++	for other, symbol in s.cards do
++		if symbol ~= s.cards[cell] and s.owner[other] == 0 then
++			return other
++		end
++	end
++	error("all match")
++end
++
++local function flip(s, cell)
++	local seat = s.turn
++	t.ok(Rules.validate(s, seat, { cell = cell }, 0), "illegal " .. cell)
++	return Rules.apply(s, seat, { cell = cell }, 0)
++end
++
++t.test("every size deals each symbol twice", function()
++	for pairs, columns in Rules.COLUMNS do
++		for seed = 1, 20 do
++			local s = Rules.new(seed, 1, { rounds = pairs })
++			t.eq(#s.cards, pairs * 2)
++			t.eq(#s.cards % columns, 0)
++			local count = {}
++			for _, symbol in s.cards do
++				t.ok(symbol >= 1 and symbol <= Rules.SYMBOLS)
++				count[symbol] = (count[symbol] or 0) + 1
++			end
++			for _, n in count do
++				t.eq(n, 2)
++			end
++		end
++	end
++	t.eq(Rules.new(1, 1).pairs, 10)
++	t.eq(Rules.new(1, 1, { rounds = 7 }).pairs, 10)
++end)
++
++t.test("a pair scores and goes again, a miss passes and turns back", function()
++	local s = Rules.new(3, 1)
++	flip(s, 1)
++	t.eq(s.turn, 1)
++	local events = flip(s, pairOf(s, 1))
++	t.eq(events[2].kind, "pair")
++	t.eq(s.score, { 1, 0 })
++	t.eq(s.turn, 1)
++
++	local a = if s.owner[2] == 0 then 2 else 3
++	flip(s, a)
++	events = flip(s, wrongFor(s, a))
++	t.eq(events[2].kind, "miss")
++	t.eq(s.turn, 2)
++	t.eq(s.up, {})
++	t.eq(Rules.view(s, 1).cards[a], 0)
++end)
++
++t.test("the view and events never show a face-down card", function()
++	local s = Rules.new(5, 1, { rounds = 18 })
++	for _, value in Rules.view(s, 1).cards do
++		t.eq(value, 0)
++	end
++	local events = flip(s, 4)
++	for seat = 1, 2 do
++		local view = Rules.view(s, seat)
++		for cell, value in view.cards do
++			t.eq(value, if cell == 4 then s.cards[4] else 0)
++		end
++		t.eq(view.noise, nil)
++	end
++	t.eq(events[1].symbol, s.cards[4])
++	t.serialisable(events)
++	t.serialisable(Rules.view(s, 2))
++end)
++
++t.test("rejects bad moves", function()
++	local s = Rules.new(1, 1)
++	t.rejectsHostile(Rules, s, 1)
++	t.ok(not Rules.validate(s, 2, { cell = 1 }, 0), "out of turn")
++	for _, cell in { 0, 21, 1.5, "1", 0 / 0, math.huge } do
++		t.ok(not Rules.validate(s, 1, { cell = cell }, 0))
++	end
++	flip(s, 1)
++	t.ok(not Rules.validate(s, 1, { cell = 1 }, 0), "already up")
++	flip(s, pairOf(s, 1))
++	t.ok(not Rules.validate(s, 1, { cell = 1 }, 0), "already taken")
++end)
++
++t.test("the clock turns a face-down card without looking", function()
++	local s = Rules.new(1, 1)
++	local other = Rules.new(2, 1)
++	t.eq(Rules.timeout(s, 1), Rules.timeout(other, 1))
++	local moves = 0
++	while not s.done do
++		flip(s, Rules.timeout(s, s.turn).cell)
++		moves += 1
++		t.ok(moves < 5000)
++	end
++end)
++
++t.test("most pairs wins, level is a draw", function()
++	local s = Rules.new(1, 1, { rounds = 8 })
++	for cell = 1, 16 do
++		if s.owner[cell] == 0 then
++			t.eq(Rules.result(s), nil)
++			flip(s, cell)
++			flip(s, pairOf(s, cell))
++		end
++	end
++	t.eq(Rules.result(s), { winner = 1, reason = "pairs", score = { 8, 0 } })
++	s.score = { 4, 4 }
++	t.eq((Rules.result(s) :: any).winner, 0)
++end)
++
++-- A player of middling memory: most cards it has just seen, few old ones.
++local SIMULATED = { share = 0.65, span = 12 }
++local function person(s, memory, rng)
++	local first = s.up[1]
++	local open, all, known, pair = {}, {}, {}, nil
++	for cell = 1, s.pairs * 2 do
++		if s.owner[cell] == 0 and cell ~= first then
++			table.insert(all, cell)
++			local seen = memory[cell]
++			if seen and s.flips - seen.at <= SIMULATED.span then
++				if first and seen.symbol == s.cards[first] then
++					return cell
++				end
++				pair = pair or known[seen.symbol]
++				known[seen.symbol] = cell
++			else
++				table.insert(open, cell)
++			end
++		end
++	end
++	if pair and not first then
++		return pair
++	end
++	return rng:pick(if #open > 0 then open else all)
++end
++
++local function rate(level: string, pairs: number, matches: number): number
++	local points = 0
++	for seed = 1, matches do
++		local rng = Rng.new(seed * 31 + 5)
++		local s = Rules.new(seed, 1 + seed % 2, { rounds = pairs })
++		local memory = {}
++		while not s.done do
++			local seat = s.turn
++			local cell
++			if seat == 1 then
++				local _, action = Cpu.next(s, 1, level, rng, 0)
++				cell = action.cell
++			else
++				cell = person(s, memory, rng)
++			end
++			t.ok(Rules.validate(s, seat, { cell = cell }, 0), "illegal")
++			Rules.apply(s, seat, { cell = cell }, 0)
++			-- What the person takes in, its own cards and the other's.
++			if rng:chance(SIMULATED.share) then
++				memory[cell] = { symbol = s.cards[cell], at = s.flips }
++			else
++				memory[cell] = nil
++			end
++		end
++		local winner = (Rules.result(s) :: any).winner
++		points += if winner == 1 then 1 elseif winner == 0 then 0.5 else 0
++	end
++	return points / matches * 100
++end
++
++t.test("levels sit near a quarter, a half and three quarters", function()
++	for level, want in { easy = 25, medium = 50, hard = 75 } do
++		local got = rate(level, 10, 200)
++		print(`memory {level}: {got}%  (8 pairs {rate(level, 8, 200)}, 18 pairs {rate(level, 18, 200)})`)
++		t.ok(math.abs(got - want) <= 12, level .. " wins " .. got)
++	end
++end)
++
++t.done()
+diff --git a/tests/unit/Rounds.spec.luau b/tests/unit/Rounds.spec.luau
+index c201405..cffab75 100644
+--- a/tests/unit/Rounds.spec.luau
++++ b/tests/unit/Rounds.spec.luau
+@@ -108,7 +108,6 @@ local GAMES = {
+ 	Bowling = { 3, 5, 10 },
+ 	-- choices Shuffleboard
+ 	-- choices ColourSort
+-	-- choices MemoryMatch
+ 	-- choices Checkers
+ 	-- choices Reversi
+ 	-- choices Archery
+@@ -136,7 +135,6 @@ local COUNTED = {
+ 	Bowling = true,
+ 	-- counted Shuffleboard
+ 	-- counted ColourSort
+-	-- counted MemoryMatch
+ 	-- counted Checkers
+ 	-- counted Reversi
+ 	-- counted Archery

@@ -1,0 +1,1443 @@
+diff --git a/docs/art/store-art.js b/docs/art/store-art.js
+index 5075642..4f56b0a 100644
+--- a/docs/art/store-art.js
++++ b/docs/art/store-art.js
+@@ -55,7 +55,7 @@ const games = {
+   // tile knockout: Knockout
+   // tile airhockey: AirHockey
+   // tile reaction: ReactionDuel
+-  // tile mancala: Mancala
++  mancala: ['#c9803f', () => R(14, 34, 172, 132, 36, '#8a4f22', 7) + [52, 100, 148].map((x) => `<ellipse cx="${x}" cy="68" rx="19" ry="22" fill="#5a2f10" ${o(5)}/><ellipse cx="${x}" cy="132" rx="19" ry="22" fill="#5a2f10" ${o(5)}/>`).join('') + R(32, 90, 136, 20, 10, '#5a2f10', 5) + [[45, 62, '#3b8bff'], [60, 75, '#ffd84d'], [100, 68, '#ff5d5d'], [141, 75, '#67cf5e'], [156, 62, '#ff86b8'], [45, 126, '#ffd84d'], [58, 139, '#67cf5e'], [93, 139, '#3b8bff'], [108, 126, '#ff5d5d'], [100, 141, '#ffd84d'], [148, 132, '#5fe0d4'], [72, 100, '#3b8bff'], [130, 100, '#ff5d5d']].map(([x, y, c]) => ball(x, y, 10, c, 4)).join('')],
+   // tile blocktower: BlockTower
+   penalty: ['#3fb765', () => R(30, 40, 140, 82, 4, '#2c7a49', 0) + [54, 78, 102, 126, 150].map(x => `<path d="M${x} 42 V120" stroke="#fff" stroke-width="3" opacity=".55"/>`).join('') + [62, 82, 102].map(y => `<path d="M32 ${y} H168" stroke="#fff" stroke-width="3" opacity=".55"/>`).join('') + `<path d="M28 124 V38 H172 V124" fill="none" stroke="${K}" stroke-width="18" stroke-linejoin="round"/><path d="M28 124 V38 H172 V124" fill="none" stroke="#fff" stroke-width="8" stroke-linejoin="round"/>` + G('translate(128 82) rotate(24)', R(-27, -24, 24, 42, 11, '#ffd84d') + R(3, -24, 24, 42, 11, '#ffd84d') + R(-28, 16, 26, 14, 5, '#ff5d5d', 5) + R(2, 16, 26, 14, 5, '#ff5d5d', 5)) + ball(70, 154, 34, '#fff') + P('M70 140 L83 150 L78 166 L62 166 L57 150 Z', K, 3)],
+   darts: ['#8a5bd8', () => C(96, 108, 78, '#2b2733') + C(96, 108, 62, '#ff5d5d', 5) + C(96, 108, 48, '#fff3df', 0) + C(96, 108, 32, '#3fb765', 5) + C(96, 108, 18, '#fff3df', 0) + C(96, 108, 9, '#ff5d5d', 5) + G('translate(98 106) rotate(-45)', P('M0 0 L30 -7 V7 Z', '#dfe3ea', 5) + R(28, -10, 42, 20, 7, '#ffd84d', 5) + P('M68 -6 L94 -30 L122 -28 L108 0 L122 28 L94 30 L68 6 Z', '#5aa5ff'))],
+diff --git a/src/client/Games/MancalaView.luau b/src/client/Games/MancalaView.luau
+new file mode 100644
+index 0000000..1192daa
+--- /dev/null
++++ b/src/client/Games/MancalaView.luau
+@@ -0,0 +1,567 @@
++--!strict
++-- Your six pits run along the bottom, theirs along the top, the two stores lie
++-- between. Stones go counter-clockwise: right along your row, into your store,
++-- left along theirs. Everything here counts places from your side (1..6 your
++-- pits, 7 your store), whichever seat you are.
++local ReplicatedStorage = game:GetService("ReplicatedStorage")
++local UserInputService = game:GetService("UserInputService")
++
++local Kit = require(script.Parent.Parent.Ui.Kit)
++local Maid = require(script.Parent.Parent.Ui.Maid)
++local Motion = require(script.Parent.Parent.Ui.Motion)
++local Sound = require(script.Parent.Parent.Ui.Sound)
++local Theme = require(script.Parent.Parent.Ui.Theme)
++local Rules = require(ReplicatedStorage.Shared.Games.Mancala.Rules)
++local Types = require(ReplicatedStorage.Shared.Types)
++
++local View = {}
++
++local PIT_WIDTH, PIT_HEIGHT = 0.15, 0.33
++local STORE_WIDTH, STORE_HEIGHT = 0.485, 0.19
++local STONE: { Theme.Token } = { "brand", "good", "near" }
++
++type Place = {
++	frame: Frame,
++	stroke: UIStroke,
++	count: TextLabel,
++	stones: { Frame },
++}
++
++local function isStore(i: number): boolean
++	return i % 7 == 0
++end
++
++-- The middle of a place, in fractions of the board.
++local function centre(i: number): (number, number)
++	if i == 7 then
++		return 0.75, 0.475
++	elseif i == 14 then
++		return 0.25, 0.475
++	elseif i < 7 then
++		return (i - 0.5) / 6, 1 - PIT_HEIGHT / 2
++	end
++	return (13.5 - i) / 6, PIT_HEIGHT / 2
++end
++
++local function at(i: number): UDim2
++	return UDim2.fromScale(centre(i))
++end
++
++function View.mount(ctx: Types.ViewContext): Types.GameView
++	local maid = Maid.new()
++	local current: any = ctx.state
++	local mine = false
++	local busy = false -- an update is being shown
++	local animating = false
++	local predicted: number? = nil -- pit of my move, shown before the server confirms it
++	local generation = 0 -- a redraw makes running animations give up
++	local shown: { number } = {}
++	local moved = false
++
++	local hover: number? = nil
++	local press: InputObject? = nil
++	local aim: number? = nil
++
++	-- The other side's numbering is half a turn away.
++	local function place(i: number): number
++		return if ctx.seat == 1 then i else (i + 6) % 14 + 1
++	end
++	local function fromMySide(pits: { number }): { number }
++		local out = table.create(14, 0)
++		for i = 1, 14 do
++			out[place(i)] = pits[i]
++		end
++		return out
++	end
++
++	local root = maid:add(Kit.group({
++		Name = "Mancala",
++		AnchorPoint = Vector2.new(0.5, 0.5),
++		Position = UDim2.fromScale(0.5, 0.5),
++		Parent = ctx.parent,
++	}, { Kit.new("UIAspectRatioConstraint", { AspectRatio = 1 }) }))
++
++	local places: { Place } = {}
++	for i = 1, 14 do
++		local store = isStore(i)
++		local ours = i <= 7
++		local frame: Frame = Kit.new("Frame", {
++			Name = "Place" .. i,
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			Position = at(i),
++			Size = if store
++				then UDim2.fromScale(STORE_WIDTH, STORE_HEIGHT)
++				else UDim2.fromScale(PIT_WIDTH, PIT_HEIGHT),
++			Corner = if store then 24 else 20,
++			Theme = { BackgroundColor3 = if ours then "youSoft" else "oppSoft" },
++			Parent = root,
++		})
++		local stroke: UIStroke = Kit.new("UIStroke", {
++			Thickness = 1.5,
++			Theme = { Color = if ours then "you" else "opp" },
++			Parent = frame,
++		})
++		local count: TextLabel = Kit.text("0", if store then Theme.Size.Title else Theme.Size.Heading, {
++			Name = "Count",
++			FontFace = Theme.Title,
++			TextXAlignment = Enum.TextXAlignment.Center,
++			Position = if i == 7
++				then UDim2.fromScale(0.72, 0.36)
++				elseif i == 14 then UDim2.fromScale(0, 0.36)
++				elseif ours then UDim2.fromScale(0, 0.76)
++				else UDim2.fromScale(0, 0.02),
++			Size = if store then UDim2.fromScale(0.28, 0.62) else UDim2.fromScale(1, 0.22),
++			ZIndex = 2,
++			Parent = frame,
++		})
++		if store then
++			Kit.text(if ours then "You" else "Them", Theme.Size.Label, {
++				Name = "Owner",
++				FontFace = Theme.Title,
++				TextXAlignment = Enum.TextXAlignment.Center,
++				Position = UDim2.fromScale(if ours then 0.72 else 0, 0.06),
++				Size = UDim2.fromScale(0.28, 0.3),
++				Theme = { TextColor3 = if ours then "you" else "opp" },
++				Parent = frame,
++			})
++		end
++		places[i] = { frame = frame, stroke = stroke, count = count, stones = {} }
++	end
++
++	-- A circle for theirs would look like yours: their store gets a diamond.
++	for _, i in { 7, 14 } do
++		Kit.new("Frame", {
++			Name = "Shape",
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			Position = UDim2.fromScale(if i == 7 then 0.95 else 0.05, 0.19),
++			Size = UDim2.fromOffset(8, 8),
++			Rotation = if i == 7 then 0 else 45,
++			Corner = if i == 7 then 1 else 0,
++			Theme = { BackgroundColor3 = if i == 7 then "you" else "opp" },
++			Parent = places[i].frame,
++		})
++	end
++
++	-- Stones are made as they are first needed and then kept.
++	local function stoneAt(i: number, n: number): Frame
++		local spot = places[i]
++		local stone = spot.stones[n]
++		if stone then
++			return stone
++		end
++		local x: number, y: number, width: number
++		if isStore(i) then
++			local column, row = (n - 1) % 8, (n - 1) // 8
++			x = (if i == 7 then 0.09 else 0.35) + column * 0.08
++			y = 0.22 + row * 0.28
++			width = 0.07
++		else
++			local column, row = (n - 1) % 3, (n - 1) // 3
++			x = 0.22 + column * 0.28
++			y = (if i < 7 then 0.13 else 0.33) + row * 0.135
++			width = 0.25
++		end
++		stone = Kit.new("Frame", {
++			Name = "Stone",
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			Position = UDim2.fromScale(x, y),
++			Size = UDim2.fromScale(width, width),
++			SizeConstraint = Enum.SizeConstraint.RelativeXY,
++			Corner = 1,
++			Theme = { BackgroundColor3 = STONE[(n + i) % 3 + 1] },
++			Parent = spot.frame,
++		}, { Kit.square() })
++		spot.stones[n] = stone
++		return stone
++	end
++
++	local function fill(i: number)
++		local spot = places[i]
++		local n = shown[i]
++		local room = if isStore(i) then 24 else 15
++		for k = 1, math.min(n, room) do
++			stoneAt(i, k).Visible = true
++		end
++		for k = n + 1, #spot.stones do
++			spot.stones[k].Visible = false
++		end
++		spot.count.Text = tostring(n)
++	end
++
++	local function fillAll()
++		for i = 1, 14 do
++			fill(i)
++		end
++	end
++
++	local note: TextLabel = Kit.text("", Theme.Size.Body, {
++		Name = "Note",
++		FontFace = Theme.Title,
++		TextXAlignment = Enum.TextXAlignment.Center,
++		Position = UDim2.fromScale(0, 0.575),
++		Size = UDim2.fromScale(1, 0.09),
++		Parent = root,
++	})
++
++	local function ring(name: string): Frame
++		local frame = Kit.group({
++			Name = name,
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			ZIndex = 3,
++			Visible = false,
++			Parent = root,
++		}, {
++			Kit.new("UICorner", { CornerRadius = UDim.new(0, 22) }),
++			Kit.new("UIStroke", { Thickness = 4, Theme = { Color = "accent" } }),
++		})
++		return frame
++	end
++	local target, source = ring("Hint"), ring("Source")
++
++	local function showRing(frame: Frame, i: number?)
++		frame.Visible = i ~= nil
++		if i then
++			local size = places[i].frame.Size
++			frame.Position = at(i)
++			frame.Size = size + UDim2.fromOffset(4, 4)
++		end
++	end
++
++	-- The stones being carried, with how many are left.
++	local hand: Frame = Kit.new("Frame", {
++		Name = "Hand",
++		AnchorPoint = Vector2.new(0.5, 0.5),
++		Size = UDim2.fromOffset(34, 34),
++		Corner = 1,
++		ZIndex = 5,
++		Visible = false,
++		Theme = { BackgroundColor3 = "ink" },
++		Parent = root,
++	})
++	local carried: TextLabel = Kit.text("", Theme.Size.Body, {
++		FontFace = Theme.Title,
++		TextXAlignment = Enum.TextXAlignment.Center,
++		Size = UDim2.fromScale(1, 1),
++		ZIndex = 5,
++		Theme = { TextColor3 = "onInk" },
++		Parent = hand,
++	})
++
++	local function canPlay(): boolean
++		return mine
++			and not busy
++			and not animating
++			and not predicted
++			and not current.done
++			and current.turn == ctx.seat
++	end
++
++	-- Where the last stone of the pit under the finger would land.
++	local function refresh()
++		local pit: number? = if press then aim else hover
++		if not canPlay() or (pit and shown[pit] == 0) then
++			pit = nil
++		end
++		for i = 1, 6 do
++			places[i].stroke.Thickness = if canPlay() and shown[i] > 0 then 3.5 else 1.5
++		end
++		if not pit then
++			showRing(target, nil)
++			if not animating and not busy then
++				note.Text = if canPlay() and not moved then "Tap one of your pits" else ""
++			end
++			return
++		end
++		local move = Rules.sow(table.clone(shown), 1, pit)
++		local last = move.path[#move.path]
++		showRing(target, last)
++		note.Text = if move.again
++			then "Ends in your store: go again"
++			elseif move.captured then `Captures {move.captured.count} stones`
++			elseif move.over then "Ends the game"
++			else "Last stone lands here"
++	end
++
++	-- `move` must already be counted from my side.
++	local function animate(move: any)
++		local own = generation
++		local function stale(): boolean
++			return own ~= generation
++		end
++		animating, moved = true, true
++		local ours = move.from <= 7
++		showRing(target, nil)
++		showRing(source, move.from)
++		note.Text = ""
++		local total = #move.path
++		local step = Rules.stepTime(total)
++		local still = Motion.reduced()
++		shown[move.from] = 0
++		fill(move.from)
++		if not still then
++			hand.Position = at(move.from)
++			hand.Visible = true
++			carried.Text = tostring(total)
++		end
++		for k, i in move.path do
++			if not still then
++				Motion.to(hand, step * 0.8, { Position = at(i) }, Enum.EasingStyle.Sine)
++				task.wait(step)
++				if stale() then
++					return
++				end
++				carried.Text = tostring(total - k)
++				Sound.play("place")
++			end
++			shown[i] += 1
++			fill(i)
++		end
++		hand.Visible = false
++		if still then
++			Sound.play("place")
++			showRing(target, move.path[total])
++			Motion.wait(0.1)
++			if stale() then
++				return
++			end
++		end
++
++		local captured = move.captured
++		if captured then
++			local store = if ours then 7 else 14
++			note.Text = if ours then `You captured {captured.count}` else `They captured {captured.count}`
++			showRing(source, captured.opposite)
++			showRing(target, captured.pit)
++			Motion.wait(0.3)
++			if stale() then
++				return
++			end
++			shown[captured.pit], shown[captured.opposite] = 0, 0
++			fill(captured.pit)
++			fill(captured.opposite)
++			if not still then
++				hand.Position = at(captured.opposite)
++				hand.Visible = true
++				carried.Text = tostring(captured.count)
++				Motion.to(hand, 0.25, { Position = at(store) }, Enum.EasingStyle.Sine)
++				task.wait(0.28)
++				if stale() then
++					return
++				end
++				hand.Visible = false
++			end
++			shown[store] += captured.count
++			fill(store)
++			Sound.play(if ours then "good" else "bad")
++		elseif move.again then
++			note.Text = if ours then "Go again!" else "They go again"
++		end
++		showRing(target, nil)
++
++		if #move.swept > 0 then
++			Motion.wait(0.3)
++			if stale() then
++				return
++			end
++			note.Text = "A row is empty: the rest are collected"
++			for _, sweep in move.swept do
++				-- `seat` here is already mine (1) or theirs (2).
++				local store = sweep.seat * 7
++				for _, i in sweep.pits do
++					shown[i] = 0
++					fill(i)
++				end
++				shown[store] += sweep.count
++				fill(store)
++				Motion.pulse(places[store].frame, 1, 1.06)
++			end
++			Motion.wait(0.5)
++			if stale() then
++				return
++			end
++		end
++		-- Their starting pit stays marked, to show what they did.
++		showRing(source, if ours then nil else move.from)
++		animating = false
++	end
++
++	local function localMove(move: Rules.Move): any
++		local path = {}
++		for k, i in move.path do
++			path[k] = place(i)
++		end
++		local swept = {}
++		for k, sweep in move.swept do
++			local pits = {}
++			for n, i in sweep.pits do
++				pits[n] = place(i)
++			end
++			swept[k] = {
++				seat = if sweep.seat == ctx.seat then 1 else 2,
++				pits = pits,
++				count = sweep.count,
++			}
++		end
++		local captured = move.captured
++		return {
++			from = place(move.from),
++			path = path,
++			again = move.again,
++			captured = if captured
++				then {
++					pit = place(captured.pit),
++					opposite = place(captured.opposite),
++					count = captured.count,
++				}
++				else nil,
++			swept = swept,
++		}
++	end
++
++	local function redraw(state: any)
++		generation += 1
++		animating = false
++		predicted = nil
++		hand.Visible = false
++		shown = fromMySide(state.pits)
++		fillAll()
++		showRing(target, nil)
++		local last = if state.last ~= 0 then place(state.last) else nil
++		showRing(source, if last and last > 7 then last else nil)
++		moved = state.last ~= 0
++	end
++
++	local function play(pit: number)
++		if not canPlay() or shown[pit] == 0 then
++			return
++		end
++		local move = Rules.sow(table.clone(shown), 1, pit)
++		predicted = pit
++		animating = true
++		hover = nil
++		task.spawn(animate, move) -- shown at once; the server confirms
++		ctx.act({ pit = pit })
++		refresh()
++	end
++
++	local function pitAt(position: Vector3): number?
++		local x = (position.X - root.AbsolutePosition.X) / math.max(1, root.AbsoluteSize.X)
++		local y = (position.Y - root.AbsolutePosition.Y) / math.max(1, root.AbsoluteSize.Y)
++		-- Letting go away from your row cancels.
++		if x < 0 or x >= 1 or y < 1 - PIT_HEIGHT - 0.03 or y > 1.05 then
++			return nil
++		end
++		return math.floor(x * 6) + 1
++	end
++
++	local function pressed(input: InputObject): boolean
++		local held = press
++		if not held then
++			return false
++		end
++		if held.UserInputType == Enum.UserInputType.Touch then
++			return input == held
++		end
++		return input.UserInputType == Enum.UserInputType.MouseButton1
++			or input.UserInputType == Enum.UserInputType.MouseMovement
++	end
++
++	for pit = 1, 6 do
++		local button: TextButton = Kit.new("TextButton", {
++			Name = "Pit" .. pit,
++			Position = UDim2.fromScale((pit - 1) / 6, 1 - PIT_HEIGHT),
++			Size = UDim2.fromScale(1 / 6, PIT_HEIGHT),
++			BackgroundTransparency = 1,
++			ZIndex = 6,
++			Parent = root,
++		})
++		local function over(input: InputObject)
++			if input.UserInputType == Enum.UserInputType.MouseMovement then
++				hover = pit
++				refresh()
++			end
++		end
++		button.InputBegan:Connect(function(input: InputObject)
++			over(input)
++			local kind = input.UserInputType
++			if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
++				press, aim = input, pit
++				refresh()
++			end
++		end)
++		button.InputChanged:Connect(over)
++		button.MouseLeave:Connect(function()
++			if hover == pit then
++				hover = nil
++				refresh()
++			end
++		end)
++	end
++
++	maid:add(UserInputService.InputChanged:Connect(function(input: InputObject)
++		if pressed(input) then
++			aim = pitAt(input.Position)
++			refresh()
++		end
++	end))
++	maid:add(UserInputService.InputEnded:Connect(function(input: InputObject)
++		if not pressed(input) then
++			return
++		end
++		local pit = pitAt(input.Position)
++		press, aim = nil, nil
++		if pit then
++			play(pit)
++		end
++		refresh()
++	end))
++
++	redraw(ctx.state)
++
++	local function update(state: any, events: { Types.Event })
++		current = state
++		busy = true
++		for _, event in events do
++			if event.kind == "resync" then
++				redraw(state)
++			elseif event.kind == "move" then
++				local move = localMove(event.move)
++				if event.seat == ctx.seat and predicted and move.from == predicted then
++					while animating do
++						task.wait()
++					end
++					predicted = nil
++				else
++					if predicted then
++						-- Another pit was played for me: start from the truth.
++						generation += 1
++						predicted = nil
++						hand.Visible = false
++						shown[move.from] = #move.path
++					end
++					animate(move)
++				end
++			end
++		end
++		if not animating then
++			shown = fromMySide(state.pits)
++			fillAll()
++		end
++		busy = false
++		refresh()
++	end
++
++	return {
++		update = update,
++		setTurn = function(value: boolean)
++			mine = value
++			refresh()
++		end,
++		destroy = function()
++			generation += 1
++			maid:clean()
++		end,
++	}
++end
++
++return require(script.Parent.RoundRestart)(View)
+diff --git a/src/client/Screens/Icons.luau b/src/client/Screens/Icons.luau
+index 5e7f3e5..6ab0b0e 100644
+--- a/src/client/Screens/Icons.luau
++++ b/src/client/Screens/Icons.luau
+@@ -548,7 +548,20 @@ end
+ 
+ -- icon ReactionDuel
+ 
+--- icon Mancala
++function drawings.Mancala(root)
++	box(root, 50, 50, 96, 96, "well", 0.14)
++	for _, x in { 27, 50, 73 } do
++		box(root, x, 24, 19, 27, "oppSoft", 0.45)
++		box(root, x, 76, 19, 27, "youSoft", 0.45)
++		dot(root, x, 24, 10, "opp")
++		dot(root, x, 70, 10, "you")
++		dot(root, x, 82, 10, "you")
++	end
++	box(root, 29, 50, 38, 16, "card", 0.5)
++	box(root, 71, 50, 38, 16, "card", 0.5)
++	dot(root, 66, 50, 10, "good")
++	dot(root, 77, 50, 10, "near")
++end
+ 
+ -- icon BlockTower
+ 
+diff --git a/src/client/Screens/MatchText.luau b/src/client/Screens/MatchText.luau
+index 05fae5b..29b49bd 100644
+--- a/src/client/Screens/MatchText.luau
++++ b/src/client/Screens/MatchText.luau
+@@ -52,7 +52,7 @@ local PLAIN = {
+ 	-- reason Knockout
+ 	-- reason AirHockey
+ 	-- reason ReactionDuel
+-	-- reason Mancala
++	stones = "Most stones wins",
+ 	-- reason BlockTower
+ 	tiles = "Most tiles wins",
+ 	checkmate = "Checkmate",
+diff --git a/src/shared/Catalog.luau b/src/shared/Catalog.luau
+index a41b09f..81b0971 100644
+--- a/src/shared/Catalog.luau
++++ b/src/shared/Catalog.luau
+@@ -574,7 +574,11 @@ local games: { Types.GameInfo } = {
+ 		name = "Mancala",
+ 		category = "board",
+ 		blurb = "Collect the stones",
+-		howTo = { "Move stones round the board into your store." },
++		howTo = {
++			"Tap a pit on your side to drop its stones one by one, round to the right.",
++			"End in your store to go again. End in your own empty pit to capture the stones opposite.",
++			"Most stones in your store wins.",
++		},
+ 	},
+ 	{
+ 		id = "AirHockey",
+diff --git a/src/shared/Games/Mancala/Cpu.luau b/src/shared/Games/Mancala/Cpu.luau
+new file mode 100644
+index 0000000..0743b1d
+--- /dev/null
++++ b/src/shared/Games/Mancala/Cpu.luau
+@@ -0,0 +1,137 @@
++--!strict
++--!native
++-- easy and medium mostly play the obvious move (go again, capture) and sometimes
++-- look ahead; hard searches several turns deep and rarely slips.
++local Rounds = require("../../Rounds")
++local Breathe = require("../../Breathe")
++local Rules = require("./Rules")
++
++local Cpu = {}
++
++-- How often each level plays the searched move, and how far it searches.
++local LEVELS: { [string]: { depth: number, smart: number, obvious: number } } = {
++	easy = { depth = 2, smart = 0.18, obvious = 0.6 },
++	medium = { depth = 3, smart = 0.45, obvious = 0.9 },
++	hard = { depth = 5, smart = 0.6, obvious = 1 },
++}
++local NODE_BUDGET = 12000
++local NODES_PER_FRAME = 600
++
++local function open(pits: { number }, seat: number): { number }
++	local list = {}
++	for pit = 1, Rules.PITS do
++		if pits[Rules.index(seat, pit)] > 0 then
++			table.insert(list, pit)
++		end
++	end
++	return list
++end
++
++-- The move anyone spots: finish in the store (nearest first), else the biggest
++-- capture, else any.
++local function obvious(pits: { number }, seat: number, rng: any): number
++	local moves = open(pits, seat)
++	for i = #moves, 1, -1 do
++		local pit = moves[i]
++		if pits[Rules.index(seat, pit)] == 7 - pit then
++			return pit
++		end
++	end
++	local best, choice = 0, nil :: number?
++	for _, pit in moves do
++		local move = Rules.sow(table.clone(pits), seat, pit)
++		if move.captured and move.captured.count > best then
++			best, choice = move.captured.count, pit
++		end
++	end
++	return choice or rng:pick(moves)
++end
++
++local nodes = 0
++
++-- Value for `seat`, who is to move. Going again keeps the same side searching.
++local function search(pits: { number }, seat: number, depth: number, alpha: number, beta: number): number
++	local mine, theirs = pits[Rules.store(seat)], pits[Rules.store(3 - seat)]
++	if depth <= 0 or nodes > NODE_BUDGET then
++		local own = 0
++		local base = (seat - 1) * 7
++		for i = base + 1, base + Rules.PITS do
++			own += pits[i]
++		end
++		return mine - theirs + own * 0.1
++	end
++	nodes += 1
++	if nodes % NODES_PER_FRAME == 0 then
++		Breathe()
++	end
++	local best = -math.huge
++	-- Nearest the store first: those most often give another go.
++	for pit = Rules.PITS, 1, -1 do
++		if pits[Rules.index(seat, pit)] > 0 then
++			local after = table.clone(pits)
++			local move = Rules.sow(after, seat, pit)
++			local value: number
++			if move.over then
++				local diff = after[Rules.store(seat)] - after[Rules.store(3 - seat)]
++				value = diff + (if diff > 0 then 100 elseif diff < 0 then -100 else 0)
++			elseif move.again then
++				value = search(after, seat, depth - 1, alpha, beta)
++			else
++				value = -search(after, 3 - seat, depth - 1, -beta, -alpha)
++			end
++			if value > best then
++				best = value
++				alpha = math.max(alpha, value)
++				if alpha >= beta then
++					break
++				end
++			end
++		end
++	end
++	return best
++end
++
++local function deepest(pits: { number }, seat: number, depth: number, rng: any): number
++	local best, choices = -math.huge, {}
++	for _, pit in open(pits, seat) do
++		nodes = 0
++		local after = table.clone(pits)
++		local move = Rules.sow(after, seat, pit)
++		local value: number
++		if move.over then
++			local diff = after[Rules.store(seat)] - after[Rules.store(3 - seat)]
++			value = diff + (if diff > 0 then 100 elseif diff < 0 then -100 else 0)
++		elseif move.again then
++			value = search(after, seat, depth - 1, -math.huge, math.huge)
++		else
++			value = -search(after, 3 - seat, depth - 1, -math.huge, math.huge)
++		end
++		if value > best then
++			best, choices = value, { pit }
++		elseif value == best then
++			table.insert(choices, pit)
++		end
++	end
++	return rng:pick(choices)
++end
++
++function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, _now: number): (number, any?)
++	if state.done or state.turn ~= seat then
++		return 0.3, nil
++	end
++	local how = LEVELS[level] or LEVELS.medium
++	local pits = state.pits
++	local wait = rng:range(0.5, 1.1)
++	local roll = rng:range(0, 1)
++	local pit: number
++	if roll < how.smart then
++		pit = deepest(pits, seat, how.depth, rng)
++	elseif roll < how.obvious then
++		pit = obvious(pits, seat, rng)
++	else
++		pit = rng:pick(open(pits, seat))
++	end
++	return wait, { pit = pit }
++end
++
++return Rounds.cpu(Cpu)
+diff --git a/src/shared/Games/Mancala/Rules.luau b/src/shared/Games/Mancala/Rules.luau
+new file mode 100644
+index 0000000..fb5b68b
+--- /dev/null
++++ b/src/shared/Games/Mancala/Rules.luau
+@@ -0,0 +1,193 @@
++--!strict
++-- Mancala (Kalah): six pits a side, four stones in each.
++-- Action: { pit = 1..6 }, counted left to right as the mover sees their own row.
++-- The board is 14 places going counter-clockwise: 1..6 seat 1's pits, 7 their store,
++-- 8..13 seat 2's pits, 14 their store.
++local Rounds = require("../../Rounds")
++local Check = require("../../Check")
++local Rng = require("../../Rng")
++local Types = require("../../Types")
++
++export type State = {
++	pits: { number },
++	turn: number,
++	last: number, -- pit the latest move started from, 0 before the first
++	winner: number,
++	done: boolean,
++}
++
++export type Move = {
++	seat: number,
++	from: number,
++	path: { number }, -- where each stone lands, in order
++	again: boolean,
++	over: boolean, -- one side ran out of stones: the game ends
++	captured: { pit: number, opposite: number, count: number }?,
++	-- At the end, the stones left in one side's pits go to that side's store.
++	swept: { { seat: number, pits: { number }, count: number } },
++}
++
++local PITS = 6
++local STONES = 4
++
++local Rules = { turnSeconds = 30, PITS = PITS, STONES = STONES }
++
++function Rules.store(seat: number): number
++	return seat * 7
++end
++
++function Rules.index(seat: number, pit: number): number
++	return (seat - 1) * 7 + pit
++end
++
++local function empty(pits: { number }, seat: number): boolean
++	local base = (seat - 1) * 7
++	for pit = base + 1, base + PITS do
++		if pits[pit] ~= 0 then
++			return false
++		end
++	end
++	return true
++end
++
++-- Plays the move on `pits` and says what happened, so the screen can show it.
++function Rules.sow(pits: { number }, seat: number, pit: number): Move
++	local from = Rules.index(seat, pit)
++	local store, skip = Rules.store(seat), Rules.store(3 - seat)
++	local hand = pits[from]
++	pits[from] = 0
++	local path: { number } = {}
++	local at = from
++	while hand > 0 do
++		at = at % 14 + 1
++		if at ~= skip then
++			pits[at] += 1
++			hand -= 1
++			table.insert(path, at)
++		end
++	end
++	local move: Move = {
++		seat = seat,
++		from = from,
++		path = path,
++		again = at == store,
++		over = false,
++		captured = nil,
++		swept = {},
++	}
++
++	local base = (seat - 1) * 7
++	if at > base and at <= base + PITS and pits[at] == 1 then
++		local opposite = 14 - at
++		if pits[opposite] > 0 then
++			local count = pits[opposite] + 1
++			pits[at], pits[opposite] = 0, 0
++			pits[store] += count
++			move.captured = { pit = at, opposite = opposite, count = count }
++		end
++	end
++
++	if empty(pits, 1) or empty(pits, 2) then
++		move.again, move.over = false, true
++		for side = 1, 2 do
++			local left, count = {}, 0
++			local first = (side - 1) * 7
++			for i = first + 1, first + PITS do
++				if pits[i] > 0 then
++					table.insert(left, i)
++					count += pits[i]
++					pits[i] = 0
++				end
++			end
++			if count > 0 then
++				pits[Rules.store(side)] += count
++				table.insert(move.swept, { seat = side, pits = left, count = count })
++			end
++		end
++	end
++	return move
++end
++
++-- Seconds between stones: brisk, and quicker still for a big handful.
++function Rules.stepTime(stones: number): number
++	return math.clamp(2.2 / math.max(1, stones), 0.09, 0.2)
++end
++
++-- How long the screen takes to show a move.
++function Rules.moveTime(move: Move): number
++	local seconds = #move.path * Rules.stepTime(#move.path) + 0.2
++	if move.captured then
++		seconds += 0.6
++	end
++	if #move.swept > 0 then
++		seconds += 0.8
++	end
++	return seconds
++end
++
++function Rules.new(_seed: number, first: number): State
++	local pits = table.create(14, STONES)
++	pits[7], pits[14] = 0, 0
++	return { pits = pits, turn = first, last = 0, winner = 0, done = false }
++end
++
++function Rules.turn(state: State): number
++	return state.turn
++end
++
++function Rules.validate(state: State, seat: number, action: unknown, _now: number): boolean
++	if state.done or state.turn ~= seat or type(action) ~= "table" then
++		return false
++	end
++	local pit = (action :: any).pit
++	return Check.int(pit, 1, PITS) and state.pits[Rules.index(seat, pit)] > 0
++end
++
++function Rules.apply(state: State, seat: number, action: any, _now: number): { Types.Event }
++	local move = Rules.sow(state.pits, seat, action.pit)
++	state.last = move.from
++	if move.over then
++		state.done = true
++		local a, b = state.pits[7], state.pits[14]
++		state.winner = if a == b then 0 elseif a > b then 1 else 2
++	elseif not move.again then
++		state.turn = 3 - seat
++	end
++	-- The pause covers the sowing, so it doesn't eat the next player's time.
++	return { { kind = "move", seat = seat, move = move, pause = Rules.moveTime(move) } :: Types.Event }
++end
++
++-- Any legal pit, chosen from the position so every device agrees.
++function Rules.timeout(state: State, seat: number): any
++	local hash = seat
++	for i, stones in state.pits do
++		hash = (hash * 31 + i * stones) % 1000003
++	end
++	local open: { number } = {}
++	for pit = 1, PITS do
++		if state.pits[Rules.index(seat, pit)] > 0 then
++			table.insert(open, pit)
++		end
++	end
++	return { pit = Rng.new(hash):pick(open) }
++end
++
++function Rules.result(state: State): Types.Result?
++	if not state.done then
++		return nil
++	end
++	return { winner = state.winner, reason = "stones", score = { state.pits[7], state.pits[14] } }
++end
++
++function Rules.view(state: State, _seat: number): any
++	return {
++		pits = state.pits,
++		turn = state.turn,
++		last = state.last,
++		winner = state.winner,
++		done = state.done,
++		score = { state.pits[7], state.pits[14] },
++	}
++end
++
++return Rounds.wrap(Rules, { choices = { 1, 3 }, usual = 1 })
+diff --git a/src/shared/Settings.luau b/src/shared/Settings.luau
+index b116464..a13fae7 100644
+--- a/src/shared/Settings.luau
++++ b/src/shared/Settings.luau
+@@ -139,7 +139,7 @@ rounds(6, { 4, 6, 9 }, { "Sudoku" }) -- the grid's size: easy, medium, hard
+ -- rounds Knockout
+ -- rounds AirHockey
+ -- rounds ReactionDuel
+--- rounds Mancala
++rounds(1, { 1, 3 }, { "Mancala" })
+ -- rounds BlockTower
+ 
+ -- Games with a choice of length. A game not listed has only one.
+diff --git a/tests/sim/Mancala.spec.luau b/tests/sim/Mancala.spec.luau
+new file mode 100644
+index 0000000..39ba178
+--- /dev/null
++++ b/tests/sim/Mancala.spec.luau
+@@ -0,0 +1,222 @@
++-- The Mancala view, driven by its real Rules and CPU through real taps and drags.
++
++local SMALL = { viewport = Vector2.new(320, 568), area = Vector2.new(288, 330) }
++local PHONE = { viewport = Vector2.new(390, 844), area = Vector2.new(358, 430) }
++local PC = { viewport = Vector2.new(1280, 800), area = Vector2.new(640, 640) }
++
++return function(t)
++	local function copy(value)
++		if type(value) ~= "table" then
++			return value
++		end
++		local out = {}
++		for k, v in value do
++			out[k] = copy(v)
++		end
++		return out
++	end
++
++	local function stage(screen, theme: string, seat: number, first: number)
++		local world = t.World.new()
++		local server = world:startServer()
++		local client = server:join({ UserId = 7, Name = "Tester", viewport = screen.viewport })
++		world:advance(5)
++
++		local globals = client.ctx.globals
++		local shared = globals.game:GetService("ReplicatedStorage").Shared
++		local scripts = client.ctx.playerScripts.Client
++		local Rules = client:require(shared.Games.Mancala.Rules)
++		local Cpu = client:require(shared.Games.Mancala.Cpu)
++		local Rng = client:require(shared.Rng)
++		local View = client:require(scripts.Games.MancalaView)
++		local Theme = client:require(scripts.Ui.Theme)
++
++		local s = { world = world, client = client, Rules = Rules, sent = {}, seat = seat }
++		s.state = Rules.new(1, first)
++		local rng = Rng.new(3)
++		local queue, busy = {}, false
++		local function pump()
++			if busy then
++				return
++			end
++			busy = true
++			while queue[1] do
++				local item = table.remove(queue, 1)
++				s.view.update(item.state, item.events)
++				s.view.setTurn(item.state.turn == seat and not item.state.done)
++			end
++			busy = false
++		end
++		function s.push(events)
++			table.insert(queue, { state = copy(Rules.view(s.state, seat)), events = events })
++			globals.task.delay(0.1, pump)
++		end
++		function s.act(who: number, action)
++			t.ok(Rules.validate(s.state, who, action, 1), "illegal move from the view or test")
++			s.push(Rules.apply(s.state, who, action, 1))
++		end
++		function s.cpu()
++			local action
++			client:run(function()
++				local _, chosen = Cpu.next(s.state, s.state.turn, "medium", rng, 0)
++				action = chosen
++			end)
++			s.act(s.state.turn, action)
++		end
++		function s.mount()
++			client:run(function()
++				s.view = View.mount({
++					parent = s.area,
++					seat = seat,
++					state = copy(Rules.view(s.state, seat)),
++					act = function(action)
++						table.insert(s.sent, action)
++						if s.refuse then
++							s.push({ { kind = "resync" } })
++						else
++							s.act(seat, action)
++						end
++					end,
++					now = function()
++						return world:now()
++					end,
++				})
++				s.view.setTurn(s.state.turn == seat and not s.state.done)
++			end)
++			world:advance(0.5)
++			s.root = s.area:FindFirstChild("Mancala")
++		end
++
++		client:run(function()
++			client.player.PlayerGui:ClearAllChildren()
++			Theme.set(theme)
++			local gui = globals.Instance.new("ScreenGui")
++			local back = globals.Instance.new("Frame")
++			back.Position = UDim2.fromOffset(0, -100)
++			back.Size = UDim2.new(1, 0, 1, 200)
++			back.BorderSizePixel = 0
++			Theme.bind(back, { BackgroundColor3 = "bg" })
++			back.Parent = gui
++			local area = globals.Instance.new("Frame")
++			area.BackgroundTransparency = 1
++			area.AnchorPoint = Vector2.new(0.5, 0.5)
++			area.Position = UDim2.fromScale(0.5, 0.5)
++			area.Size = UDim2.fromOffset(screen.area.X, screen.area.Y)
++			area.Parent = gui
++			gui.Parent = client.player.PlayerGui
++			s.area = area
++		end)
++		s.mount()
++		return s
++	end
++
++	local function pit(s, n: number)
++		return s.root:FindFirstChild("Pit" .. n)
++	end
++
++	local function shownCounts(s): { number }
++		local out = {}
++		for i = 1, 14 do
++			out[i] = tonumber(s.root:FindFirstChild("Place" .. i).Count.Text)
++		end
++		return out
++	end
++
++	local function mine(s): { number }
++		local out = {}
++		for i = 1, 14 do
++			out[if s.seat == 1 then i else (i + 6) % 14 + 1] = s.state.pits[i]
++		end
++		return out
++	end
++
++	local function middle(button): Vector2
++		return button.AbsolutePosition + button.AbsoluteSize / 2
++	end
++
++	for _, case in { { "small", "light", SMALL }, { "phone", "dark", PHONE }, { "pc", "light", PC } } do
++		local name, theme, screen = case[1], case[2], case[3]
++		t.test(`{name} {theme}: taps, the CPU's replies and the end`, function()
++			local s = stage(screen, theme, 1, 1)
++			t.ok(s.root:FindFirstChild("Note").Text == "Tap one of your pits")
++			for n = 1, 6 do
++				t.ok(pit(s, n).AbsoluteSize.X >= 44 and pit(s, n).AbsoluteSize.Y >= 44, "small target")
++			end
++			s.client:shot(`mancala_{name}_{theme}_start`)
++			s.client:tap(pit(s, 3))
++			s.world:advance(0.3)
++			s.client:shot(`mancala_{name}_{theme}_sowing`)
++			s.world:advance(3)
++			t.eq(s.sent[1], { pit = 3 })
++			t.eq(shownCounts(s), mine(s))
++
++			local moves = 0
++			while not s.state.done and moves < 200 do
++				if s.state.turn == 1 then
++					local open
++					for n = 1, 6 do
++						if s.state.pits[n] > 0 then
++							open = n
++						end
++					end
++					s.client:tap(pit(s, open))
++				else
++					s.cpu()
++				end
++				s.world:advance(6)
++				t.eq(shownCounts(s), mine(s))
++				moves += 1
++				if moves == 8 then
++					s.client:shot(`mancala_{name}_{theme}_mid`)
++				end
++			end
++			t.ok(s.state.done, "not finished")
++			s.client:shot(`mancala_{name}_{theme}_end`)
++		end)
++	end
++
++	t.test("dark small and light phone as seat 2: hint, drag and cancel", function()
++		for _, case in { { "small", "dark", SMALL }, { "phone", "light", PHONE } } do
++			local s = stage(case[3], case[2], 2, 1)
++			s.act(1, { pit = 2 })
++			s.world:advance(4)
++			t.eq(shownCounts(s), mine(s))
++			-- Held over a pit the hint shows; letting go away from the row plays nothing.
++			local from = middle(pit(s, 3))
++			s.client:drag({ from, from - Vector2.new(0, 220) }, 0.3)
++			s.world:advance(0.3)
++			t.eq(#s.sent, 0)
++			-- Dragged from one pit to another, the last one is played.
++			s.client:drag({ from, middle(pit(s, 4)) }, 0.3)
++			s.world:advance(0.5)
++			t.eq(s.sent[1], { pit = 4 })
++			s.world:advance(4)
++			t.eq(shownCounts(s), mine(s))
++			s.client:shot(`mancala_{case[1]}_{case[2]}_seat2`)
++		end
++	end)
++
++	t.test("a refused move is put back, and captures show", function()
++		local s = stage(PHONE, "light", 1, 1)
++		s.refuse = true
++		s.client:tap(pit(s, 1))
++		s.world:advance(3)
++		t.eq(shownCounts(s), mine(s))
++		s.refuse = false
++		s.state.pits = { 1, 0, 1, 0, 0, 0, 10, 2, 2, 2, 2, 5, 2, 21 }
++		s.client:run(function()
++			s.view.destroy()
++		end)
++		s.mount()
++		s.client:run(function()
++			local began = pit(s, 1)
++			t.ok(began)
++		end)
++		s.client:tap(pit(s, 1))
++		s.world:advance(0.45)
++		s.client:shot("mancala_phone_light_capture")
++		s.world:advance(3)
++		t.eq(shownCounts(s), mine(s))
++		t.eq(s.state.pits[7], 16)
++	end)
++end
+diff --git a/tests/sim/Online.spec.luau b/tests/sim/Online.spec.luau
+index 82ff4cc..d4b781c 100644
+--- a/tests/sim/Online.spec.luau
++++ b/tests/sim/Online.spec.luau
+@@ -43,7 +43,7 @@ return function(t)
+ 		-- group Knockout
+ 		-- group AirHockey
+ 		-- group ReactionDuel
+-		-- group Mancala
++		{ "Mancala" },
+ 		-- group BlockTower
+ 	}
+ 
+diff --git a/tests/unit/Mancala.spec.luau b/tests/unit/Mancala.spec.luau
+new file mode 100644
+index 0000000..c5f16c6
+--- /dev/null
++++ b/tests/unit/Mancala.spec.luau
+@@ -0,0 +1,178 @@
++--!strict
++local t = require("./t")
++local Rules = require("../../src/shared/Games/Mancala/Rules")
++local Cpu = require("../../src/shared/Games/Mancala/Cpu")
++local Rng = require("../../src/shared/Rng")
++
++local function position(pits: { number }, turn: number?)
++	local s = Rules.new(1, turn or 1)
++	s.pits = pits
++	return s
++end
++
++local function total(pits: { number }): number
++	local n = 0
++	for _, stones in pits do
++		n += stones
++	end
++	return n
++end
++
++t.test("four stones a pit, none in the stores", function()
++	local s = Rules.new(1, 2)
++	t.eq(s.pits, { 4, 4, 4, 4, 4, 4, 0, 4, 4, 4, 4, 4, 4, 0 })
++	t.eq(Rules.turn(s), 2)
++end)
++
++t.test("ending in your store gives another turn", function()
++	local s = Rules.new(1, 1)
++	local events = Rules.apply(s, 1, { pit = 3 }, 0)
++	t.eq(events[1].move.path, { 4, 5, 6, 7 })
++	t.eq(s.pits[7], 1)
++	t.eq(Rules.turn(s), 1)
++	Rules.apply(s, 1, { pit = 1 }, 0)
++	t.eq(Rules.turn(s), 2)
++end)
++
++t.test("seat 2 counts its own pits and skips the other store", function()
++	local s = position({ 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 9, 0 }, 2)
++	local events = Rules.apply(s, 2, { pit = 6 }, 0)
++	t.eq(events[1].move.path, { 14, 1, 2, 3, 4, 5, 6, 8, 9 })
++	t.eq(s.pits[7], 0)
++end)
++
++t.test("landing in your own empty pit captures the pit opposite", function()
++	local s = position({ 1, 0, 1, 0, 0, 0, 0, 2, 2, 2, 2, 5, 2, 0 })
++	local events = Rules.apply(s, 1, { pit = 1 }, 0)
++	t.eq(events[1].move.captured, { pit = 2, opposite = 12, count = 6 })
++	t.eq(s.pits[7], 6)
++	t.eq(s.pits[2], 0)
++	t.eq(s.pits[12], 0)
++	t.eq(Rules.turn(s), 2)
++end)
++
++t.test("nothing opposite, nothing captured", function()
++	local s = position({ 1, 0, 1, 0, 0, 0, 0, 2, 2, 2, 2, 0, 2, 0 })
++	Rules.apply(s, 1, { pit = 1 }, 0)
++	t.eq(s.pits[2], 1)
++	t.eq(s.pits[7], 0)
++end)
++
++t.test("an empty row ends it and the rest go to their owner", function()
++	local s = position({ 0, 0, 0, 0, 0, 1, 20, 1, 2, 3, 0, 0, 0, 21 })
++	local events = Rules.apply(s, 1, { pit = 6 }, 0)
++	t.eq(events[1].move.again, false)
++	t.eq(s.pits, { 0, 0, 0, 0, 0, 0, 21, 0, 0, 0, 0, 0, 0, 27 })
++	t.eq(Rules.result(s), { winner = 2, reason = "stones", score = { 21, 27 } })
++	t.ok(not Rules.validate(s, 1, { pit = 1 }, 0))
++end)
++
++t.test("a capture that empties both rows still ends it", function()
++	local s = position({ 0, 0, 0, 1, 0, 0, 20, 0, 0, 0, 0, 0, 0, 20 })
++	s.pits[9] = 7
++	Rules.apply(s, 1, { pit = 4 }, 0)
++	t.ok(s.done)
++	t.eq(total(s.pits), 48)
++end)
++
++t.test("level stores are a draw", function()
++	local s = position({ 0, 0, 0, 0, 0, 1, 23, 0, 0, 0, 0, 0, 1, 23 })
++	Rules.apply(s, 1, { pit = 6 }, 0)
++	t.eq((Rules.result(s) :: any).winner, 0)
++end)
++
++t.test("bad moves are refused", function()
++	local s = Rules.new(1, 1)
++	t.rejectsHostile(Rules, s, 1)
++	t.ok(not Rules.validate(s, 2, { pit = 1 }, 0), "out of turn")
++	for _, pit in { 0, 7, 1.5, "1", 0 / 0 } :: { any } do
++		t.ok(not Rules.validate(s, 1, { pit = pit }, 0))
++	end
++	s.pits[1] = 0
++	t.ok(not Rules.validate(s, 1, { pit = 1 }, 0), "empty pit")
++end)
++
++t.test("whole games keep 48 stones, within the pause limit", function()
++	for seed = 1, 100 do
++		local s = Rules.new(seed, 1)
++		local moves = 0
++		while not s.done do
++			local action = Rules.timeout(s, s.turn)
++			t.eq(Rules.timeout(s, s.turn), action)
++			t.ok(Rules.validate(s, s.turn, action, 0))
++			local events = Rules.apply(s, s.turn, action, 0)
++			t.ok(events[1].pause < 8, "too long to show")
++			t.eq(total(s.pits), 48)
++			moves += 1
++			t.ok(moves < 400, "does not end")
++		end
++		t.serialisable(Rules.view(s, 2))
++	end
++end)
++
++t.test("best of three is offered", function()
++	local s = Rules.new(1, 1, { rounds = 3 })
++	t.eq(Rules.view(s, 1).series.total, 3)
++end)
++
++-- A sensible person: takes another turn or a capture when there is one, and
++-- otherwise tries not to leave the opponent a big capture.
++local function person(s: any, seat: number, rng: any): any
++	local best, choices = -math.huge, {}
++	for pit = 1, 6 do
++		if s.pits[Rules.index(seat, pit)] > 0 then
++			local after = table.clone(s.pits)
++			local move = Rules.sow(after, seat, pit)
++			local value = if move.again then 10 else 0
++			value += if move.captured then move.captured.count else 0
++			if not move.again then
++				local worst = 0
++				for reply = 1, 6 do
++					if after[Rules.index(3 - seat, reply)] > 0 then
++						local back = Rules.sow(table.clone(after), 3 - seat, reply)
++						worst = math.max(worst, if back.captured then back.captured.count else 0)
++					end
++				end
++				value -= worst * 0.3
++			end
++			value += rng:range(0, 2)
++			if value > best then
++				best, choices = value, { pit }
++			end
++		end
++	end
++	return { pit = choices[1] }
++end
++
++local function rate(level: string, matches: number): number
++	local won = 0
++	for seed = 1, matches do
++		local rng = Rng.new(seed * 101)
++		local seat = 1 + seed % 2
++		local s = Rules.new(seed, 1 + (seed // 2) % 2)
++		while not s.done do
++			local action
++			if s.turn == seat then
++				local _, chosen = Cpu.next(s, seat, level, rng, 0)
++				action = chosen
++			else
++				action = person(s, s.turn, rng)
++			end
++			t.ok(Rules.validate(s, s.turn, action, 0))
++			Rules.apply(s, s.turn, action, 0)
++		end
++		won += if s.winner == seat then 1 elseif s.winner == 0 then 0.5 else 0
++	end
++	return won / matches * 100
++end
++
++t.test("levels win about a quarter, half and three quarters", function()
++	local n = 40
++	local easy, medium, hard = rate("easy", n), rate("medium", n), rate("hard", n)
++	print(`mancala vs a sensible player: easy {easy}%, medium {medium}%, hard {hard}%`)
++	t.ok(easy > 10 and easy < 40, "easy " .. easy)
++	t.ok(medium > 35 and medium < 65, "medium " .. medium)
++	t.ok(hard > 60 and hard < 90, "hard " .. hard)
++end)
++
++t.done()
+diff --git a/tests/unit/Rounds.spec.luau b/tests/unit/Rounds.spec.luau
+index c201405..a8aef26 100644
+--- a/tests/unit/Rounds.spec.luau
++++ b/tests/unit/Rounds.spec.luau
+@@ -121,7 +121,7 @@ local GAMES = {
+ 	-- choices Knockout
+ 	-- choices AirHockey
+ 	-- choices ReactionDuel
+-	-- choices Mancala
++	Mancala = { 1, 3 },
+ 	-- choices BlockTower
+ }
+ local COUNTED = {
+@@ -149,7 +149,6 @@ local COUNTED = {
+ 	-- counted Knockout
+ 	-- counted AirHockey
+ 	-- counted ReactionDuel
+-	-- counted Mancala
+ 	-- counted BlockTower
+ 	TicTacToe = true,
+ 	TwentyOne = true,

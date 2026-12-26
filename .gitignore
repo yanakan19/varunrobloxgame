@@ -1,0 +1,6 @@
+/sourcemap.json
+/*.rbxl
+/*.rbxlx
+/tests/.out/
+/.tools/
+/docs/art/node_modules

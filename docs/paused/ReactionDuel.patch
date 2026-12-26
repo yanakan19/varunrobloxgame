@@ -1,0 +1,1053 @@
+diff --git a/docs/art/store-art.js b/docs/art/store-art.js
+index 5075642..93fdfd2 100644
+--- a/docs/art/store-art.js
++++ b/docs/art/store-art.js
+@@ -54,7 +54,8 @@ const games = {
+   // tile mines: Minesweeper
+   // tile knockout: Knockout
+   // tile airhockey: AirHockey
+-  // tile reaction: ReactionDuel
++  // a lamp gone green, and a bolt
++  reaction: ['#f0913a', () => R(34, 24, 108, 152, 34, '#2b2733') + C(88, 68, 30, '#6b6480', 6) + C(88, 132, 30, '#5ecf6b', 6) + P('M160 30 L122 108 H146 L130 172 L190 82 H164 L184 30 Z', '#ffd84d', 8)],
+   // tile mancala: Mancala
+   // tile blocktower: BlockTower
+   penalty: ['#3fb765', () => R(30, 40, 140, 82, 4, '#2c7a49', 0) + [54, 78, 102, 126, 150].map(x => `<path d="M${x} 42 V120" stroke="#fff" stroke-width="3" opacity=".55"/>`).join('') + [62, 82, 102].map(y => `<path d="M32 ${y} H168" stroke="#fff" stroke-width="3" opacity=".55"/>`).join('') + `<path d="M28 124 V38 H172 V124" fill="none" stroke="${K}" stroke-width="18" stroke-linejoin="round"/><path d="M28 124 V38 H172 V124" fill="none" stroke="#fff" stroke-width="8" stroke-linejoin="round"/>` + G('translate(128 82) rotate(24)', R(-27, -24, 24, 42, 11, '#ffd84d') + R(3, -24, 24, 42, 11, '#ffd84d') + R(-28, 16, 26, 14, 5, '#ff5d5d', 5) + R(2, 16, 26, 14, 5, '#ff5d5d', 5)) + ball(70, 154, 34, '#fff') + P('M70 140 L83 150 L78 166 L62 166 L57 150 Z', K, 3)],
+diff --git a/src/client/Games/ReactionDuelView.luau b/src/client/Games/ReactionDuelView.luau
+new file mode 100644
+index 0000000..49a7ca8
+--- /dev/null
++++ b/src/client/Games/ReactionDuelView.luau
+@@ -0,0 +1,299 @@
++--!strict
++-- Reaction Duel: one big panel that is the button. Wait is a dull panel with a
++-- square, green a green one with a circle, too soon an amber one with a cross, so
++-- shape and word change with the colour. The time is measured on this device from
++-- the moment the panel was shown green.
++local Keys = require(script.Parent.Parent.Ui.Keys)
++local Kit = require(script.Parent.Parent.Ui.Kit)
++local Maid = require(script.Parent.Parent.Ui.Maid)
++local Motion = require(script.Parent.Parent.Ui.Motion)
++local Sound = require(script.Parent.Parent.Ui.Sound)
++local Theme = require(script.Parent.Parent.Ui.Theme)
++local ReplicatedStorage = game:GetService("ReplicatedStorage")
++local Rules = require(ReplicatedStorage.Shared.Games.ReactionDuel.Rules)
++local Types = require(ReplicatedStorage.Shared.Types)
++
++local View = {}
++
++local function centred(parent: Instance, name: string, size: number, height: number, order: number): TextLabel
++	return Kit.text("", size, {
++		Name = name,
++		Size = UDim2.new(1, -24, 0, height),
++		TextXAlignment = Enum.TextXAlignment.Center,
++		LayoutOrder = order,
++		Parent = parent,
++	})
++end
++
++-- A time with its owner's mark: a disc for you, a diamond for them.
++local function row(parent: Instance, name: string, mine: boolean, order: number)
++	local frame = Kit.new("Frame", {
++		Name = name,
++		Size = UDim2.new(1, -32, 0, 46),
++		LayoutOrder = order,
++		Corner = Theme.Corner.key,
++		Theme = { BackgroundColor3 = if mine then "youSoft" else "oppSoft" },
++		Parent = parent,
++	}, { Kit.new("UISizeConstraint", { MaxSize = Vector2.new(320, 46) }) })
++	Kit.new("Frame", {
++		AnchorPoint = Vector2.new(0.5, 0.5),
++		Position = UDim2.new(0, 24, 0.5, 0),
++		Size = UDim2.fromOffset(if mine then 16 else 13, if mine then 16 else 13),
++		Rotation = if mine then 0 else 45,
++		Corner = if mine then 1 else nil,
++		Theme = { BackgroundColor3 = if mine then "you" else "opp" },
++		Parent = frame,
++	})
++	Kit.text(if mine then "You" else "Them", 16, {
++		AnchorPoint = Vector2.new(0, 0.5),
++		Position = UDim2.new(0, 44, 0.5, 0),
++		Size = UDim2.new(0, 60, 0, 22),
++		Parent = frame,
++	})
++	local value = Kit.text("", 20, {
++		Name = "Value",
++		AnchorPoint = Vector2.new(1, 0.5),
++		Position = UDim2.new(1, -14, 0.5, 0),
++		Size = UDim2.new(1, -120, 0, 26),
++		TextXAlignment = Enum.TextXAlignment.Right,
++		Parent = frame,
++	})
++	return frame, value
++end
++
++local function written(pick: number): string
++	return if pick == -1 then "Too soon" elseif pick == 0 then "No tap" else pick .. " ms"
++end
++
++function View.mount(ctx: Types.ViewContext): Types.GameView
++	local maid = Maid.new()
++	local state: any = ctx.state
++	local solo: boolean = state.solo == true
++	local active = false
++	local greenAt: number? = nil -- os.clock when this device showed green
++	local greenRound = 0
++	local sent: number? = nil -- my pick for sentRound, before the server has it
++	local sentRound = 0
++	local shown = ""
++
++	local root = maid:add(Kit.group({ Name = "ReactionDuel", Parent = ctx.parent }))
++
++	local heading = Kit.text("", 15, {
++		Name = "Heading",
++		Size = UDim2.new(1, 0, 0, 22),
++		FontFace = Theme.Title,
++		TextXAlignment = Enum.TextXAlignment.Center,
++		Parent = root,
++	})
++
++	-- Practice keeps the five goes in sight.
++	local chips: { TextLabel } = {}
++	local foot = if solo then 40 else 0
++	if solo then
++		local strip = Kit.group({
++			AnchorPoint = Vector2.new(0, 1),
++			Position = UDim2.fromScale(0, 1),
++			Size = UDim2.new(1, 0, 0, 32),
++			Parent = root,
++		}, { Kit.stack("x", 4, Enum.HorizontalAlignment.Center) })
++		for i = 1, state.rounds do
++			local chip = Kit.text("", 13, {
++				Name = "Go",
++				Size = UDim2.new(1 / state.rounds, -4, 1, 0),
++				LayoutOrder = i,
++				Corner = Theme.Corner.key,
++				BackgroundTransparency = 0,
++				TextXAlignment = Enum.TextXAlignment.Center,
++				Theme = { BackgroundColor3 = "well", TextColor3 = "text" },
++				Parent = strip,
++			})
++			Kit.new("UISizeConstraint", { MaxSize = Vector2.new(84, 32), Parent = chip })
++			chips[i] = chip
++		end
++	end
++
++	local panel = Kit.new("TextButton", {
++		Name = "Panel",
++		Text = "",
++		AutoButtonColor = false,
++		Position = UDim2.fromOffset(2, 28),
++		Size = UDim2.new(1, -4, 1, -(30 + foot)),
++		Corner = Theme.Corner.button,
++		Theme = { BackgroundColor3 = "card" },
++		Parent = root,
++	})
++	Kit.outline(panel)
++	local content = Kit.group({ Name = "Content", Parent = panel }, {
++		Kit.stack("y", 8, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center),
++	})
++
++	local mark =
++		Kit.group({ Name = "Mark", Size = UDim2.fromOffset(84, 84), LayoutOrder = 1, Parent = content })
++	local function shape(name: string, width: number, height: number, turn: number, round: boolean): Frame
++		return Kit.new("Frame", {
++			Name = name,
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			Position = UDim2.fromScale(0.5, 0.5),
++			Size = UDim2.fromOffset(width, height),
++			Rotation = turn,
++			Corner = if round then 1 else 6,
++			Theme = { BackgroundColor3 = "quiet" },
++			Parent = mark,
++		})
++	end
++	local square = shape("Square", 64, 64, 0, false)
++	local circle = shape("Circle", 80, 80, 0, true)
++	local cross = { shape("Cross1", 84, 18, 45, false), shape("Cross2", 84, 18, -45, false) }
++
++	local big = centred(content, "Word", Theme.Size.Display, 48, 2)
++	big.FontFace = Theme.Title
++	local under = centred(content, "Under", 16, 22, 3)
++	local mineRow, mineValue = row(content, "Mine", true, 4)
++	local theirRow, theirValue = row(content, "Theirs", false, 5)
++
++	-- What the panel is showing: its colour, shape, word and the line under it.
++	local function show(kind: string, word: string, note: string)
++		local fill: Theme.Token = if kind == "go" then "good" elseif kind == "soon" then "near" else "card"
++		local ink: Theme.Token = if kind == "go" or kind == "soon" then "onColor" else "text"
++		-- At once, never faded: the time is taken from this moment.
++		Theme.bind(panel, { BackgroundColor3 = fill })
++		Theme.bind(big, { TextColor3 = ink })
++		Theme.bind(under, { TextColor3 = if ink == "text" then "quiet" else ink })
++		square.Visible = kind == "wait"
++		circle.Visible = kind == "go" or kind == "time"
++		for _, bar in cross do
++			bar.Visible = kind == "soon"
++		end
++		Theme.bind(circle, { BackgroundColor3 = if kind == "go" then "onColor" else "you" })
++		for _, bar in cross do
++			Theme.bind(bar, { BackgroundColor3 = "onColor" })
++		end
++		mark.Visible = kind ~= "result"
++		mineRow.Visible = kind == "result"
++		theirRow.Visible = kind == "result" and not solo
++		big.TextSize = if kind == "result" then Theme.Size.Title else Theme.Size.Display
++		big.Text = word
++		under.Text = note
++		under.Visible = note ~= ""
++	end
++
++	local function myPick(): number
++		if state.pick ~= 0 then
++			return state.pick
++		end
++		return if sentRound == state.round and sent then sent else 0
++	end
++
++	local function render()
++		if solo then
++			local best = if state.best > 0 then ` · Best {state.best} ms` else ""
++			heading.Text = `Go {state.round} of {state.rounds}{best}`
++			for i, chip in chips do
++				local value = state.times[i]
++				chip.Text = if value == nil then tostring(i) elseif value > 0 then tostring(value) else "–"
++				Theme.bind(chip, {
++					BackgroundColor3 = if value and value == state.best then "youSoft" else "well",
++					TextColor3 = if value then "text" else "quiet",
++				})
++			end
++		else
++			heading.Text = `Round {state.round} of {state.rounds} · First to {state.need}`
++		end
++
++		local pick = myPick()
++		local kind: string
++		if state.phase == "result" then
++			kind = "result"
++			local word: string
++			if solo then
++				word = if pick == -1 then "Too soon!" elseif pick == 0 then "No tap" else "Nice"
++			else
++				word = if state.winner == ctx.seat
++					then "You win the round"
++					elseif state.winner == 0 then "Round drawn"
++					else "They win the round"
++			end
++			show(kind, word, "")
++			mineValue.Text = if pick == 0 and state.theirs == -1 then "–" else written(pick)
++			theirValue.Text = if state.theirs == 0 and pick == -1 then "–" else written(state.theirs)
++		elseif pick == -1 then
++			kind = "soon"
++			show(kind, "Too soon!", "You tapped before green")
++		elseif pick > 0 then
++			kind = "time"
++			show(kind, pick .. " ms", if solo then "" else "Waiting for them")
++		elseif state.phase == "go" then
++			kind = "go"
++			show(kind, "TAP!", "")
++		else
++			kind = "wait"
++			show(kind, "Wait…", "Tap when it turns green")
++		end
++
++		if kind ~= shown then
++			if kind == "result" and shown ~= "" then
++				Sound.play(if solo or state.winner == ctx.seat then "good" else "bad")
++				Motion.pop(big, 0.85, 0.2)
++			end
++			shown = kind
++		end
++		if state.phase == "go" and greenRound ~= state.round then
++			greenRound = state.round
++			greenAt = os.clock()
++		end
++	end
++
++	local function tap()
++		if not active or state.done or ctx.now() < 0 or state.phase == "result" or myPick() ~= 0 then
++			return
++		end
++		local action: any = { round = state.round }
++		local ms = 0
++		if state.phase == "go" and greenAt then
++			ms = math.floor((os.clock() - greenAt) * 1000 + 0.5)
++			if ms > Rules.MAX_MS then
++				return
++			end
++			action.ms = ms
++		end
++		local early = ms < Rules.MIN_MS
++		sent, sentRound = if early then -1 else ms, state.round
++		if state.phase ~= "go" then
++			action.early = true
++		end
++		Sound.play(if early then "bad" else "tap")
++		render()
++		ctx.act(action)
++	end
++
++	-- The press itself, not the release, or the lift of the finger is timed too.
++	maid:add(panel.InputBegan:Connect(function(input: InputObject)
++		local kind = input.UserInputType
++		if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
++			tap()
++		end
++	end))
++	Keys.bind(maid, { Enum.KeyCode.Space, Enum.KeyCode.Return }, tap)
++
++	render()
++
++	return {
++		update = function(newState: any, events: { Types.Event })
++			state = newState
++			for _, event in events do
++				if event.kind == "resync" then
++					sent, sentRound = nil, 0
++				end
++			end
++			render()
++		end,
++		setTurn = function(value: boolean)
++			active = value
++		end,
++		destroy = function()
++			maid:clean()
++		end,
++	}
++end
++
++return View
+diff --git a/src/client/Screens/Icons.luau b/src/client/Screens/Icons.luau
+index 5e7f3e5..b40b991 100644
+--- a/src/client/Screens/Icons.luau
++++ b/src/client/Screens/Icons.luau
+@@ -546,7 +546,14 @@ end
+ 
+ -- icon AirHockey
+ 
+--- icon ReactionDuel
++function drawings.ReactionDuel(root, s)
++	-- the green lamp, and a bolt for speed
++	dot(root, 46, 54, 72, "good")
++	ring(root, 46, 54, 72, "text", 2 * s)
++	box(root, 76, 24, 9, 30, "near", 0.1, 35)
++	box(root, 72, 40, 22, 8, "near", 0.1, -10)
++	box(root, 68, 56, 9, 30, "near", 0.1, 35)
++end
+ 
+ -- icon Mancala
+ 
+diff --git a/src/client/Screens/MatchText.luau b/src/client/Screens/MatchText.luau
+index 05fae5b..5bc8019 100644
+--- a/src/client/Screens/MatchText.luau
++++ b/src/client/Screens/MatchText.luau
+@@ -51,7 +51,7 @@ local PLAIN = {
+ 	-- reason Minesweeper
+ 	-- reason Knockout
+ 	-- reason AirHockey
+-	-- reason ReactionDuel
++	goes = "All five goes taken",
+ 	-- reason Mancala
+ 	-- reason BlockTower
+ 	tiles = "Most tiles wins",
+diff --git a/src/shared/Catalog.luau b/src/shared/Catalog.luau
+index a41b09f..c359331 100644
+--- a/src/shared/Catalog.luau
++++ b/src/shared/Catalog.luau
+@@ -401,7 +401,7 @@ local games: { Types.GameInfo } = {
+ 		howTo = {
+ 			"Wait for green, then tap as fast as you can.",
+ 			"Tap too early and you lose the round.",
+-			"First to three rounds wins.",
++			"Win most of the rounds, usually three of five.",
+ 		},
+ 	},
+ 	{
+diff --git a/src/shared/Games/ReactionDuel/Cpu.luau b/src/shared/Games/ReactionDuel/Cpu.luau
+new file mode 100644
+index 0000000..d7298f5
+--- /dev/null
++++ b/src/shared/Games/ReactionDuel/Cpu.luau
+@@ -0,0 +1,21 @@
++--!strict
++-- A reaction time drawn around the level's own. It looks only at whether the panel
++-- is green, never at when it will be.
++local Rules = require("./Rules")
++
++local Cpu = {}
++
++local LEVELS: { [string]: number } = { easy = 318, medium = 290, hard = 265 } -- usual ms
++local SPREAD = 45
++
++function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, _now: number): (number, any?)
++	if state.done or state.phase ~= "go" or state.picks[seat] ~= 0 then
++		return 0.03, nil
++	end
++	-- Three even draws make a fair bell, about one spread wide.
++	local bell = (rng:float() + rng:float() + rng:float() - 1.5) * 2
++	local ms = math.floor((LEVELS[level] or LEVELS.medium) + bell * SPREAD)
++	return ms / 1000, { round = state.round, ms = ms }
++end
++
++return Cpu
+diff --git a/src/shared/Games/ReactionDuel/Rules.luau b/src/shared/Games/ReactionDuel/Rules.luau
+new file mode 100644
+index 0000000..9c25e34
+--- /dev/null
++++ b/src/shared/Games/ReactionDuel/Rules.luau
+@@ -0,0 +1,210 @@
++--!strict
++-- Reaction Duel: the panel says Wait, turns green after a random 1.5 to 5 seconds,
++-- and the faster tap takes the round. Most rounds wins. Both play at once.
++-- Action: { round = current round, ms = time measured from green on that device }
++--      or { round = current round, early = true }
++-- The server never tells when green comes: it turns the panel green itself, in tick.
++-- A time must fit inside what the server has seen go by since then, and one claimed
++-- far shorter than that is raised to it, so waiting and then lying gains nothing.
++local Rounds = require("../../Rounds")
++local Check = require("../../Check")
++local Rng = require("../../Rng")
++local Types = require("../../Types")
++
++export type State = {
++	delays: { number }, -- seconds of Wait in each round
++	round: number,
++	total: number,
++	phase: "wait" | "go" | "result",
++	phaseAt: number, -- in "go": when it turned green
++	picks: { number }, -- this round: 0 not tapped, -1 too soon, else ms
++	winner: number, -- of the round shown
++	wins: { number },
++	best: { number }, -- fastest ms, -1 none
++	times: { number }, -- practice: seat 1's pick each go
++	done: boolean,
++	solo: boolean,
++}
++
++local Rules = {
++	MIN_MS = 100, -- quicker than this is a guess: too soon
++	MAX_MS = 3000,
++	ANSWER = 3, -- seconds after green before the round is decided without you
++	MAX_LAG = 0.8, -- the most delay, there and back, that costs nothing
++	SLACK = 0.05, -- clocks on the two sides do not tick quite alike
++	REVEAL = 2.5,
++	SOLO = 5,
++	CONFIG = { choices = { 3, 5, 7 }, usual = 5 } :: Rounds.Config,
++}
++
++function Rules.need(total: number): number
++	return total // 2 + 1
++end
++
++function Rules.new(seed: number, _first: number, options: Types.Options?): State
++	local solo = options ~= nil and options.solo == true
++	local total = if solo then Rules.SOLO else Rounds.count(Rules.CONFIG, options)
++	local rng = Rng.new(seed)
++	local delays = {}
++	for i = 1, total do
++		delays[i] = rng:range(1.5, 5)
++	end
++	return {
++		delays = delays,
++		round = 1,
++		total = total,
++		phase = "wait",
++		phaseAt = 0,
++		picks = { 0, 0 },
++		winner = 0,
++		wins = { 0, 0 },
++		best = { -1, -1 },
++		times = {},
++		done = false,
++		solo = solo,
++	}
++end
++
++function Rules.turn(_state: State): number
++	return 0
++end
++
++function Rules.validate(state: State, seat: number, action: unknown, now: number): boolean
++	if state.done or state.phase == "result" or (seat ~= 1 and seat ~= 2) or (state.solo and seat ~= 1) then
++		return false
++	end
++	if now < 0 or state.picks[seat] ~= 0 or type(action) ~= "table" then
++		return false
++	end
++	local a = action :: any
++	if a.round ~= state.round then
++		return false
++	elseif a.early == true then
++		return true
++	end
++	return state.phase == "go"
++		and Check.number(a.ms, 0, Rules.MAX_MS)
++		and a.ms <= (now - state.phaseAt + Rules.SLACK) * 1000
++end
++
++local function decide(state: State, now: number): Types.Event
++	local a, b = state.picks[1], state.picks[2]
++	local winner = 0
++	if not state.solo then
++		if a == -1 or b == -1 then
++			winner = if a == -1 then 2 else 1
++		elseif a ~= b then
++			winner = if b == 0 or (a ~= 0 and a < b) then 1 else 2
++		end
++		if winner ~= 0 then
++			state.wins[winner] += 1
++		end
++	else
++		state.times[state.round] = a
++	end
++	state.winner = winner
++	state.phase, state.phaseAt = "result", now
++	return { kind = "decided", winner = winner, round = state.round }
++end
++
++function Rules.apply(state: State, seat: number, action: any, now: number): { Types.Event }
++	local early = action.early == true or action.ms < Rules.MIN_MS
++	if early then
++		state.picks[seat] = -1
++	else
++		local least = (now - state.phaseAt - Rules.MAX_LAG) * 1000
++		local ms = math.floor(math.max(action.ms, least) + 0.5)
++		state.picks[seat] = ms
++		if state.best[seat] < 0 or ms < state.best[seat] then
++			state.best[seat] = ms
++		end
++	end
++	local events: { Types.Event } = { { kind = "tap", seat = seat } }
++	-- Too soon settles it at once.
++	if early or state.solo or (state.picks[1] ~= 0 and state.picks[2] ~= 0) then
++		table.insert(events, decide(state, now))
++	end
++	return events
++end
++
++local function over(state: State): boolean
++	local need = Rules.need(state.total)
++	return state.round >= state.total or (not state.solo and (state.wins[1] >= need or state.wins[2] >= need))
++end
++
++function Rules.tick(state: State, now: number): { Types.Event }
++	if state.done then
++		return {}
++	end
++	if state.phase == "wait" then
++		if now >= state.phaseAt + state.delays[state.round] then
++			state.phase, state.phaseAt = "go", now
++			return { { kind = "go" } }
++		end
++	elseif state.phase == "go" then
++		if now >= state.phaseAt + Rules.ANSWER + Rules.MAX_LAG then
++			return { decide(state, now) }
++		end
++	elseif now >= state.phaseAt + Rules.REVEAL then
++		if over(state) then
++			state.done = true
++			return { { kind = "done" } }
++		end
++		state.round += 1
++		state.phase, state.phaseAt = "wait", now
++		state.picks = { 0, 0 }
++		state.winner = 0
++		return { { kind = "round", round = state.round } }
++	end
++	return {}
++end
++
++function Rules.result(state: State): Types.Result?
++	if not state.done then
++		return nil
++	end
++	if state.solo then
++		return { winner = 1, reason = "goes", score = { math.max(state.best[1], 0), 0 } }
++	end
++	local a, b = state.wins[1], state.wins[2]
++	local winner = if a == b then 0 elseif a > b then 1 else 2
++	return { winner = winner, reason = "rounds", score = { a, b } }
++end
++
++function Rules.best(state: State, seat: number): number?
++	return if state.best[seat] > 0 then state.best[seat] else nil
++end
++
++function Rules.view(state: State, seat: number): any
++	local shown = state.phase == "result"
++	local other = 3 - seat
++	return {
++		round = state.round,
++		rounds = state.total,
++		need = Rules.need(state.total),
++		phase = state.phase,
++		pick = state.picks[seat],
++		-- Their time only once the round is over, or it could be undercut.
++		theirs = if shown then state.picks[other] else 0,
++		theyTapped = state.picks[other] ~= 0,
++		winner = state.winner,
++		score = if state.solo then { math.max(state.best[1], 0), 0 } else table.clone(state.wins),
++		best = state.best[seat],
++		times = if state.solo then table.clone(state.times) else nil,
++		series = if state.solo
++			then nil
++			else {
++				-- A mode of its own: the view shows its own rounds, so no card from the frame.
++				mode = "reaction",
++				round = state.round,
++				total = state.total,
++				wins = table.clone(state.wins),
++				over = false,
++				winner = 0,
++			},
++		done = state.done,
++		solo = if state.solo then true else nil,
++	}
++end
++
++return Rules
+diff --git a/src/shared/Settings.luau b/src/shared/Settings.luau
+index b116464..ea5721f 100644
+--- a/src/shared/Settings.luau
++++ b/src/shared/Settings.luau
+@@ -138,7 +138,7 @@ rounds(6, { 4, 6, 9 }, { "Sudoku" }) -- the grid's size: easy, medium, hard
+ -- rounds Minesweeper
+ -- rounds Knockout
+ -- rounds AirHockey
+--- rounds ReactionDuel
++rounds(5, { 3, 5, 7 }, { "ReactionDuel" })
+ -- rounds Mancala
+ -- rounds BlockTower
+ 
+diff --git a/tests/sim/Online.spec.luau b/tests/sim/Online.spec.luau
+index 82ff4cc..d6d6fa7 100644
+--- a/tests/sim/Online.spec.luau
++++ b/tests/sim/Online.spec.luau
+@@ -42,7 +42,7 @@ return function(t)
+ 		-- group Minesweeper
+ 		-- group Knockout
+ 		-- group AirHockey
+-		-- group ReactionDuel
++		{ "ReactionDuel" },
+ 		-- group Mancala
+ 		-- group BlockTower
+ 	}
+diff --git a/tests/sim/ReactionDuel.spec.luau b/tests/sim/ReactionDuel.spec.luau
+new file mode 100644
+index 0000000..857b25e
+--- /dev/null
++++ b/tests/sim/ReactionDuel.spec.luau
+@@ -0,0 +1,196 @@
++-- Reaction Duel's view, driven by its real Rules: real taps and keys, both themes,
++-- small phone to desktop, and a slow link.
++return function(t)
++	local function mount(viewport, size, seed: number, options: any?, theme: string?, latency: number?)
++		local world = t.World.new()
++		local server = world:startServer()
++		local client = server:join({ UserId = 1, Name = "Alice", viewport = viewport })
++		world:advance(0.5)
++		local scripts = "Players.Alice.PlayerScripts.Client."
++		local Kit = client:require(scripts .. "Ui.Kit")
++		local Theme = client:require(scripts .. "Ui.Theme")
++		local Rules = client:require("ReplicatedStorage.Shared.Games.ReactionDuel.Rules")
++		local View = client:require(scripts .. "Games.ReactionDuelView")
++
++		local m = { world = world, client = client, sent = {}, refused = 0 }
++		m.state = Rules.new(seed, 1, options)
++		local start = world:now()
++		local function now()
++			return world:now() - start
++		end
++		local function copy(value)
++			if type(value) ~= "table" then
++				return value
++			end
++			local out = {}
++			for k, v in value do
++				out[k] = copy(v)
++			end
++			return out
++		end
++		-- Both ways take this long.
++		local delay = latency or 0.05
++		local up, down = {}, {}
++		client:run(function()
++			client.player.PlayerGui:ClearAllChildren()
++			local screen = Kit.new("ScreenGui", { Name = "Test", Parent = client.player.PlayerGui })
++			Kit.new("Frame", {
++				Position = UDim2.fromOffset(0, -100),
++				Size = UDim2.new(1, 0, 1, 200),
++				Theme = { BackgroundColor3 = "bg" },
++				Parent = screen,
++			})
++			local parent = Kit.new("Frame", {
++				AnchorPoint = Vector2.new(0.5, 0.5),
++				Position = UDim2.fromScale(0.5, 0.5),
++				Size = UDim2.fromOffset(size.X, size.Y),
++				BackgroundTransparency = 1,
++				Parent = screen,
++			})
++			m.view = View.mount({
++				parent = parent,
++				seat = 1,
++				state = copy(Rules.view(m.state, 1)),
++				act = function(action)
++					table.insert(m.sent, action)
++					table.insert(up, { due = now() + delay, action = action })
++				end,
++				now = now,
++			})
++			m.view.setTurn(true)
++		end)
++		local function push(events)
++			table.insert(down, { due = now() + delay, state = copy(Rules.view(m.state, 1)), events = events })
++		end
++		function m.play(seat: number, action)
++			t.ok(Rules.validate(m.state, seat, action, now()), "rules refused a scripted move")
++			push(Rules.apply(m.state, seat, action, now()))
++		end
++		local nextTick = 0
++		function m.run(seconds: number)
++			local target = world:now() + seconds
++			while world:now() < target - 1e-6 do
++				world:advance(0.01)
++				while up[1] and up[1].due <= now() do
++					local action = table.remove(up, 1).action
++					if Rules.validate(m.state, 1, action, now()) then
++						push(Rules.apply(m.state, 1, action, now()))
++					else
++						m.refused += 1
++						push({ { kind = "resync" } })
++					end
++				end
++				if now() >= nextTick then
++					nextTick = now() + 0.2
++					local events = Rules.tick(m.state, now())
++					if #events > 0 then
++						push(events)
++					end
++				end
++				while down[1] and down[1].due <= now() do
++					local item = table.remove(down, 1)
++					client:run(function()
++						m.view.update(item.state, item.events)
++					end)
++				end
++			end
++		end
++		function m.word(): string
++			return client:find({ Name = "Word" }).Text
++		end
++		-- Runs until this device shows the word.
++		function m.await(word: string)
++			for _ = 1, 800 do
++				if m.word() == word then
++					return
++				end
++				m.run(0.01)
++			end
++			t.ok(false, "never showed " .. word .. ", showing " .. m.word())
++		end
++		function m.tap()
++			client:tap(client:find({ Name = "Panel" }))
++		end
++		m.run(0.6) -- the saved settings arrive first, then the theme asked for
++		client:run(Theme.set, theme or "dark")
++		m.run(0.4)
++		return m
++	end
++
++	local CASES = {
++		{ name = "phone", viewport = Vector2.new(390, 844), area = Vector2.new(358, 430) },
++		{ name = "small", viewport = Vector2.new(320, 568), area = Vector2.new(296, 300) },
++		{ name = "desktop", viewport = Vector2.new(1280, 800), area = Vector2.new(640, 640) },
++	}
++
++	for _, case in CASES do
++		for _, theme in { "dark", "light" } do
++			t.test(`a match on {case.name}, {theme}`, function()
++				local m = mount(case.viewport, case.area, 7, nil, theme)
++				local function shot(name: string)
++					m.client:shot(`reaction_{case.name}_{theme}_{name}`)
++				end
++				t.ok(m.client:find({ Name = "Panel" }).AbsoluteSize.Y >= 200, "small panel")
++				t.eq(m.word(), "Wait…")
++				shot("wait")
++				m.await("TAP!")
++				shot("green")
++				m.run(0.25)
++				m.tap()
++				m.tap() -- once only
++				t.eq(#m.sent, 1)
++				t.near(m.sent[1].ms, 250, 30)
++				m.run(0.3)
++				shot("time")
++				m.play(2, { round = 1, ms = 320 })
++				m.run(0.3)
++				t.eq(m.word(), "You win the round")
++				shot("result")
++				m.await("Wait…")
++				m.tap()
++				t.eq(m.word(), "Too soon!")
++				shot("soon")
++				m.run(0.4)
++				t.eq(m.state.wins, { 1, 1 })
++				t.eq(m.word(), "They win the round")
++				shot("lost")
++				m.await("TAP!")
++				m.run(4) -- nobody taps
++				t.eq(m.refused, 0)
++			end)
++		end
++	end
++
++	t.test("a slow link is no handicap", function()
++		local m = mount(Vector2.new(390, 844), Vector2.new(358, 430), 9, nil, "dark", 0.3)
++		m.await("TAP!")
++		m.run(0.23)
++		m.tap()
++		m.run(1)
++		t.eq(m.refused, 0)
++		t.near(m.state.picks[1], 230, 30)
++	end)
++
++	t.test("practice runs five goes with the space bar", function()
++		for _, case in CASES do
++			local m = mount(case.viewport, case.area, 3, { solo = true }, "light")
++			t.eq(m.client:find({ Name = "Theirs" }), nil)
++			for i = 1, 5 do
++				m.await("TAP!")
++				m.run(0.2 + i / 100)
++				m.client:key(Enum.KeyCode.Space)
++				m.run(0.3)
++				if i == 3 then
++					m.client:shot(`reaction_{case.name}_solo`)
++				end
++				if i < 5 then
++					m.await("Wait…")
++				end
++			end
++			m.run(3)
++			t.ok(m.state.done, "did not finish")
++			t.eq(m.refused, 0)
++			t.near(m.state.best[1], 210, 30)
++		end
++	end)
++end
+diff --git a/tests/unit/ReactionDuel.spec.luau b/tests/unit/ReactionDuel.spec.luau
+new file mode 100644
+index 0000000..2bc3321
+--- /dev/null
++++ b/tests/unit/ReactionDuel.spec.luau
+@@ -0,0 +1,189 @@
++local Rng = require("../../src/shared/Rng")
++local Cpu = require("../../src/shared/Games/ReactionDuel/Cpu")
++local Rules = require("../../src/shared/Games/ReactionDuel/Rules")
++local t = require("./t")
++
++local function green(s: any, from: number): number
++	local now = from
++	while s.phase ~= "go" do
++		now += 0.2
++		Rules.tick(s, now)
++	end
++	return now
++end
++
++local function tap(s: any, seat: number, ms: number, now: number)
++	t.ok(Rules.validate(s, seat, { round = s.round, ms = ms }, now), "refused")
++	return Rules.apply(s, seat, { round = s.round, ms = ms }, now)
++end
++
++t.test("green comes after 1.5 to 5 seconds, differently each round, and is never sent", function()
++	for seed = 1, 50 do
++		local s = Rules.new(seed, 1, { rounds = 7 })
++		t.eq(#s.delays, 7)
++		for _, d in s.delays do
++			t.ok(d >= 1.5 and d <= 5)
++		end
++		local view = Rules.view(s, 1)
++		t.eq(view.delays, nil)
++		t.eq(view.phaseAt, nil)
++		t.serialisable(view)
++	end
++end)
++
++t.test("the faster tap takes the round, theirs hidden until then", function()
++	local s = Rules.new(1, 1)
++	local g = green(s, 0)
++	tap(s, 2, 250, g + 0.4)
++	t.eq(Rules.view(s, 1).theirs, 0)
++	t.ok(Rules.view(s, 1).theyTapped)
++	tap(s, 1, 240, g + 0.5)
++	t.eq(s.phase, "result")
++	t.eq(s.wins, { 1, 0 })
++	t.eq(Rules.view(s, 1).theirs, 250)
++	t.eq(Rules.best(s, 2), 250)
++end)
++
++t.test("too soon loses at once, and so does under 100 ms", function()
++	local s = Rules.new(1, 1)
++	t.ok(Rules.validate(s, 1, { round = 1, early = true }, 0.5))
++	Rules.apply(s, 1, { round = 1, early = true }, 0.5)
++	t.eq(s.wins, { 0, 1 })
++	Rules.tick(s, 3.1)
++	t.eq(s.phase, "wait")
++	local g = green(s, 3.1)
++	tap(s, 2, 99, g + 0.3)
++	t.eq(s.picks[2], -1)
++	t.eq(s.wins, { 1, 1 })
++	t.eq(Rules.best(s, 2), nil)
++end)
++
++t.test("impossible and hostile times are refused", function()
++	local s = Rules.new(1, 1)
++	t.rejectsHostile(Rules, s, 1)
++	t.ok(not Rules.validate(s, 1, { round = 1, ms = 200 }, 1), "before green")
++	local g = green(s, 0)
++	for _, ms in { -1, 0 / 0, math.huge, 3001, 600, "200" :: any } do
++		t.ok(not Rules.validate(s, 1, { round = 1, ms = ms }, g + 0.3), tostring(ms))
++	end
++	t.ok(not Rules.validate(s, 1, { round = 2, ms = 200 }, g + 0.3))
++	t.ok(not Rules.validate(s, 3, { round = 1, ms = 200 }, g + 0.3))
++	tap(s, 1, 200, g + 0.3)
++	t.ok(not Rules.validate(s, 1, { round = 1, ms = 150 }, g + 0.4), "twice")
++end)
++
++t.test("a slow link costs nothing, holding a time back does", function()
++	local s = Rules.new(1, 1)
++	local g = green(s, 0)
++	tap(s, 1, 220, g + 0.22 + 0.5) -- half a second there and back
++	t.eq(s.picks[1], 220)
++	tap(s, 2, 150, g + 2)
++	t.eq(s.picks[2], 1200)
++end)
++
++t.test("no tap loses; nobody is a drawn round; the match ends", function()
++	local s = Rules.new(3, 1, { rounds = 3 })
++	local now = green(s, 0)
++	tap(s, 2, 300, now + 0.4)
++	while s.round == 1 do
++		now += 0.2
++		Rules.tick(s, now)
++	end
++	t.eq(s.wins, { 0, 1 })
++	while not s.done do
++		now += 0.2
++		Rules.tick(s, now)
++		t.ok(now < 60)
++	end
++	t.eq(Rules.result(s), { winner = 2, reason = "rounds", score = { 0, 1 } })
++end)
++
++t.test("first to three of five", function()
++	local s = Rules.new(3, 1)
++	local now = 0
++	for round = 1, 3 do
++		now = green(s, now)
++		tap(s, 1, 200, now + 0.3)
++		tap(s, 2, 300, now + 0.4)
++		while s.round == round and not s.done do
++			now += 0.2
++			Rules.tick(s, now)
++		end
++	end
++	t.eq(Rules.result(s), { winner = 1, reason = "rounds", score = { 3, 0 } })
++end)
++
++t.test("practice: five goes, the fastest kept", function()
++	local s = Rules.new(3, 1, { solo = true, rounds = 7 })
++	t.eq(s.total, 5)
++	local now = 0
++	for i, ms in { 300, 0, 210, 250, 400 } do
++		if ms == 0 then
++			Rules.apply(s, 1, { round = i, early = true }, now + 0.5)
++			now += 0.5
++		else
++			now = green(s, now)
++			t.ok(not Rules.validate(s, 2, { round = i, ms = ms }, now + 1))
++			tap(s, 1, ms, now + ms / 1000 + 0.05)
++			now += 1
++		end
++		while s.round == i and not s.done do
++			now += 0.2
++			Rules.tick(s, now)
++		end
++	end
++	t.eq(Rules.result(s), { winner = 1, reason = "goes", score = { 210, 0 } })
++	t.eq(Rules.best(s, 1), 210)
++	t.eq(Rules.view(s, 1).times, { 300, -1, 210, 250, 400 })
++end)
++
++-- A sensible person: about 290 ms, sometimes slow, now and then too soon.
++local function person(rng: any): number
++	if rng:chance(0.03) then
++		return -1
++	end
++	local ms = 290 + (rng:float() + rng:float() + rng:float() - 1.5) * 90
++	if rng:chance(0.05) then
++		ms += rng:range(50, 250)
++	end
++	return math.floor(ms)
++end
++
++t.test("CPU levels against a person", function()
++	local rates = {}
++	for _, level in { "easy", "medium", "hard" } do
++		local rng = Rng.new(11)
++		local score = 0
++		local MATCHES = 200
++		for match = 1, MATCHES do
++			local s = Rules.new(match, 1)
++			local now = 0
++			while not s.done do
++				now = green(s, now)
++				local mine = person(rng)
++				local wait, action = Cpu.next(s, 2, level, rng, now)
++				if mine < 0 then
++					Rules.apply(s, 1, { round = s.round, early = true }, now)
++				else
++					tap(s, 1, mine, now + mine / 1000)
++					t.ok(Rules.validate(s, 2, action, now + wait))
++					Rules.apply(s, 2, action, now + math.max(wait, mine / 1000))
++				end
++				local round = s.round
++				while s.round == round and not s.done do
++					now += 0.2
++					Rules.tick(s, now)
++				end
++			end
++			local winner = (Rules.result(s) :: any).winner
++			score += if winner == 2 then 1 elseif winner == 0 then 0.5 else 0
++		end
++		rates[level] = score / MATCHES * 100
++		print(`CPU {level} wins {rates[level]}%`)
++	end
++	t.ok(rates.easy > 12 and rates.easy < 38, "easy")
++	t.ok(rates.medium > 38 and rates.medium < 63, "medium")
++	t.ok(rates.hard > 63 and rates.hard < 88, "hard")
++end)
++
++t.done()
+diff --git a/tests/unit/Rounds.spec.luau b/tests/unit/Rounds.spec.luau
+index c201405..6149311 100644
+--- a/tests/unit/Rounds.spec.luau
++++ b/tests/unit/Rounds.spec.luau
+@@ -120,7 +120,7 @@ local GAMES = {
+ 	-- choices Minesweeper
+ 	-- choices Knockout
+ 	-- choices AirHockey
+-	-- choices ReactionDuel
++	ReactionDuel = { 3, 5, 7 },
+ 	-- choices Mancala
+ 	-- choices BlockTower
+ }
+@@ -148,7 +148,7 @@ local COUNTED = {
+ 	-- counted Minesweeper
+ 	-- counted Knockout
+ 	-- counted AirHockey
+-	-- counted ReactionDuel
++	ReactionDuel = true,
+ 	-- counted Mancala
+ 	-- counted BlockTower
+ 	TicTacToe = true,

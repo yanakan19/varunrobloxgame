@@ -1,0 +1,2464 @@
+diff --git a/src/client/Core/App.luau b/src/client/Core/App.luau
+index f044d49..c05f059 100644
+--- a/src/client/Core/App.luau
++++ b/src/client/Core/App.luau
+@@ -15,6 +15,7 @@ local AllGames = require(Screens.AllGames)
+ local Banner = require(Screens.Banner)
+ local Boot = require(Screens.Boot)
+ local Common = require(Screens.Common)
++local FinishedBoard = require(Screens.FinishedBoard)
+ local GamePage = require(Screens.GamePage)
+ local JoinCode = require(Screens.JoinCode)
+ local Lobby = require(Screens.Lobby)
+@@ -275,6 +276,7 @@ end
+ -- Matches -------------------------------------------------------------------
+ 
+ function app.closeMatch()
++	FinishedBoard.close()
+ 	if shown and shown.strip then
+ 		hideInvite() -- it lives on the match screen
+ 	end
+@@ -366,6 +368,7 @@ function app.roomCode(): string?
+ end
+ 
+ local function closeRoom()
++	FinishedBoard.close()
+ 	local open = room
+ 	room = nil
+ 	if open then
+@@ -440,8 +443,12 @@ function app.onRoom(value: Types.Room?)
+ 			task.delay(wait, function()
+ 				local now: Types.Room? = Store.get("room")
+ 				if match == current and now and now.lobby and now.lobby.stage ~= "game" then
++					local board = current.keep()
+ 					app.closeMatch()
+ 					showRoom(now)
++					if lobby then
++						lobby.ended(board)
++					end
+ 				end
+ 			end)
+ 		end
+diff --git a/src/client/Core/Listing.luau b/src/client/Core/Listing.luau
+index a5e29e0..1ccaac2 100644
+--- a/src/client/Core/Listing.luau
++++ b/src/client/Core/Listing.luau
+@@ -6,6 +6,40 @@ local Types = require(game:GetService("ReplicatedStorage").Shared.Types)
+ 
+ local Listing = {}
+ 
++-- The ways to play a list can be narrowed to. What is chosen is in the Store
++-- under "way", so the home page and All Games agree.
++Listing.WAYS = { "all", "practice", "cpu", "others" }
++Listing.WAY_NAMES = { "All", "Practice", "Against CPU", "Against Others" }
++
++function Listing.way(): string
++	return Store.get("way") or "all"
++end
++
++function Listing.setWay(way: string)
++	Store.set("way", way)
++end
++
++-- Whether a game, in any of its ways of playing, can be played like this now.
++-- A game that is not built yet only shows among all of them.
++function Listing.supports(gameId: string, way: string): boolean
++	if way == "all" then
++		return true
++	elseif not Games.has(gameId) then
++		return false
++	end
++	for _, id in Games.family(gameId) do
++		-- Every game that is built can be played against someone.
++		if way == "others" then
++			return true
++		elseif way == "practice" and Games.solo(id) then
++			return true
++		elseif way == "cpu" and Games.hasCpu(id) then
++			return true
++		end
++	end
++	return false
++end
++
+ -- Latest release first. A game not named here is newer than all of them.
+ local RELEASED = {
+ 	"FiveInARow",
+diff --git a/src/client/Games/TwentyOneView.luau b/src/client/Games/TwentyOneView.luau
+index e120082..56e8b78 100644
+--- a/src/client/Games/TwentyOneView.luau
++++ b/src/client/Games/TwentyOneView.luau
+@@ -474,7 +474,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
+ 		local width = if wide
+ 			then math.min(size.X - 2 * (SIDE_BUTTONS + 24), size.Y - 6, 560)
+ 			else math.min(size.X - 6, 440)
+-		local room = if wide then size.Y - 6 else size.Y - BUTTON - 12 - Theme.Edge
++		local room = if wide then size.Y - 6 else size.Y - BUTTON - 12 - 4
+ 		local pad = if tight then 6 elseif short then 8 else 16
+ 		local gap = if tight then 2 elseif short then 4 else 12
+ 		local mid = if tight then 36 elseif short then 40 else 64
+diff --git a/src/client/Screens/AllGames.luau b/src/client/Screens/AllGames.luau
+index 854e3b6..a0ebfa6 100644
+--- a/src/client/Screens/AllGames.luau
++++ b/src/client/Screens/AllGames.luau
+@@ -71,6 +71,12 @@ function AllGames.open(app: any, group: string?, sort: string?)
+ 			pills:clean()
+ 			local sorts = pills:add(Kit.group({ Size = UDim2.new(1, 0, 0, 44), Parent = tools }))
+ 			local groups = pills:add(Kit.group({ Size = UDim2.new(1, 0, 0, 44), Parent = tools }))
++			local ways =
++				pills:add(Kit.group({ Name = "Ways", Size = UDim2.new(1, 0, 0, 40), Parent = tools }))
++			Common.filter(ways, Listing.WAY_NAMES, table.find(Listing.WAYS, Listing.way()), function(i)
++				Listing.setWay(Listing.WAYS[i])
++				refresh()
++			end)
+ 			Common.pills(sorts, SORT_NAMES, table.find(SORTS, chosenSort), function(i)
+ 				chosenSort = SORTS[i]
+ 				refresh()
+@@ -102,11 +108,16 @@ function AllGames.open(app: any, group: string?, sort: string?)
+ 						Parent = tools,
+ 					}))
+ 				end
+-				tools.Size = UDim2.new(1, 0, 0, if narrow then 100 else 44)
++				local under = if narrow then 112 else 56
++				ways.Size = UDim2.fromOffset(420, 40)
++				ways.AnchorPoint = Vector2.new(1, 0)
++				ways.Position = UDim2.new(1, -Theme.Outline, 0, under)
++				tools.Size = UDim2.new(1, 0, 0, under + 40 + Theme.Outline)
+ 			else
+ 				field.Size = UDim2.new(1, -Theme.Outline * 2, 0, 44)
+ 				sorts.Position, groups.Position = UDim2.fromOffset(0, 56), UDim2.fromOffset(0, 112)
+-				tools.Size = UDim2.new(1, 0, 0, 156)
++				ways.Position, ways.Size = UDim2.fromOffset(3, 168), UDim2.new(1, -6, 0, 40)
++				tools.Size = UDim2.new(1, 0, 0, 212)
+ 			end
+ 			field.Position = UDim2.fromOffset(Theme.Outline, 0)
+ 		end
+@@ -149,6 +160,7 @@ function AllGames.open(app: any, group: string?, sort: string?)
+ 				local card = cards[info.id]
+ 				if card then
+ 					local fits = (chosenGroup == "all" or info.category == chosenGroup)
++						and Listing.supports(info.id, Listing.way())
+ 						and (query == "" or string.find(string.lower(info.name), query, 1, true) ~= nil)
+ 					card.LayoutOrder = i
+ 					card.Visible = fits
+diff --git a/src/client/Screens/Common.luau b/src/client/Screens/Common.luau
+index 11bf6bb..980057b 100644
+--- a/src/client/Screens/Common.luau
++++ b/src/client/Screens/Common.luau
+@@ -139,7 +139,7 @@ function Common.header(parent: Instance, title: string, onBack: () -> (), order:
+ 	return row
+ end
+ 
+--- A raised surface with the outline and bottom edge.
++-- A surface with the outline.
+ function Common.card(props: Kit.Props?, children: { Instance }?): Frame
+ 	local all: Kit.Props = {
+ 		Size = UDim2.new(1, 0, 0, 0),
+@@ -151,7 +151,7 @@ function Common.card(props: Kit.Props?, children: { Instance }?): Frame
+ 		all[key] = value
+ 	end
+ 	local card = Kit.new("Frame", all, children)
+-	Kit.raise(card)
++	Kit.outline(card)
+ 	return card
+ end
+ 
+@@ -209,10 +209,16 @@ local function choices(
+ 	onPick: (number) -> (),
+ 	order: number?,
+ 	chosen: Theme.Token,
+-	onChosen: Theme.Token
++	onChosen: Theme.Token,
++	small: boolean? -- lower, smaller words, each as wide as its words need
+ ): (number) -> ()
++	local weights, total = {}, 0
++	for i, label in labels do
++		weights[i] = if small then #label + 3 else 1
++		total += weights[i]
++	end
+ 	local row = Kit.new("Frame", {
+-		Size = UDim2.new(1, 0, 0, 52),
++		Size = UDim2.new(1, 0, 0, if small then 40 else 52),
+ 		Corner = Theme.Corner.button,
+ 		LayoutOrder = order or 0,
+ 		Theme = { BackgroundColor3 = "well" },
+@@ -226,14 +232,16 @@ local function choices(
+ 			Theme.bind(button, { TextColor3 = if i == index then onChosen else "text" })
+ 		end
+ 	end
++	local before = 0
+ 	for i, label in labels do
+ 		local button = Kit.new("TextButton", {
+-			Name = label,
++			-- Named apart: "Practice" is also a button in a game's popup.
++			Name = if small then "Way" .. label else label,
+ 			Text = label,
+-			TextSize = Theme.Size.Body,
++			TextSize = if small then Theme.Size.Tag else Theme.Size.Body,
+ 			FontFace = Theme.Title,
+-			Position = UDim2.new((i - 1) / #labels, 0, 0, 0),
+-			Size = UDim2.fromScale(1 / #labels, 1),
++			Position = UDim2.new(before / total, 0, 0, 0),
++			Size = UDim2.fromScale(weights[i] / total, 1),
+ 			Corner = 12,
+ 			Theme = { BackgroundColor3 = chosen },
+ 			Parent = row,
+@@ -243,6 +251,7 @@ local function choices(
+ 			onPick(i)
+ 		end)
+ 		buttons[i] = button
++		before += weights[i]
+ 	end
+ 	show(selected or 0)
+ 	return show
+@@ -259,6 +268,17 @@ function Common.segmented(
+ 	return choices(parent, labels, selected, onPick, order, "brand", "onBrand")
+ end
+ 
++-- A small one, for narrowing a list: the way to play.
++function Common.filter(
++	parent: Instance,
++	labels: { string },
++	selected: number?,
++	onPick: (number) -> (),
++	order: number?
++): (number) -> ()
++	return choices(parent, labels, selected, onPick, order, "brand", "onBrand", true)
++end
++
+ -- The same shape for switching between views of one screen.
+ function Common.tabs(
+ 	parent: Instance,
+@@ -284,7 +304,11 @@ function Common.switch(
+ 		LayoutOrder = order,
+ 		Parent = parent,
+ 	})
+-	Kit.text(label, Theme.Size.Body, { Size = UDim2.new(1, -64, 1, 0), Parent = row })
++	Kit.text(label, Theme.Size.Body, {
++		Size = UDim2.new(1, -64, 1, 0),
++		TextWrapped = true,
++		Parent = row,
++	})
+ 	local track = Kit.new("Frame", {
+ 		AnchorPoint = Vector2.new(1, 0.5),
+ 		Position = UDim2.new(1, -Theme.Outline, 0.5, 0),
+@@ -301,8 +325,33 @@ function Common.switch(
+ 		Theme = { BackgroundColor3 = "onBrand" },
+ 		Parent = track,
+ 	})
++	local function bar(
++		parent_: Instance,
++		x: number,
++		y: number,
++		long: number,
++		turn: number,
++		token: Theme.Token
++	)
++		Kit.new("Frame", {
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			Position = UDim2.fromOffset(x, y),
++			Size = UDim2.fromOffset(long, 3),
++			Rotation = turn,
++			Corner = 1,
++			Theme = { BackgroundColor3 = token },
++			Parent = parent_,
++		})
++	end
++	local tick = Kit.group({ Name = "Tick", Visible = value, Parent = knob })
++	bar(tick, 8, 14, 8, 45, "yes")
++	bar(tick, 14, 12, 13, -50, "yes")
++	local cross = Kit.group({ Name = "Cross", Visible = not value, Parent = knob })
++	bar(cross, 12, 12, 13, 45, "close")
++	bar(cross, 12, 12, 13, -45, "close")
+ 	Common.tappable(row, function()
+ 		value = not value
++		tick.Visible, cross.Visible = value, not value
+ 		Theme.glide(track, { BackgroundColor3 = if value then "brand" else "line" })
+ 		Motion.to(knob, 0.18, { Position = UDim2.fromOffset(if value then 25 else 3, 3) })
+ 		onChange(value)
+@@ -531,7 +580,8 @@ function Common.pills(
+ 		local button = Kit.new("TextButton", {
+ 			Name = label,
+ 			Text = label,
+-			TextSize = Theme.Size.Body,
++			-- A long word sharing a narrow row is set a size down.
++			TextSize = if not compact and #label >= 10 then Theme.Size.Label else Theme.Size.Body,
+ 			FontFace = Theme.Title,
+ 			Corner = Theme.Corner.button,
+ 			Theme = { BackgroundColor3 = "card", TextColor3 = "text" },
+@@ -587,6 +637,35 @@ function Common.centreColumn(column: Frame, scroll: ScrollingFrame, maid: any)
+ 	place()
+ end
+ 
++-- The red circle with a white cross that puts an end screen away.
++function Common.redClose(onClose: () -> (), props: Kit.Props?): TextButton
++	local all: Kit.Props = {
++		Name = "CloseResult",
++		Size = UDim2.fromOffset(40, 40),
++		Corner = 1,
++		Theme = { BackgroundColor3 = "close" },
++	}
++	for key, value in props or {} do
++		all[key] = value
++	end
++	local button = Kit.new("TextButton", all)
++	Kit.outline(button).Thickness = 2
++	for _, turn in { -45, 45 } do
++		Kit.new("Frame", {
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			Position = UDim2.fromScale(0.5, 0.5),
++			Size = UDim2.fromOffset(18, 4),
++			Rotation = turn,
++			Corner = 1,
++			ZIndex = button.ZIndex,
++			Theme = { BackgroundColor3 = "onClose" },
++			Parent = button,
++		})
++	end
++	Common.tappable(button, onClose)
++	return button
++end
++
+ -- A popup with a title and a close button, over everything else. `build` fills it;
+ -- its rows start at LayoutOrder 1.
+ function Common.popup(
+diff --git a/src/client/Screens/FinishedBoard.luau b/src/client/Screens/FinishedBoard.luau
+new file mode 100644
+index 0000000..d2ea818
+--- /dev/null
++++ b/src/client/Screens/FinishedBoard.luau
+@@ -0,0 +1,79 @@
++--!strict
++-- The last board of a lobby game, to look at after its results are put away.
++-- (Elsewhere the finished board is still on screen under the result popup.)
++local Common = require(script.Parent.Common)
++local Games = require(script.Parent.Parent.Core.Games)
++local Layout = require(script.Parent.Parent.Core.Layout)
++local Router = require(script.Parent.Parent.Core.Router)
++local Kit = require(script.Parent.Parent.Ui.Kit)
++local Theme = require(script.Parent.Parent.Ui.Theme)
++
++local FinishedBoard = {}
++
++-- What the game screen knew when it closed.
++export type Kept = {
++	gameId: string,
++	seat: number,
++	state: any,
++	at: number, -- the game's clock then
++	styles: any,
++	colourBlind: boolean,
++	opponent: string,
++}
++
++local NAME = "FinishedBoard"
++
++function FinishedBoard.close()
++	local open = Router.find(NAME)
++	if open then
++		open.close()
++	end
++end
++
++-- `leave` asks about leaving the lobby; the button under the board goes back.
++function FinishedBoard.open(kept: Kept, leave: () -> ())
++	Router.push(NAME, "none", function(screen)
++		local page = screen.frame
++		local head =
++			Kit.group({ Size = UDim2.new(1, -32, 0, 48), Position = UDim2.fromOffset(16, 8), Parent = page })
++		Common.backButton(leave, { Name = "Leave", Position = UDim2.fromOffset(3, 2), Parent = head })
++		Kit.text(Games.title(kept.gameId), Theme.Size.Heading, {
++			Position = UDim2.fromOffset(56, 0),
++			Size = UDim2.new(1, -112, 1, 0),
++			TextXAlignment = Enum.TextXAlignment.Center,
++			Parent = head,
++		})
++		local area = Kit.group({ Name = "GameArea", Position = UDim2.fromOffset(8, 64), Parent = page })
++		screen.maid:add(Layout.watch(function()
++			area.Size = UDim2.new(1, -16, 1, -128)
++		end))
++		local results = Common.button("See result", "plain", screen.close, {
++			Name = "SeeResult",
++			AnchorPoint = Vector2.new(0.5, 1),
++			Position = UDim2.new(0.5, 0, 1, -12),
++			Size = UDim2.fromOffset(112, 36),
++			TextSize = Theme.Size.Label,
++			Parent = page,
++		})
++		Theme.bind(results, { TextColor3 = "quiet" })
++		local view = Games.view(kept.gameId).mount({
++			parent = area,
++			seat = kept.seat,
++			state = kept.state,
++			act = function() end,
++			now = function()
++				return kept.at
++			end,
++			colourBlind = kept.colourBlind,
++			styles = kept.styles,
++			cpu = false,
++			opponent = kept.opponent,
++		} :: any)
++		view.setTurn(false)
++		screen.maid:add(function()
++			view.destroy()
++		end)
++	end)
++end
++
++return FinishedBoard
+diff --git a/src/client/Screens/GameCard.luau b/src/client/Screens/GameCard.luau
+index eab4e69..0f262c4 100644
+--- a/src/client/Screens/GameCard.luau
++++ b/src/client/Screens/GameCard.luau
+@@ -12,7 +12,12 @@ local Types = require(game:GetService("ReplicatedStorage").Shared.Types)
+ local GameCard = {}
+ 
+ -- What a card needs besides its width and its picture.
+-local TEXT = 87
++local TEXT = 98 -- the name, then up to two lines under it
++
++-- A long name is set smaller, so it is never cut short on a narrow card.
++local function nameSize(name: string): number
++	return if #name >= 19 then Theme.Size.Tag elseif #name >= 15 then Theme.Size.Label else Theme.Size.Body
++end
+ 
+ function GameCard.height(icon: number): number
+ 	return icon + TEXT
+@@ -90,21 +95,24 @@ function GameCard.new(
+ 		Parent = parent,
+ 	})
+ 	Kit.outline(card)
+-	Kit.sink(card, Kit.lip(card))
+ 	Icons.draw(info.id, icon, {
+ 		AnchorPoint = Vector2.new(0.5, 0),
+ 		Position = UDim2.new(0.5, 0, 0, Theme.Gap.l),
+ 		Parent = card,
+ 	})
+-	local function line(text: string, size: number, y: number, props: Kit.Props)
+-		props.Position = UDim2.fromOffset(Theme.Gap.s, y)
+-		props.Size = UDim2.new(1, -Theme.Gap.l, 0, math.ceil(size * 1.3))
++	local function line(text: string, size: number, y: number, props: Kit.Props, rows: number?)
++		props.Position = UDim2.fromOffset(Theme.Gap.xs, y)
++		props.Size = UDim2.new(1, -Theme.Gap.s, 0, math.ceil(size * 1.3) * (rows or 1))
+ 		props.TextXAlignment = Enum.TextXAlignment.Center
+ 		props.Parent = card
+ 		Kit.text(text, size, props)
+ 	end
+-	line(info.name, Theme.Size.Body, icon + 28, { FontFace = Theme.Title })
+-	line(info.blurb, Theme.Size.Label, icon + 53, { Theme = { TextColor3 = "quiet" } })
++	line(info.name, nameSize(info.name), icon + 28, { FontFace = Theme.Title })
++	line(info.blurb, Theme.Size.Label, icon + 52, {
++		Theme = { TextColor3 = "quiet" },
++		TextWrapped = true,
++		TextYAlignment = Enum.TextYAlignment.Top,
++	}, 2)
+ 	GameCard.star(app, info.id, maid, {
+ 		AnchorPoint = Vector2.new(1, 0),
+ 		Position = UDim2.fromScale(1, 0),
+@@ -138,7 +146,7 @@ function GameCard.soon(info: Types.GameInfo, width: number, icon: number, parent
+ 		})
+ 	end
+ 	line("Mark", "?", Theme.Size.Display, Theme.Gap.l + icon // 2 - 26, 0.6)
+-	line("Game", info.name, Theme.Size.Body, icon + 28, 0.35)
++	line("Game", info.name, nameSize(info.name), icon + 28, 0.35)
+ 	line("Soon", "Coming soon", Theme.Size.Label, icon + 53, 0.2)
+ 	return card
+ end
+diff --git a/src/client/Screens/GamePage.luau b/src/client/Screens/GamePage.luau
+index 9d2d8b9..e73fd6a 100644
+--- a/src/client/Screens/GamePage.luau
++++ b/src/client/Screens/GamePage.luau
+@@ -6,12 +6,14 @@ local Icons = require(script.Parent.Icons)
+ local Sheets = require(script.Parent.Sheets)
+ local Bests = require(script.Parent.Parent.Core.Bests)
+ local Games = require(script.Parent.Parent.Core.Games)
++local Layout = require(script.Parent.Parent.Core.Layout)
+ local Router = require(script.Parent.Parent.Core.Router)
+ local Store = require(script.Parent.Parent.Core.Store)
+ local Kit = require(script.Parent.Parent.Ui.Kit)
+ local Maid = require(script.Parent.Parent.Ui.Maid)
+ local Theme = require(script.Parent.Parent.Ui.Theme)
+ local Settings = require(game:GetService("ReplicatedStorage").Shared.Settings)
++local Xp = require(game:GetService("ReplicatedStorage").Shared.Xp)
+ 
+ local LEVELS = { "Easy", "Medium", "Hard" }
+ -- What a game's length is counted in, where it is not "Games".
+@@ -47,6 +49,9 @@ local NAMED: { [string]: { [number]: string } } = {
+ 
+ local GamePage = {}
+ 
++-- The CPU level last chosen for each game.
++local chosenLevels: { [string]: number } = {}
++
+ -- The length last chosen for each game.
+ local chosenRounds: { [string]: number } = {}
+ 
+@@ -168,8 +173,11 @@ function GamePage.open(app: any, gameId: string)
+ 	end
+ 	local chosen = Sheets.variant(gameId)
+ 	Router.sheet("Game", function(content, sheet)
+-		local top = Kit.group({ Size = UDim2.new(1, 0, 0, 96), LayoutOrder = 1, Parent = content })
+-		Icons.draw(base, 96, {
++		-- A short phone gets a small picture and tight rows, so Play is in reach.
++		local short = Layout.size().Y < 700
++		local picture = if short then 56 else 96
++		local top = Kit.group({ Size = UDim2.new(1, 0, 0, picture), LayoutOrder = 1, Parent = content })
++		Icons.draw(base, picture, {
+ 			AnchorPoint = Vector2.new(0.5, 0),
+ 			Position = UDim2.fromScale(0.5, 0),
+ 			Parent = top,
+@@ -200,12 +208,18 @@ function GamePage.open(app: any, gameId: string)
+ 		Common.centered(info.name, 28, nil, { LayoutOrder = 2, Parent = content })
+ 		Common.centered(info.blurb, 14, "quiet", { LayoutOrder = 3, Parent = content })
+ 
+-		local body = Kit.group({
+-			Size = UDim2.new(1, 0, 0, 0),
+-			AutomaticSize = Enum.AutomaticSize.Y,
+-			LayoutOrder = 5,
+-			Parent = content,
+-		}, { Kit.stack("y", 16, Enum.HorizontalAlignment.Center), Kit.pad(Theme.Gap.xs) })
++		local body = Kit.group(
++			{
++				Size = UDim2.new(1, 0, 0, 0),
++				AutomaticSize = Enum.AutomaticSize.Y,
++				LayoutOrder = 5,
++				Parent = content,
++			},
++			{
++				Kit.stack("y", if short then 8 else 16, Enum.HorizontalAlignment.Center),
++				Kit.pad(Theme.Gap.xs),
++			}
++		)
+ 		local drawn = sheet.maid:add(Maid.new())
+ 
+ 		-- Everything below follows the chosen way of playing.
+@@ -235,18 +249,26 @@ function GamePage.open(app: any, gameId: string)
+ 				app.play("friend", id)
+ 			end
+ 			sheet.primary = friend
++			add(
++				Common.centered(
++					Xp.peopleLine(),
++					12,
++					"good",
++					{ Name = "PeopleXp", LayoutOrder = 4, Parent = body }
++				)
++			)
+ 			add(
+ 				Common.button(
+ 					"Play a Friend",
+ 					"brand",
+ 					friend,
+-					{ Name = "Play a friend", LayoutOrder = 4, Parent = body }
++					{ Name = "Play a friend", LayoutOrder = 5, Parent = body }
+ 				)
+ 			)
+ 
+ 			local find = add(Common.button("", "main", function()
+ 				app.play("find", id)
+-			end, { Name = "FindOpponent", LayoutOrder = 5, Parent = body }))
++			end, { Name = "FindOpponent", LayoutOrder = 6, Parent = body }))
+ 			local label = Kit.text("Find an Opponent", 20, {
+ 				Size = UDim2.fromScale(1, 1),
+ 				TextXAlignment = Enum.TextXAlignment.Center,
+@@ -270,27 +292,42 @@ function GamePage.open(app: any, gameId: string)
+ 				label.Size = UDim2.new(1, 0, 1, if text == "" then 0 else -16)
+ 			end))
+ 
++			if Games.solo(id) or Games.hasCpu(id) then
++				add(
++					Common.centered(
++						Xp.soloLine(),
++						12,
++						"quiet",
++						{ Name = "SoloXp", LayoutOrder = 7, Parent = body }
++					)
++				)
++			end
++
+ 			if Games.solo(id) then
+ 				add(Common.button("Practise", "plain", function()
+ 					app.play("practice", id)
+-				end, { Name = "Practice", LayoutOrder = 6, Parent = body }))
++				end, { Name = "Practice", LayoutOrder = 8, Parent = body }))
+ 			elseif Games.hasCpu(id) then
+ 				if id == "TwentyOne" then
+ 					-- One CPU, with a printed rule: there is no level to choose.
+ 					add(Common.button("Play the CPU", "plain", function()
+ 						app.play("cpu", id, "medium")
+-					end, { Name = "Medium", LayoutOrder = 6, Parent = body }))
++					end, { Name = "Medium", LayoutOrder = 8, Parent = body }))
+ 				else
+ 					local box =
+-						add(Kit.group({ Size = UDim2.new(1, 0, 0, 70), LayoutOrder = 6, Parent = body }))
++						add(Kit.group({ Size = UDim2.new(1, 0, 0, 132), LayoutOrder = 8, Parent = body }))
+ 					Kit.text("Practise against the CPU", 14, {
+ 						Size = UDim2.new(1, 0, 0, 18),
+ 						Theme = { TextColor3 = "quiet" },
+ 						Parent = box,
+ 					})
+-					Common.pills(box, LEVELS, 2, function(i)
+-						app.play("cpu", id, string.lower(LEVELS[i]))
++					-- Choosing a level only selects it; Play starts.
++					Common.pills(box, LEVELS, chosenLevels[id] or 2, function(i)
++						chosenLevels[id] = i
+ 					end, { Position = UDim2.fromOffset(0, 26) })
++					Common.button("Play  ›", "brand", function()
++						app.play("cpu", id, string.lower(LEVELS[chosenLevels[id] or 2]))
++					end, { Name = "PlayCpu", Position = UDim2.fromOffset(0, 80), Parent = box })
+ 				end
+ 			end
+ 		end
+diff --git a/src/client/Screens/HowTo.luau b/src/client/Screens/HowTo.luau
+index 4c0ce37..68d9800 100644
+--- a/src/client/Screens/HowTo.luau
++++ b/src/client/Screens/HowTo.luau
+@@ -171,7 +171,7 @@ end
+ -- they now have. Returns the popup when it opened.
+ function HowTo.first(gameId: string): Router.Screen?
+ 	local settings: any = Store.get("settings")
+-	if not settings or (settings.howToSeen and settings.howToSeen[gameId]) then
++	if not settings or settings.howTo == false or (settings.howToSeen and settings.howToSeen[gameId]) then
+ 		return nil
+ 	end
+ 	local updated = table.clone(settings)
+diff --git a/src/client/Screens/Leaderboard.luau b/src/client/Screens/Leaderboard.luau
+index c25fa73..245ac8f 100644
+--- a/src/client/Screens/Leaderboard.luau
++++ b/src/client/Screens/Leaderboard.luau
+@@ -141,7 +141,7 @@ local function pickGame(chosen: (string) -> ())
+ 				Parent = content,
+ 			})
+ 		end
+-		add(1, "all", "All games")
++		add(1, "all", "All Games")
+ 		for i, game in Games.available() do
+ 			add(i + 1, game.id, Games.title(game.id))
+ 		end
+@@ -280,7 +280,7 @@ function Screen.build(parent: Frame, app: any, maid: Maid.Maid, oneRow: boolean)
+ 		load()
+ 	end)
+ 	local function title(): string
+-		return if board == "all" then "All games" else Games.title(board)
++		return if board == "all" then "All Games" else Games.title(board)
+ 	end
+ 	local choose: TextButton
+ 	local boardPosition, boardSize = place(2, 0.75, 0.25)
+diff --git a/src/client/Screens/Levels.luau b/src/client/Screens/Levels.luau
+index 03ac571..d905231 100644
+--- a/src/client/Screens/Levels.luau
++++ b/src/client/Screens/Levels.luau
+@@ -98,12 +98,33 @@ function Levels.open(xp: number, from: GuiObject?)
+ 	local total = math.max(TOP, level + 10)
+ 	local still = Motion.reduced()
+ 	Common.popup("Levels", "Levels", function(content)
+-		local height = math.clamp(Layout.size().Y - 300, 160, 440)
++		local height = math.clamp(Layout.size().Y - 400, 120, 440)
++		-- How XP is earned, with the amounts the server pays.
++		local earn = Kit.group({
++			Name = "Earning",
++			Size = UDim2.new(1, 0, 0, 0),
++			AutomaticSize = Enum.AutomaticSize.Y,
++			LayoutOrder = 1,
++			Parent = content,
++		}, { Kit.stack("y", Theme.Gap.xs) })
++		for i, words in
++			{
++				`Real players: {Xp.FINISH} XP a game, {Xp.FINISH + Xp.WIN} for a win, +{Xp.FIRST_OF_DAY} for the day's first`,
++				`Half after {Xp.SAME_OPPONENT_FULL} games a day with the same person`,
++				Xp.soloLine(),
++				`Nothing for leaving, or a game under {Xp.MIN_MATCH_SECONDS} seconds`,
++			}
++		do
++			Common.centered(words, Theme.Size.Tag, if i == 1 then "good" else "quiet", {
++				LayoutOrder = i,
++				Parent = earn,
++			})
++		end
+ 		-- One group, so it can fade in instead of moving.
+ 		local group = Kit.new("CanvasGroup", {
+ 			Size = UDim2.new(1, 0, 0, height + 94),
+ 			BackgroundTransparency = 1,
+-			LayoutOrder = 1,
++			LayoutOrder = 2,
+ 			Parent = content,
+ 		})
+ 		Common.centered("XP shown is what it takes to reach the next level", Theme.Size.Label, "quiet", {
+diff --git a/src/client/Screens/Lobby.luau b/src/client/Screens/Lobby.luau
+index 07dcc39..ba0caf1 100644
+--- a/src/client/Screens/Lobby.luau
++++ b/src/client/Screens/Lobby.luau
+@@ -4,6 +4,7 @@
+ local Players = game:GetService("Players")
+ 
+ local Common = require(script.Parent.Common)
++local FinishedBoard = require(script.Parent.FinishedBoard)
+ local GamePage = require(script.Parent.GamePage)
+ local Icons = require(script.Parent.Icons)
+ local QuickMatch = require(script.Parent.QuickMatch)
+@@ -30,6 +31,7 @@ export type LobbyScreen = {
+ 	screen: Router.Screen,
+ 	update: (Types.Room) -> (),
+ 	react: (userId: number, emoji: number) -> (),
++	ended: (board: FinishedBoard.Kept) -> (), -- a game of the lobby just finished
+ }
+ 
+ local function count(n: number): string
+@@ -198,6 +200,7 @@ end
+ function Lobby.open(app: any, first: Types.Room): LobbyScreen
+ 	local myId = Players.LocalPlayer.UserId
+ 	local room = first
++	local kept: FinishedBoard.Kept? = nil -- the last game's board
+ 	local render: () -> ()
+ 	local pop: (userId: number, emoji: number) -> () = function() end
+ 
+@@ -207,7 +210,18 @@ function Lobby.open(app: any, first: Types.Room): LobbyScreen
+ 		end
+ 		local column, scroll = Common.page(screen.frame, 592, 12, 8)
+ 		local limit = column:FindFirstChildOfClass("UISizeConstraint") :: UISizeConstraint
+-		Common.titleBar(column, "Lobby", screen.back :: any, 1)
++		local title = Common.titleBar(column, "Lobby", screen.back :: any, 1)
++		-- Over a game's results: puts them away to show the finished board.
++		local away = Common.redClose(function()
++			if kept then
++				FinishedBoard.open(kept, screen.back :: any)
++			end
++		end, {
++			AnchorPoint = Vector2.new(1, 0),
++			Position = UDim2.new(1, -3, 0, 4),
++			Visible = false,
++			Parent = title,
++		})
+ 		local body = Kit.group({
+ 			Name = "Body",
+ 			Size = UDim2.new(1, 0, 0, 0),
+@@ -776,6 +790,12 @@ function Lobby.open(app: any, first: Types.Room): LobbyScreen
+ 			end
+ 			drawn:clean()
+ 			table.clear(cards)
++			local results = lobby.stage == "between" or lobby.stage == "final"
++			away.Visible = results and kept ~= nil
++			if not results then
++				kept = nil
++				FinishedBoard.close()
++			end
+ 			local wide = Layout.wide() and (lobby.stage == "setup" or lobby.stage == "final")
+ 			limit.MaxSize = Vector2.new(if wide then 1104 else 592, math.huge)
+ 			if lobby.stage ~= shownStage then
+@@ -824,6 +844,12 @@ function Lobby.open(app: any, first: Types.Room): LobbyScreen
+ 		react = function(userId: number, emoji: number)
+ 			pop(userId, emoji)
+ 		end,
++		ended = function(board: FinishedBoard.Kept)
++			kept = board
++			if screen.alive then
++				render()
++			end
++		end,
+ 	}
+ end
+ 
+diff --git a/src/client/Screens/Match.luau b/src/client/Screens/Match.luau
+index 1fde0bf..1eb3289 100644
+--- a/src/client/Screens/Match.luau
++++ b/src/client/Screens/Match.luau
+@@ -5,6 +5,7 @@ local RunService = game:GetService("RunService")
+ 
+ local Common = require(script.Parent.Common)
+ local Confetti = require(script.Parent.Confetti)
++local FinishedBoard = require(script.Parent.FinishedBoard)
+ local HowTo = require(script.Parent.HowTo)
+ local MatchBars = require(script.Parent.MatchBars)
+ local MatchText = require(script.Parent.MatchText)
+@@ -53,6 +54,8 @@ export type Controller = {
+ 	invite: (Types.Invite, accept: () -> (), later: () -> ()) -> () -> (),
+ 	warmup: string?,
+ 	close: () -> (),
++	-- The board as it stands, to be looked at once this screen has gone.
++	keep: () -> FinishedBoard.Kept,
+ }
+ 
+ -- Where everything goes for a screen of this size.
+@@ -177,9 +180,11 @@ function Match.open(app: any, session: any, warmup: string?): Controller
+ 				or (if player.cpu then LEVELS[player.cpu] else "Level " .. player.level)
+ 		end
+ 		-- Practice has no opponent: the top bar says what there is to beat.
+-		local oppBar = if solo then nil else MatchBars.new(page, "Opponent", false, them.name, them.flairs)
++		local oppBar = if solo
++			then nil
++			else MatchBars.new(page, "Opponent", false, them.name, them.flairs, them.userId)
+ 		local topBar = if oppBar then oppBar else MatchBars.new(page, "TopBar", nil, "Practice")
+-		local myBar = MatchBars.new(page, "You", true, "You", me.flairs)
++		local myBar = MatchBars.new(page, "You", true, "You", me.flairs, me.userId)
+ 		myBar.sub.Text = sub(me)
+ 		if oppBar then
+ 			oppBar.sub.Text = sub(them)
+@@ -240,6 +245,7 @@ function Match.open(app: any, session: any, warmup: string?): Controller
+ 			ZIndex = 3,
+ 			Parent = page,
+ 		})
++		-- Small and quiet: the finished board is what is being looked at.
+ 		local resultButton = Common.button("See result", "soft", function()
+ 			if resultContext then
+ 				refreshResult = Result.show(resultContext)
+@@ -247,12 +253,13 @@ function Match.open(app: any, session: any, warmup: string?): Controller
+ 		end, {
+ 			Name = "SeeResult",
+ 			AnchorPoint = Vector2.new(0.5, 1),
+-			Size = UDim2.fromOffset(180, 44),
+-			TextSize = 16,
++			Size = UDim2.fromOffset(112, 36),
++			TextSize = 14,
+ 			Visible = false,
+ 			ZIndex = 3,
+ 			Parent = page,
+ 		})
++		Theme.bind(resultButton, { TextColor3 = "quiet" })
+ 
+ 		-- Which game of the lobby this is, the score in games, and asking to skip.
+ 		local lobbyBar: Frame? = nil
+@@ -509,7 +516,7 @@ function Match.open(app: any, session: any, warmup: string?): Controller
+ 				status.Position = UDim2.fromOffset(x, middle)
+ 				pill.Position = UDim2.fromOffset(x - spots.pill // 2, middle + 112)
+ 				resultButton.Position = UDim2.fromOffset(x - spots.pill // 2, middle + 112)
+-				resultButton.Size = UDim2.fromOffset(math.min(180, spots.pill), 44)
++				resultButton.Size = UDim2.fromOffset(112, 36)
+ 			else
+ 				local centre = Layout.size().X // 2
+ 				status.AnchorPoint = Vector2.new(0.5, 0)
+@@ -518,7 +525,7 @@ function Match.open(app: any, session: any, warmup: string?): Controller
+ 				status.Position = UDim2.fromOffset(centre, math.max(least, top - high - 14))
+ 				pill.Position = UDim2.fromOffset(centre, spots.bottom - 8)
+ 				resultButton.Position = UDim2.fromOffset(centre, spots.bottom - 2)
+-				resultButton.Size = UDim2.fromOffset(180, 44)
++				resultButton.Size = UDim2.fromOffset(112, 36)
+ 			end
+ 		end
+ 		-- Again once a view has laid itself out, and once it has stopped moving.
+@@ -1049,6 +1056,18 @@ function Match.open(app: any, session: any, warmup: string?): Controller
+ 			refreshResult = Result.show(resultContext)
+ 		end
+ 	end
++	function controller.keep(): FinishedBoard.Kept
++		local settings = Store.get("settings")
++		return {
++			gameId = session.gameId,
++			seat = seat,
++			state = session.state,
++			at = session.now(),
++			styles = styles,
++			colourBlind = settings ~= nil and settings.colourBlind == true,
++			opponent = if session.online then them.name else "CPU",
++		}
++	end
+ 	function controller.over(): boolean
+ 		return ending ~= nil
+ 	end
+diff --git a/src/client/Screens/MatchBars.luau b/src/client/Screens/MatchBars.luau
+index c5aae8b..2af0752 100644
+--- a/src/client/Screens/MatchBars.luau
++++ b/src/client/Screens/MatchBars.luau
+@@ -1,5 +1,7 @@
+ --!strict
+ -- A player's bar in a match: their mark, name, flairs, level, dots and score.
++local Players = game:GetService("Players")
++
+ local Common = require(script.Parent.Common)
+ local Kit = require(script.Parent.Parent.Ui.Kit)
+ local Theme = require(script.Parent.Parent.Ui.Theme)
+@@ -54,12 +56,54 @@ function MatchBars.mark(mine: boolean, size: number, parent: Instance): Frame
+ 	return mark
+ end
+ 
++-- Who is on a side: their picture, ringed in their colour, or the robot for the
++-- CPU (userId 0). The side's mark shows until the picture is there, or stays.
++function MatchBars.face(mine: boolean, userId: number?, size: number, parent: Instance): Frame
++	if userId == 0 and not mine then
++		local robot = Kit.robot(size, { Name = "PlayerMark", Parent = parent })
++		Kit.outline(robot).Thickness = 2
++		return robot
++	end
++	local mark = MatchBars.mark(mine, size, parent)
++	if not userId or userId <= 0 then
++		return mark
++	end
++	local ring = mark:FindFirstChildOfClass("UIStroke") :: UIStroke
++	ring.Thickness = 2.5
++	Theme.bind(ring, { Color = if mine then "you" else "opp" })
++	local picture = Kit.new("ImageLabel", {
++		Name = "Face",
++		Size = UDim2.fromScale(1, 1),
++		Corner = 1,
++		Visible = false,
++		ZIndex = 2,
++		Theme = { BackgroundColor3 = "well" },
++		BackgroundTransparency = 0,
++		Parent = mark,
++	})
++	task.spawn(function()
++		local ok, url = pcall(function()
++			return Players:GetUserThumbnailAsync(
++				userId,
++				Enum.ThumbnailType.HeadShot,
++				Enum.ThumbnailSize.Size48x48
++			)
++		end)
++		if ok and url ~= "" and picture.Parent then
++			picture.Image = url
++			picture.Visible = true
++		end
++	end)
++	return mark
++end
++
+ function MatchBars.new(
+ 	parent: Instance,
+ 	name: string,
+ 	mine: boolean?,
+ 	title: string,
+-	flairs: { string }?
++	flairs: { string }?,
++	userId: number? -- 0 for the CPU
+ ): Bar
+ 	local token: Theme.Token = if mine then "you" else "opp"
+ 	local frame = Kit.group({ Name = name, Parent = parent })
+@@ -71,11 +115,10 @@ function MatchBars.new(
+ 		Parent = frame,
+ 	})
+ 	local stroke = Kit.outline(card)
+-	Kit.lip(card)
+ 	-- With no side (practice), there is no mark and no score to colour.
+ 	local left = 12
+ 	if mine ~= nil then
+-		MatchBars.mark(mine, 32, card).Position = UDim2.new(0, 12, 0.5, -18)
++		MatchBars.face(mine, userId, 32, card).Position = UDim2.new(0, 12, 0.5, -18)
+ 		left = 56
+ 	end
+ 
+diff --git a/src/client/Screens/Personalise.luau b/src/client/Screens/Personalise.luau
+index a608a0b..d008126 100644
+--- a/src/client/Screens/Personalise.luau
++++ b/src/client/Screens/Personalise.luau
+@@ -144,7 +144,7 @@ local function build(app: any, screen: Router.Screen, column: Frame)
+ 			Parent = parent,
+ 		})
+ 		card.Name = "Preview"
+-		Kit.raise(card)
++		Kit.outline(card)
+ 		Kit.avatar(Players.LocalPlayer.UserId, 64, { Position = UDim2.fromOffset(16, 16), Parent = card })
+ 		Kit.text("How others see you", Theme.Size.Tag, {
+ 			Position = UDim2.fromOffset(96, 22),
+diff --git a/src/client/Screens/Play.luau b/src/client/Screens/Play.luau
+index 95a2fe9..daa3cb6 100644
+--- a/src/client/Screens/Play.luau
++++ b/src/client/Screens/Play.luau
+@@ -24,19 +24,29 @@ type Row = { key: string, title: string, frame: Frame, maid: Maid.Maid, drawn: s
+ 
+ local Play = {}
+ 
++local function fitting(list: { Types.GameInfo }): { Types.GameInfo }
++	local way, out = Listing.way(), {}
++	for _, info in list do
++		if Listing.supports(info.id, way) then
++			table.insert(out, info)
++		end
++	end
++	return out
++end
++
+ local function gamesFor(key: string): { Types.GameInfo }
+ 	if key == "favourites" then
+ 		local all = Listing.favouritesFirst()
+ 		local out = {}
+ 		for _, info in all do
+-			if GameCard.favourite(info.id) then
++			if GameCard.favourite(info.id) and Listing.supports(info.id, Listing.way()) then
+ 				table.insert(out, info)
+ 			end
+ 		end
+ 		return out
+ 	end
+ 	local out = {}
+-	for _, info in Listing.popular() do
++	for _, info in fitting(Listing.popular()) do
+ 		if key == "popular" then
+ 			if #out < POPULAR then
+ 				table.insert(out, info)
+@@ -46,7 +56,7 @@ local function gamesFor(key: string): { Types.GameInfo }
+ 		end
+ 	end
+ 	if key ~= "popular" then
+-		for _, info in Games.soon() do
++		for _, info in fitting(Games.soon()) do
+ 			if info.category == key then
+ 				table.insert(out, info)
+ 			end
+@@ -108,7 +118,7 @@ local function drawRow(app: any, row: Row)
+ 		return
+ 	end
+ 	local height = GameCard.height(icon)
+-	row.frame.Size = UDim2.new(1, 0, 0, 44 + height + Theme.Edge + Theme.Gap.xs)
++	row.frame.Size = UDim2.new(1, 0, 0, 44 + height + Theme.Gap.s)
+ 
+ 	local head = row.maid:add(Kit.group({ Size = UDim2.new(1, 0, 0, 44), Parent = row.frame }))
+ 	Kit.text(row.title, Theme.Size.Heading, { Size = UDim2.new(1, -96, 1, 0), Parent = head })
+@@ -131,13 +141,13 @@ local function drawRow(app: any, row: Row)
+ 		Parent = head,
+ 	})
+ 
+-	-- Room round the cards for their outline and bottom edge. On phones the strip
++	-- Room round the cards for their outline. On phones the strip
+ 	-- runs to the edge of the screen, so it is clear there is more.
+ 	local spill = if wide then Theme.Gap.xs else Theme.Gap.l
+ 	local strip: ScrollingFrame = row.maid:add(Kit.new("ScrollingFrame", {
+ 		Name = "Strip",
+ 		Position = UDim2.fromOffset(-Theme.Gap.xs, 44 - Theme.Gap.xs),
+-		Size = UDim2.new(1, Theme.Gap.xs + spill, 0, height + Theme.Edge + Theme.Gap.s),
++		Size = UDim2.new(1, Theme.Gap.xs + spill, 0, height + Theme.Gap.s + Theme.Gap.xs),
+ 		ScrollingDirection = Enum.ScrollingDirection.X,
+ 		AutomaticCanvasSize = Enum.AutomaticSize.X,
+ 		-- With a mouse the arrows move the row, so the wheel stays with the page.
+@@ -183,6 +193,13 @@ function Play.build(parent: Frame, app: any, maid: Maid.Maid)
+ 		Theme = { TextColor3 = "quiet" },
+ 		Parent = who,
+ 	})
++	Kit.text(Xp.peopleLine(), 12, {
++		Name = "PeopleXp",
++		Position = UDim2.fromOffset(0, 58),
++		Size = UDim2.new(1, 0, 0, 16),
++		Theme = { TextColor3 = "good" },
++		Parent = who,
++	})
+ 	maid:add(Store.watch("profile", function(profile)
+ 		named:clean()
+ 		local name = if profile then profile.name else Players.LocalPlayer.DisplayName
+@@ -207,6 +224,19 @@ function Play.build(parent: Frame, app: any, maid: Maid.Maid)
+ 		app.inviteFriend(nil)
+ 	end, { Name = "InviteFriends", Parent = head })
+ 
++	local ways = Kit.group({ Name = "Ways", Size = UDim2.new(1, 0, 0, 40), LayoutOrder = 2, Parent = column })
++	local room =
++		Kit.group({ Position = UDim2.fromOffset(3, 0), Size = UDim2.new(1, -6, 0, 40), Parent = ways })
++	Kit.new("UISizeConstraint", { MaxSize = Vector2.new(460, 40), Parent = room })
++	local showWay = Common.filter(
++		room,
++		Listing.WAY_NAMES,
++		table.find(Listing.WAYS, Listing.way()),
++		function(i)
++			Listing.setWay(Listing.WAYS[i])
++		end
++	)
++
+ 	local rows: { Row } = {}
+ 	for i, entry in
+ 		{
+@@ -217,7 +247,7 @@ function Play.build(parent: Frame, app: any, maid: Maid.Maid)
+ 			{ "arcade", "Arcade" },
+ 		}
+ 	do
+-		local frame = Kit.group({ Name = entry[2], LayoutOrder = i + 1, Parent = column })
++		local frame = Kit.group({ Name = entry[2], LayoutOrder = i + 2, Parent = column })
+ 		table.insert(
+ 			rows,
+ 			{ key = entry[1], title = entry[2], frame = frame, maid = maid:add(Maid.new()), drawn = "" }
+@@ -241,14 +271,14 @@ function Play.build(parent: Frame, app: any, maid: Maid.Maid)
+ 				button.Position = if under then UDim2.fromOffset(x, y) else UDim2.new(1, x - 808, 0, 0)
+ 				button.Size = UDim2.fromOffset(width, 52)
+ 			end
+-			head.Size = UDim2.new(1, 0, 0, y + 58)
+-			who.Size = UDim2.new(1, if under then 0 else -820, 0, 58)
++			head.Size = UDim2.new(1, 0, 0, y + if under then 58 else 74)
++			who.Size = UDim2.new(1, if under then 0 else -820, 0, 74)
+ 			at(quick, 0, 240)
+ 			at(party, 252, 176)
+ 			at(join, 440, 176)
+ 			at(invite, 628, 176)
+ 		else
+-			head.Size = UDim2.new(1, 0, 0, 58 + 16 + 52 * 3 + 16 * 2 + Theme.Edge)
++			head.Size = UDim2.new(1, 0, 0, 58 + 16 + 52 * 3 + 16 * 2 + Theme.Outline)
+ 			who.Size = UDim2.new(1, 0, 0, 58)
+ 			quick.Position, quick.Size = UDim2.fromOffset(0, 74), UDim2.new(1, 0, 0, 52)
+ 			party.Position, party.Size = UDim2.fromOffset(0, 142), UDim2.new(1, 0, 0, 52)
+@@ -261,6 +291,10 @@ function Play.build(parent: Frame, app: any, maid: Maid.Maid)
+ 	-- Only a changed list redraws a row, so a new profile costs little.
+ 	maid:add(Store.watch("profile", draw))
+ 	maid:add(Store.watch("popular", draw))
++	maid:add(Store.watch("way", function()
++		showWay(table.find(Listing.WAYS, Listing.way()) :: number)
++		draw()
++	end))
+ end
+ 
+ return Play
+diff --git a/src/client/Screens/Profile.luau b/src/client/Screens/Profile.luau
+index 56293bc..fb94ce2 100644
+--- a/src/client/Screens/Profile.luau
++++ b/src/client/Screens/Profile.luau
+@@ -1,6 +1,6 @@
+ --!strict
+ -- A player's level, matches against people and the CPU, how you compare, their
+--- latest matches, then each game and practice.
++-- latest matches, then each game.
+ local Players = game:GetService("Players")
+ 
+ local Common = require(script.Parent.Common)
+@@ -19,8 +19,7 @@ local Theme = require(script.Parent.Parent.Ui.Theme)
+ local Types = require(game:GetService("ReplicatedStorage").Shared.Types)
+ local Xp = require(game:GetService("ReplicatedStorage").Shared.Xp)
+ 
+-local PAGE = 10
+-local FIRST = 5 -- matches listed before "Show more"
++local FIRST = 5 -- matches listed before "Show all"
+ local TOP = 3 -- games listed before "Show all"
+ local SIDE = 1100 -- from this width the three parts sit side by side
+ 
+@@ -85,60 +84,37 @@ local function best(profile: Types.Profile, id: string): string?
+ 	return if out == "" then nil else out
+ end
+ 
+--- A card of games, the most played first: three, then the rest on request.
+-local function folded(
+-	parent: Instance,
+-	name: string,
+-	order: number,
+-	list: { string },
+-	played: (string) -> number,
+-	add: (panel: Frame, id: string, at: number) -> Frame,
+-	open: { [string]: boolean }
+-)
+-	table.sort(list, function(a, b)
+-		local x, y = played(a), played(b)
+-		if x ~= y then
+-			return x > y
++-- A popup of its own with the whole of a list; `add` puts row `at` in it.
++local function whole(name: string, title: string, count: number, add: (parent: Frame, at: number) -> ())
++	Common.popup(name, title, function(content)
++		for i = 1, count do
++			add(content, i)
+ 		end
+-		return Games.name(a) < Games.name(b)
+ 	end)
+-	local panel = Common.panel(parent, 16, order)
+-	panel.Name = name
+-	local rows: { Frame } = {}
+-	local more: TextButton
+-	local function paint()
+-		local all = open[name] == true
+-		local count = if all then #list else math.min(TOP, #list)
+-		for i = 1, math.max(count, #rows) do
+-			if i <= count and not rows[i] then
+-				rows[i] = add(panel, list[i], i)
+-			end
+-			rows[i].Visible = i <= count
+-		end
+-		if more then
+-			more.Text = if all then "Show less" else `Show all ({#list})`
+-		end
+-	end
+-	if #list > TOP then
+-		more = Common.button("", "plain", function()
+-			open[name] = not open[name]
+-			paint()
+-		end, { Name = name .. "More", LayoutOrder = 1000, Size = UDim2.new(1, 0, 0, 44), Parent = panel })
+-	end
+-	paint()
+ end
+ 
+-local function byGame(parent: Instance, profile: Types.Profile, order: number, open: { [string]: boolean })
++local function byGame(parent: Instance, profile: Types.Profile, order: number)
+ 	local stats = profile.stats
+ 	Common.section(parent, "Games", order)
+ 	if next(stats.games) == nil then
+ 		Common.empty(parent, "No records yet", "Play someone and it shows up here.", order + 1)
+ 		return
+ 	end
+-	folded(parent, "ByGame", order + 1, ids(stats.games), function(id)
++	-- The most played first.
++	local list = ids(stats.games)
++	local function played(id: string): number
+ 		local split = stats.games[id]
+ 		return Common.played(split.people) + Common.played(split.cpu)
+-	end, function(panel, id, at)
++	end
++	table.sort(list, function(a, b)
++		local x, y = played(a), played(b)
++		if x ~= y then
++			return x > y
++		end
++		return Games.name(a) < Games.name(b)
++	end)
++	local function add(to: Instance, at: number)
++		local id = list[at]
+ 		local split = stats.games[id]
+ 		local parts = {}
+ 		if Common.played(split.people) > 0 then
+@@ -147,100 +123,83 @@ local function byGame(parent: Instance, profile: Types.Profile, order: number, o
+ 		if Common.played(split.cpu) > 0 then
+ 			table.insert(parts, `CPU {split.cpu.w} - {split.cpu.l}`)
+ 		end
+-		return line(panel, id, at, table.concat(parts, " · "), best(profile, id))
+-	end, open)
+-end
+-
+--- Practice is only ever yours to see.
+-local function practice(parent: Instance, profile: Types.Profile, order: number, open: { [string]: boolean })
+-	local practised: { [string]: string } = {}
+-	local marks = profile.marks or {}
+-	for key in marks do
+-		local id = string.match(key, "^(%w+)/practice$")
+-		if id then
+-			local found = Common.bests("score", Bests.mark(profile, key))
+-			if found ~= "" then
+-				practised[id] = found
+-			end
+-		end
++		line(to, id, at, table.concat(parts, " · "), best(profile, id))
+ 	end
+-	if next(practised) == nil then
+-		return
++	local panel = Common.panel(parent, 16, order + 1)
++	panel.Name = "ByGame"
++	for i = 1, math.min(TOP, #list) do
++		add(panel, i)
++	end
++	if #list > TOP then
++		Common.button(`Show all ({#list})`, "plain", function()
++			whole("GamesAll", "Games", #list, add)
++		end, { Name = "ByGameMore", LayoutOrder = 1000, Size = UDim2.new(1, 0, 0, 44), Parent = panel })
+ 	end
+-	Common.section(parent, "Practice", order).Name = "PracticeHead"
+-	folded(parent, "Practice", order + 1, ids(practised), function(id)
+-		local mark = marks[id .. "/practice"]
+-		return mark.n or 0
+-	end, function(panel, id, at)
+-		return line(panel, id, at, practised[id])
+-	end, open)
+ end
+ 
+ local function recent(app: any, parent: Instance, profile: Types.Profile, order: number)
+-	Common.section(parent, "Player history", order)
++	Common.section(parent, "Player History", order)
+ 	if #profile.history == 0 then
+ 		Common.empty(parent, "No matches yet", "The last 50 matches are listed here.", order + 1)
+ 		return
+ 	end
++	local function add(to: Instance, i: number)
++		local entry = profile.history[i]
++		local row = Kit.new("TextButton", {
++			Name = "Match",
++			Size = UDim2.new(1, 0, 0, 48),
++			BackgroundTransparency = 1,
++			LayoutOrder = i,
++			Parent = to,
++		})
++		Icons.draw(entry.game, 44, { Position = UDim2.fromOffset(0, 2), Parent = row })
++		local against = if entry.level then "CPU" else entry.opponent
++		local said = if entry.outcome == "win"
++			then `Won against {against}`
++			elseif entry.outcome == "loss" then `Lost to {against}`
++			else `Drew with {against}`
++		Kit.text(Games.name(entry.game), Theme.Size.Body, {
++			Position = UDim2.fromOffset(56, 2),
++			Size = UDim2.new(1, -112, 0, 20),
++			FontFace = Theme.Title,
++			Parent = row,
++		})
++		Kit.text(os.date("%d %b", entry.at) :: string, Theme.Size.Tag, {
++			AnchorPoint = Vector2.new(1, 0),
++			Position = UDim2.new(1, 0, 0, 4),
++			Size = UDim2.fromOffset(52, 16),
++			TextXAlignment = Enum.TextXAlignment.Right,
++			Theme = { TextColor3 = "quiet" },
++			Parent = row,
++		})
++		Kit.text(said, Theme.Size.Label, {
++			Name = "Said",
++			Position = UDim2.fromOffset(56, 26),
++			Size = UDim2.new(1, -56, 0, 20),
++			Theme = {
++				TextColor3 = if entry.outcome == "win"
++					then "good"
++					elseif entry.outcome == "loss" then "opp"
++					else "quiet",
++			},
++			Parent = row,
++		})
++		if entry.opponentId > 0 then
++			Common.tappable(row, function()
++				app.showProfile(entry.opponentId, entry.opponent)
++			end)
++		end
++	end
+ 	local panel = Common.panel(parent, 16, order + 1)
+ 	panel.Name = "RecentList"
+-	local shown = 0
+-	local more: TextButton
+-	local function add(count: number)
+-		for i = shown + 1, math.min(shown + count, #profile.history) do
+-			local entry = profile.history[i]
+-			local row = Kit.new("TextButton", {
+-				Name = "Match",
+-				Size = UDim2.new(1, 0, 0, 48),
+-				BackgroundTransparency = 1,
+-				LayoutOrder = i,
+-				Parent = panel,
+-			})
+-			Icons.draw(entry.game, 44, { Position = UDim2.fromOffset(0, 2), Parent = row })
+-			local against = if entry.level then "CPU" else entry.opponent
+-			local said = if entry.outcome == "win"
+-				then `Won against {against}`
+-				elseif entry.outcome == "loss" then `Lost to {against}`
+-				else `Drew with {against}`
+-			Kit.text(Games.name(entry.game), Theme.Size.Body, {
+-				Position = UDim2.fromOffset(56, 2),
+-				Size = UDim2.new(1, -112, 0, 20),
+-				FontFace = Theme.Title,
+-				Parent = row,
+-			})
+-			Kit.text(os.date("%d %b", entry.at) :: string, Theme.Size.Tag, {
+-				AnchorPoint = Vector2.new(1, 0),
+-				Position = UDim2.new(1, 0, 0, 4),
+-				Size = UDim2.fromOffset(52, 16),
+-				TextXAlignment = Enum.TextXAlignment.Right,
+-				Theme = { TextColor3 = "quiet" },
+-				Parent = row,
+-			})
+-			Kit.text(said, Theme.Size.Label, {
+-				Name = "Said",
+-				Position = UDim2.fromOffset(56, 26),
+-				Size = UDim2.new(1, -56, 0, 20),
+-				Theme = {
+-					TextColor3 = if entry.outcome == "win"
+-						then "good"
+-						elseif entry.outcome == "loss" then "opp"
+-						else "quiet",
+-				},
+-				Parent = row,
+-			})
+-			if entry.opponentId > 0 then
+-				Common.tappable(row, function()
+-					app.showProfile(entry.opponentId, entry.opponent)
+-				end)
+-			end
+-			shown = i
+-		end
+-		more.Visible = shown < #profile.history
++	for i = 1, math.min(FIRST, #profile.history) do
++		add(panel, i)
++	end
++	if #profile.history > FIRST then
++		Common.button(`Show all ({#profile.history})`, "plain", function()
++			whole("HistoryAll", "Player History", #profile.history, add)
++		end, { Name = "RecentMore", LayoutOrder = 1000, Size = UDim2.new(1, 0, 0, 44), Parent = panel })
+ 	end
+-	more = Common.button("Show more", "plain", function()
+-		add(PAGE)
+-	end, { LayoutOrder = 1000, Parent = panel })
+-	add(FIRST)
+ end
+ 
+ local function levelCard(app: any, parent: Instance, profile: Types.Profile, mine: boolean, order: number)
+@@ -268,7 +227,8 @@ local function levelCard(app: any, parent: Instance, profile: Types.Profile, min
+ 		Theme = { TextColor3 = "quiet" },
+ 		Parent = card,
+ 	})
+-	local buttons = Kit.group({ Size = UDim2.new(1, 0, 0, 44 + Theme.Edge), LayoutOrder = 4, Parent = card })
++	local buttons =
++		Kit.group({ Size = UDim2.new(1, 0, 0, 44 + Theme.Outline), LayoutOrder = 4, Parent = card })
+ 	if mine then
+ 		Common.button("Personalise", "plain", function()
+ 			Personalise.open(app)
+@@ -296,7 +256,7 @@ local function matches(parent: Instance, stats: Types.Stats, mine: boolean, orde
+ 	local card = Common.panel(parent, 8, order)
+ 	card.Name = "AllMatches"
+ 	local head = Kit.group({ Size = UDim2.new(1, 0, 0, 26), LayoutOrder = 1, Parent = card })
+-	Kit.text("All matches", Theme.Size.Heading, { Size = UDim2.new(1, -80, 1, 0), Parent = head })
++	Kit.text("All Matches", Theme.Size.Heading, { Size = UDim2.new(1, -80, 1, 0), Parent = head })
+ 	Kit.text(Common.number(stats.matches), Theme.Size.Heading, {
+ 		Name = "Total",
+ 		AnchorPoint = Vector2.new(1, 0),
+@@ -342,7 +302,7 @@ local function matches(parent: Instance, stats: Types.Stats, mine: boolean, orde
+ 			})
+ 		end
+ 	end
+-	block("Against people", "People", stats.people, stats.peopleRate, 2)
++	block("Against People", "People", stats.people, stats.peopleRate, 2)
+ 	if mine then
+ 		block("Against the CPU", "Cpu", stats.cpu, stats.cpuRate, 4)
+ 	end
+@@ -352,7 +312,7 @@ end
+ local function headToHead(parent: Instance, profile: Types.Profile, order: number)
+ 	local panel = Common.panel(parent, 8, order)
+ 	panel.Name = "HeadToHead"
+-	Kit.text("Head to head", Theme.Size.Heading, {
++	Kit.text("Head to Head", Theme.Size.Heading, {
+ 		Size = UDim2.new(1, 0, 0, 26),
+ 		LayoutOrder = 0,
+ 		Parent = panel,
+@@ -382,14 +342,8 @@ end
+ 
+ local WIDTHS = { 560, 960, 1224 + 32 }
+ 
+--- Fills `holder` for the width there is. `open` remembers which lists are unfolded.
+-local function render(
+-	app: any,
+-	holder: Frame,
+-	profile: Types.Profile,
+-	mine: boolean,
+-	open: { [string]: boolean }
+-)
++-- Fills `holder` for the width there is.
++local function render(app: any, holder: Frame, profile: Types.Profile, mine: boolean)
+ 	local columns = mode()
+ 	local function cards(parent: Instance)
+ 		levelCard(app, parent, profile, mine, 1)
+@@ -399,10 +353,7 @@ local function render(
+ 		end
+ 	end
+ 	local function lists(parent: Instance)
+-		byGame(parent, profile, 6, open)
+-		if mine then
+-			practice(parent, profile, 8, open)
+-		end
++		byGame(parent, profile, 6)
+ 	end
+ 
+ 	if columns == 1 then
+@@ -441,7 +392,6 @@ end
+ local function load(app: any, column: Frame, userId: number, maid: Maid.Maid, name: string?)
+ 	local mine = userId == Players.LocalPlayer.UserId
+ 	local content = maid:add(Maid.new())
+-	local open: { [string]: boolean } = {}
+ 	local holder = group(column, 12, 2)
+ 	local last: Types.Profile? = nil
+ 	local limit = column:FindFirstChildOfClass("UISizeConstraint") :: UISizeConstraint
+@@ -451,7 +401,7 @@ local function load(app: any, column: Frame, userId: number, maid: Maid.Maid, na
+ 		content:clean()
+ 		limit.MaxSize = Vector2.new(WIDTHS[mode()], math.huge)
+ 		local inner = content:add(group(holder, 16))
+-		render(app, inner, profile, mine, open)
++		render(app, inner, profile, mine)
+ 	end
+ 
+ 	local drawn = mode()
+diff --git a/src/client/Screens/Result.luau b/src/client/Screens/Result.luau
+index 0074252..40656fe 100644
+--- a/src/client/Screens/Result.luau
++++ b/src/client/Screens/Result.luau
+@@ -215,7 +215,15 @@ function Result.show(context: Context): ((Types.Room?) -> ())?
+ 			AutomaticSize = Enum.AutomaticSize.Y,
+ 			LayoutOrder = 1,
+ 			Parent = content,
+-		}, { Kit.stack("y", 4) })
++		}, { Kit.stack("y", 4), Kit.pad(32, 0) })
++		-- Over the panel, not in the scrolled list, so it stays in its corner.
++		local panel = content:FindFirstAncestor("Panel") :: GuiObject
++		Common.redClose(sheet.close, {
++			AnchorPoint = Vector2.new(1, 0),
++			Position = UDim2.new(1, -8, 0, 8),
++			ZIndex = 3,
++			Parent = panel,
++		})
+ 		if session.solo then
+ 			Common.centered(practised(session), 40, nil, { Name = "Title", LayoutOrder = 1, Parent = head })
+ 			Common.centered(
+@@ -270,6 +278,14 @@ function Result.show(context: Context): ((Types.Room?) -> ())?
+ 		local fill = experience(content, ending.xp, 5)
+ 		fill(not context.xpShown)
+ 		context.xpShown = true
++		if not session.online then
++			Common.centered(
++				Xp.peopleLine(),
++				14,
++				"good",
++				{ Name = "PeopleXp", LayoutOrder = 6, Parent = content }
++			)
++		end
+ 
+ 		local note: TextLabel? = nil
+ 		local gone: Frame? = nil
+diff --git a/src/client/Screens/Settings.luau b/src/client/Screens/Settings.luau
+index c2a09ea..fbcae47 100644
+--- a/src/client/Screens/Settings.luau
++++ b/src/client/Screens/Settings.luau
+@@ -89,7 +89,7 @@ local function draw(parent: Frame, app: any, maid: Maid.Maid)
+ 	switch(first, "Colour-blind symbols", "colourBlind", 6)
+ 
+ 	local second = Common.panel(right, 8, 2)
+-	heading(second, "Who can invite me", 1)
++	heading(second, "Who Can Invite Me", 1)
+ 	Common.pills(
+ 		second,
+ 		{ "Everyone", "Friends", "Nobody" },
+@@ -101,23 +101,18 @@ local function draw(parent: Frame, app: any, maid: Maid.Maid)
+ 	)
+ 	switch(second, "Show me on leaderboards", "leaderboards", 3)
+ 	switch(second, "Quick messages from opponents", "quickMessages", 4)
+-	local again = line(second, "How to Play popups", 5, 132)
+-	Common.button("Show again", "plain", function()
++	-- Off: it never opens by itself. Switched on again, every game shows it anew.
++	Common.switch(second, "How to Play popups", current().howTo ~= false, function(on)
+ 		local settings: any = table.clone(current() :: any)
+-		settings.howToSeen = {}
+-		Store.set("settings", settings)
+-		task.spawn(function()
+-			local reply = Net.call("Settings", { clearSeen = true })
+-			app.toast(if reply.ok then "How to Play will show again." else reply.err or "Try again.")
+-		end)
+-	end, {
+-		Name = "ShowAgain",
+-		AnchorPoint = Vector2.new(1, 0),
+-		Position = UDim2.new(1, -Theme.Outline, 0, 0),
+-		Size = UDim2.fromOffset(120, 44),
+-		TextSize = Theme.Size.Body,
+-		Parent = again,
+-	})
++		settings.howTo = on
++		if on then
++			settings.howToSeen = {}
++		end
++		app.saveSettings(settings)
++		if on then
++			task.spawn(Net.call, "Settings", { clearSeen = true })
++		end
++	end, 5)
+ 
+ 	local third = Common.panel(right, 8, 3)
+ 	local news = line(third, `Version {WhatsNew.latest()}`, 1, 140)
+diff --git a/src/client/Screens/Sheets.luau b/src/client/Screens/Sheets.luau
+index a95dce7..bb73b0c 100644
+--- a/src/client/Screens/Sheets.luau
++++ b/src/client/Screens/Sheets.luau
+@@ -12,6 +12,7 @@ local Store = require(script.Parent.Parent.Core.Store)
+ local Kit = require(script.Parent.Parent.Ui.Kit)
+ local Maid = require(script.Parent.Parent.Ui.Maid)
+ local Theme = require(script.Parent.Parent.Ui.Theme)
++local Xp = require(game:GetService("ReplicatedStorage").Shared.Xp)
+ 
+ local LEVELS = { "Easy", "Medium", "Hard" }
+ 
+@@ -45,7 +46,7 @@ end
+ 
+ Sheets.variants = variants
+ 
+-local FRIENDS = 3 -- shown under "Friends online"
++local FRIENDS = 3 -- shown under "Friends Online"
+ 
+ -- A popup's title with a close button at its right.
+ local function titled(content: Frame, title: string, sheet: Router.Screen)
+@@ -69,7 +70,7 @@ local function friendRow(
+ 		Theme = { BackgroundColor3 = "well" },
+ 		Parent = parent,
+ 	})
+-	MatchBars.mark(false, 32, row).Position = UDim2.fromOffset(12, 14)
++	MatchBars.face(false, friend.userId, 32, row).Position = UDim2.fromOffset(12, 14)
+ 	Kit.text(friend.name, 20, {
+ 		Position = UDim2.fromOffset(56, 8),
+ 		Size = UDim2.new(1, -156, 0, 24),
+@@ -118,6 +119,7 @@ function Sheets.changeOpponent(app: any, gameId: string)
+ 		local drawn = sheet.maid:add(Maid.new())
+ 		local online: { Friends.Friend }? = nil
+ 		local asked = false
++		local level = 2 -- the CPU level selected
+ 
+ 		-- Everything below follows the chosen way of playing.
+ 		local function draw()
+@@ -132,6 +134,14 @@ function Sheets.changeOpponent(app: any, gameId: string)
+ 			local function quick()
+ 				app.play("find", id)
+ 			end
++			add(
++				Common.centered(
++					Xp.peopleLine(),
++					12,
++					"good",
++					{ Name = "PeopleXp", LayoutOrder = 0, Parent = body }
++				)
++			)
+ 			sheet.primary = quick
+ 			local find = add(
+ 				Common.button("", "primary", quick, { Name = "FindOpponent", LayoutOrder = 1, Parent = body })
+@@ -173,13 +183,17 @@ function Sheets.changeOpponent(app: any, gameId: string)
+ 				end
+ 			elseif Games.hasCpu(id) then
+ 				add(Common.lines("Play the CPU", 20, nil, { LayoutOrder = 2, Parent = body }))
+-				local row = add(Kit.group({ Size = UDim2.new(1, 0, 0, 52), LayoutOrder = 3, Parent = body }))
+-				Common.segmented(row, LEVELS, nil, function(index)
+-					app.play("cpu", id, string.lower(LEVELS[index]))
++				-- Choosing a level only selects it; Play starts.
++				local row = add(Kit.group({ Size = UDim2.new(1, 0, 0, 106), LayoutOrder = 3, Parent = body }))
++				Common.pills(row, LEVELS, level, function(index)
++					level = index
+ 				end)
++				Common.button("Play  ›", "brand", function()
++					app.play("cpu", id, string.lower(LEVELS[level]))
++				end, { Name = "PlayCpu", Position = UDim2.fromOffset(0, 54), Parent = row })
+ 			end
+ 
+-			add(Common.lines("Friends online", 20, nil, { LayoutOrder = 4, Parent = body }))
++			add(Common.lines("Friends Online", 20, nil, { LayoutOrder = 4, Parent = body }))
+ 			local list = online
+ 			if not asked then
+ 				add(Common.lines("Finding your friends", 14, "quiet", { LayoutOrder = 5, Parent = body }))
+diff --git a/src/client/Screens/Shop.luau b/src/client/Screens/Shop.luau
+index cee9ca5..5f0bdce 100644
+--- a/src/client/Screens/Shop.luau
++++ b/src/client/Screens/Shop.luau
+@@ -271,7 +271,7 @@ function ShopScreen.open(app: any)
+ 			props.Theme = { BackgroundColor3 = "card" }
+ 			props.Parent = parent
+ 			local card = Kit.new("Frame", props)
+-			Kit.raise(card)
++			Kit.outline(card)
+ 			sample(card, item, tall)
+ 			Kit.text(item.name, Theme.Size.Body, {
+ 				Position = UDim2.fromOffset(Theme.Gap.s, tall + 16),
+@@ -296,7 +296,7 @@ function ShopScreen.open(app: any)
+ 				Theme = { BackgroundColor3 = "card" },
+ 				Parent = parent,
+ 			})
+-			Kit.raise(card)
++			Kit.outline(card)
+ 			Common.flair("supporter", 56, { Position = UDim2.fromOffset(12, 14), Parent = card })
+ 			Kit.text("Supporter pass", Theme.Size.Heading, {
+ 				Position = UDim2.fromOffset(80, 12),
+diff --git a/src/client/Screens/Social.luau b/src/client/Screens/Social.luau
+index 12b48cb..e895a0c 100644
+--- a/src/client/Screens/Social.luau
++++ b/src/client/Screens/Social.luau
+@@ -96,7 +96,7 @@ local function friendsView(parent: Frame, app: any, maid: Maid.Maid)
+ 				Theme = { BackgroundColor3 = "card" },
+ 				Parent = body,
+ 			}))
+-			Kit.raise(row)
++			Kit.outline(row)
+ 			Common.tappable(row, function()
+ 				app.showProfile(friend.userId, friend.name)
+ 			end)
+diff --git a/src/client/Ui/Kit.luau b/src/client/Ui/Kit.luau
+index e1adecf..2e8e6e7 100644
+--- a/src/client/Ui/Kit.luau
++++ b/src/client/Ui/Kit.luau
+@@ -66,76 +66,14 @@ function Kit.outline(object: GuiObject): UIStroke
+ 	})
+ end
+ 
+--- The thick bottom edge, painted by one UIGradient so it costs one instance and
+--- follows the corners. It darkens the lowest pixels of the object's own face.
+-function Kit.lip(object: GuiObject): UIGradient
+-	local gradient: UIGradient = Kit.new("UIGradient", { Rotation = 90, Parent = object })
+-	local function paint()
+-		local height = object.AbsoluteSize.Y
+-		if height <= 0 then
+-			height = object.Size.Y.Offset
+-		end
+-		local at = math.clamp(1 - Theme.Edge / math.max(height, 1), 0.02, 0.98)
+-		local face, edge = object.BackgroundColor3, Theme.color("edge")
+-		-- A gradient multiplies, so this is the colour that turns the face into the edge.
+-		local shade = Color3.new(
+-			math.min(1, edge.R / math.max(face.R, 0.004)),
+-			math.min(1, edge.G / math.max(face.G, 0.004)),
+-			math.min(1, edge.B / math.max(face.B, 0.004))
+-		)
+-		local white = Color3.new(1, 1, 1)
+-		gradient.Color = ColorSequence.new({
+-			ColorSequenceKeypoint.new(0, white),
+-			ColorSequenceKeypoint.new(at, white),
+-			ColorSequenceKeypoint.new(at + 0.01, shade),
+-			ColorSequenceKeypoint.new(1, shade),
+-		})
+-	end
+-	object:GetPropertyChangedSignal("AbsoluteSize"):Connect(paint)
+-	object:GetPropertyChangedSignal("BackgroundColor3"):Connect(paint)
+-	Theme.watch(gradient, paint)
+-	paint()
+-	return gradient
+-end
+-
+--- Outline and bottom edge together.
+-function Kit.raise(object: GuiObject)
+-	Kit.outline(object)
+-	Kit.lip(object)
+-end
+-
+--- A key or tile in a game: a light outline and the bottom edge. The outline is
+--- returned, for games that colour it to mark a choice.
++-- A key or tile in a game: a light outline. It is returned, for games that
++-- colour it to mark a choice.
+ function Kit.key(object: GuiObject): UIStroke
+ 	local stroke = Kit.outline(object)
+ 	stroke.Thickness = 2
+-	Kit.lip(object)
+ 	return stroke
+ end
+ 
+--- While held, the button drops onto its bottom edge. Instant, so reduced motion
+--- needs nothing extra. A button placed by a layout cannot move, so it only flattens.
+-function Kit.sink(button: GuiButton, lip: UIGradient)
+-	local home: UDim2? = nil
+-	button.MouseButton1Down:Connect(function()
+-		lip.Enabled = false
+-		local parent = button.Parent
+-		if parent and not parent:FindFirstChildWhichIsA("UILayout") then
+-			home = button.Position
+-			button.Position = button.Position + UDim2.fromOffset(0, Theme.Edge - 2)
+-		end
+-	end)
+-	local function release()
+-		lip.Enabled = true
+-		if home then
+-			button.Position = home
+-			home = nil
+-		end
+-	end
+-	button.MouseButton1Up:Connect(release)
+-	button.MouseLeave:Connect(release)
+-end
+-
+ -- An invisible frame, for grouping.
+ function Kit.group(props: Props?, children: { Instance }?): Frame
+ 	local all: Props = { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) }
+@@ -224,7 +162,6 @@ function Kit.button(text: string, kind: ButtonKind, onClick: () -> (), props: Pr
+ 	Motion.press(button)
+ 	if kind ~= "text" then
+ 		Kit.outline(button)
+-		Kit.sink(button, Kit.lip(button))
+ 	end
+ 	button.Activated:Connect(onClick)
+ 	return button
+@@ -257,7 +194,42 @@ function Kit.progress(token: Theme.Token, props: Props?): Progress
+ 	return { frame = frame, bar = bar, set = set }
+ end
+ 
+--- Round headshot. CPU players (userId 0) get a plain disc with "CPU".
++-- The CPU's face: a friendly robot in the opponent's colour, drawn from frames.
++function Kit.robot(size: number, props: Props?): Frame
++	local all: Props = {
++		Name = "Robot",
++		Size = UDim2.fromOffset(size, size),
++		Corner = 1,
++		Theme = { BackgroundColor3 = "opp" },
++	}
++	for key, value in props or {} do
++		all[key] = value
++	end
++	local disc = Kit.new("Frame", all)
++	-- A part of the face, in shares of the disc.
++	local function part(x: number, y: number, w: number, h: number, token: Theme.Token, round: number)
++		Kit.new("Frame", {
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			Position = UDim2.fromScale(x, y),
++			Size = UDim2.fromOffset(math.max(2, math.round(w * size)), math.max(2, math.round(h * size))),
++			Corner = if round >= 1 then 1 else math.round(round * size),
++			ZIndex = disc.ZIndex,
++			Theme = { BackgroundColor3 = token },
++			Parent = disc,
++		})
++	end
++	part(0.5, 0.22, 0.06, 0.14, "onClose", 0) -- aerial
++	part(0.5, 0.15, 0.13, 0.13, "onClose", 1)
++	part(0.17, 0.57, 0.1, 0.2, "onClose", 0.04) -- ears
++	part(0.83, 0.57, 0.1, 0.2, "onClose", 0.04)
++	part(0.5, 0.57, 0.6, 0.48, "onClose", 0.14) -- head
++	part(0.37, 0.51, 0.13, 0.13, "opp", 1) -- eyes
++	part(0.63, 0.51, 0.13, 0.13, "opp", 1)
++	part(0.5, 0.69, 0.27, 0.07, "opp", 1) -- smile
++	return disc
++end
++
++-- Round headshot. CPU players (userId 0) get the robot.
+ function Kit.avatar(userId: number, size: number, props: Props?): Frame
+ 	local all: Props = {
+ 		Size = UDim2.fromOffset(size, size),
+@@ -268,17 +240,15 @@ function Kit.avatar(userId: number, size: number, props: Props?): Frame
+ 	for key, value in props or {} do
+ 		all[key] = value
+ 	end
+-	local frame = Kit.new("Frame", all)
+ 	if userId <= 0 then
+-		Kit.text("CPU", math.floor(size * 0.3), {
+-			Size = UDim2.fromScale(1, 1),
+-			TextXAlignment = Enum.TextXAlignment.Center,
+-			FontFace = Theme.Bold,
+-			Theme = { TextColor3 = "quiet" },
+-			Parent = frame,
+-		})
+-		return frame
++		all.Theme, all.ClipsDescendants = nil, nil
++		all.Corner = nil
++		local robot = Kit.robot(size, { Corner = 1, Position = all.Position, AnchorPoint = all.AnchorPoint })
++		robot.LayoutOrder = all.LayoutOrder or 0
++		robot.Parent = all.Parent
++		return robot
+ 	end
++	local frame = Kit.new("Frame", all)
+ 	local image = Kit.new("ImageLabel", { Size = UDim2.fromScale(1, 1), Corner = 1, Parent = frame })
+ 	task.spawn(function()
+ 		local ok, url = pcall(function()
+diff --git a/src/client/Ui/Theme.luau b/src/client/Ui/Theme.luau
+index ba7aaeb..5ea943e 100644
+--- a/src/client/Ui/Theme.luau
++++ b/src/client/Ui/Theme.luau
+@@ -24,7 +24,10 @@ export type Token =
+ 	| "onBrand" -- text on `brand`
+ 	| "accent" -- yellow: the main button
+ 	| "onAccent" -- text on `accent`
+-	| "edge" -- outlines and bottom edges
++	| "edge" -- outlines
++	| "yes" -- the tick of a switch that is on
++	| "close" -- red: close an end screen, the cross of a switch that is off
++	| "onClose" -- text on `yes` and `close`
+ 
+ local palettes: { [string]: { [Token]: Color3 } } = {
+ 	light = {
+@@ -49,6 +52,9 @@ local palettes: { [string]: { [Token]: Color3 } } = {
+ 		accent = Color3.fromHex("FFD84D"),
+ 		onAccent = Color3.fromHex("241640"),
+ 		edge = Color3.fromHex("241640"),
++		yes = Color3.fromHex("1B8A4B"),
++		close = Color3.fromHex("D12F2F"),
++		onClose = Color3.fromHex("FFFFFF"),
+ 	},
+ 	dark = {
+ 		bg = Color3.fromHex("1A1130"),
+@@ -72,6 +78,9 @@ local palettes: { [string]: { [Token]: Color3 } } = {
+ 		accent = Color3.fromHex("FFD84D"),
+ 		onAccent = Color3.fromHex("241640"),
+ 		edge = Color3.fromHex("0C0618"),
++		yes = Color3.fromHex("1B8A4B"),
++		close = Color3.fromHex("D12F2F"),
++		onClose = Color3.fromHex("FFFFFF"),
+ 	},
+ }
+ 
+@@ -107,7 +116,9 @@ end
+ local DARK = { dark = true, midnight = true, ocean = true, forest = true }
+ 
+ local TITLE = "rbxasset://fonts/families/FredokaOne.json"
+-local READ = "rbxasset://fonts/families/Nunito.json"
++-- Everything that is read uses the buttons' family. Fredoka One has one weight
++-- only; a family with a lighter face would go here and nowhere else.
++local READ = TITLE
+ 
+ local Theme = {
+ 	name = "dark" :: string,
+@@ -122,7 +133,6 @@ local Theme = {
+ 	Gap = { xs = 4, s = 8, m = 12, l = 16, xl = 24, xxl = 32 },
+ 	Corner = { button = 16, card = 20, key = 12 }, -- key: keys and tiles in games
+ 	Outline = 3,
+-	Edge = 5, -- the thick bottom edge of cards and buttons
+ }
+ 
+ -- Strong keys: a weak entry can vanish while its instance is still on screen,
+diff --git a/src/server/Systems/Profiles.luau b/src/server/Systems/Profiles.luau
+index 213e92f..5d21cac 100644
+--- a/src/server/Systems/Profiles.luau
++++ b/src/server/Systems/Profiles.luau
+@@ -136,7 +136,8 @@ local function upgrade(data: any)
+ 		data.founder = true
+ 		-- XP from people was not kept apart: at most what their matches can have
+ 		-- paid without first-of-day bonuses.
+-		data.peopleXp = math.min(data.xp, data.played * Xp.FINISH + data.total.w * Xp.WIN)
++		-- (What a match paid then: 20 to finish and 10 more to win.)
++		data.peopleXp = math.min(data.xp, data.played * 20 + data.total.w * 10)
+ 		-- The history holds the last 50 matches, newest first.
+ 		local run = 0
+ 		for index = #data.history, 1, -1 do
+diff --git a/src/shared/Settings.luau b/src/shared/Settings.luau
+index 9531539..d01b5ad 100644
+--- a/src/shared/Settings.luau
++++ b/src/shared/Settings.luau
+@@ -16,14 +16,23 @@ function Settings.defaults(): Types.Settings
+ 		invites = "everyone",
+ 		leaderboards = true,
+ 		quickMessages = true,
++		howTo = true, -- How to Play opens by itself the first time
+ 		howToSeen = {},
+ 		whatsNew = "",
+ 		mix = {},
+ 	}
+ end
+ 
+-local SWITCHES =
+-	{ "sound", "music", "haptics", "lessMovement", "colourBlind", "leaderboards", "quickMessages" }
++local SWITCHES = {
++	"sound",
++	"music",
++	"haptics",
++	"lessMovement",
++	"colourBlind",
++	"leaderboards",
++	"quickMessages",
++	"howTo",
++}
+ local CHOICES: { [string]: { string } } = {
+ 	theme = { "light", "dark", "device", "midnight", "ocean", "candy", "forest" },
+ 	invites = { "everyone", "friends", "nobody" },
+diff --git a/src/shared/Types.luau b/src/shared/Types.luau
+index 27da7ec..c09f3fe 100644
+--- a/src/shared/Types.luau
++++ b/src/shared/Types.luau
+@@ -107,6 +107,7 @@ export type Settings = {
+ 	invites: "everyone" | "friends" | "nobody", -- who can invite me
+ 	leaderboards: boolean, -- show me on them
+ 	quickMessages: boolean, -- from opponents
++	howTo: boolean, -- How to Play opens by itself
+ 	howToSeen: { [string]: boolean }, -- by game id
+ 	whatsNew: string, -- last version of What's New seen
+ 	mix: { string }?, -- the last Game Mix, kept by the server
+diff --git a/src/shared/Xp.luau b/src/shared/Xp.luau
+index cb186b9..989f5ce 100644
+--- a/src/shared/Xp.luau
++++ b/src/shared/Xp.luau
+@@ -1,8 +1,9 @@
+ --!strict
+ -- XP amounts and the level curve.
+ local Xp = {
+-	FINISH = 20,
+-	WIN = 10,
++	-- A match against a real person pays far more than one against the computer.
++	FINISH = 40,
++	WIN = 20,
+ 	FIRST_OF_DAY = 25,
+ 	CPU = 5,
+ 	CPU_DAILY_CAP = 100,
+@@ -25,4 +26,14 @@ function Xp.progress(xp: number): (number, number, number)
+ 	return level, left, Xp.cost(level)
+ end
+ 
++-- The same, in the words shown on screen. "Up to": a short, abandoned or often
++-- repeated match pays less.
++function Xp.peopleLine(): string
++	return `Real players: up to {Xp.FINISH + Xp.WIN} XP a game`
++end
++
++function Xp.soloLine(): string
++	return `CPU and practice: {Xp.CPU} XP, {Xp.CPU_DAILY_CAP} a day at most`
++end
++
+ return Xp
+diff --git a/tests/sim/App.spec.luau b/tests/sim/App.spec.luau
+index 2c0538c..eb875c1 100644
+--- a/tests/sim/App.spec.luau
++++ b/tests/sim/App.spec.luau
+@@ -165,7 +165,8 @@ return function(t)
+ 		tap(world, a, "Back", 1)
+ 
+ 		tap(world, a, "TicTacToe")
+-		tap(world, a, "Easy", 1)
++		tap(world, a, "Easy", 0.3)
++		tap(world, a, "PlayCpu", 1)
+ 		world:advance(3)
+ 		finishTicTacToe(world, a)
+ 		a:shot(tag .. "-13-result-cpu")
+@@ -304,7 +305,8 @@ return function(t)
+ 		local after = {}
+ 		for i = 1, 5 do
+ 			tap(world, a, "TicTacToe")
+-			tap(world, a, "Easy", 4)
++			tap(world, a, "Easy", 0.3)
++			tap(world, a, "PlayCpu", 4)
+ 			finishTicTacToe(world, a)
+ 			tap(world, a, "ResultLeave", 2)
+ 			world:advance(3)
+@@ -328,7 +330,8 @@ return function(t)
+ 		tap(world, a, "Profile", 0.01)
+ 		tap(world, a, "Play", 0.5)
+ 		tap(world, a, "TicTacToe", 0.3)
+-		tap(world, a, "Easy", 1)
++		tap(world, a, "Easy", 0.3)
++		tap(world, a, "PlayCpu", 1)
+ 		clearHowTo(world, a)
+ 		a:key(Enum.KeyCode.Escape)
+ 		world:advance(1)
+diff --git a/tests/sim/AppGames.spec.luau b/tests/sim/AppGames.spec.luau
+index 542db43..9316328 100644
+--- a/tests/sim/AppGames.spec.luau
++++ b/tests/sim/AppGames.spec.luau
+@@ -62,7 +62,12 @@ return function(t)
+ 			local world, _, a = boot(size[2])
+ 			for _, id in IDS do
+ 				show(world, a, id)
+-				tap(world, a, if SOLO[id] then "Practice" else "Medium", 1)
++				if SOLO[id] then
++					tap(world, a, "Practice", 1)
++				else
++					tap(world, a, "Medium", 0.3)
++					tap(world, a, "PlayCpu", 1)
++				end
+ 				world:advance(8)
+ 				a:shot(size[1] .. "-game-" .. id)
+ 				tap(world, a, "Leave")
+@@ -76,7 +81,8 @@ return function(t)
+ 	t.test("running out of time twice forfeits a CPU match", function()
+ 		local world, _, a = boot(PHONE)
+ 		tap(world, a, "TicTacToe")
+-		tap(world, a, "Easy", 1)
++		tap(world, a, "Easy", 0.3)
++		tap(world, a, "PlayCpu", 1)
+ 		clearHowTo(world, a)
+ 		world:advance(60)
+ 		t.ok(a:findText("You ran out of time"), a:tree())
+@@ -343,8 +349,7 @@ end }
+ 
+ 		tap(world, a, "ResultLeave", 1)
+ 		tap(world, a, "Profile", 2)
+-		t.ok(a:find({ Name = "PracticeHead" }), a:tree())
+-		t.ok(a:findText("Best today 1,400 · All time 1,500"), a:tree())
++		t.ok(not a:find({ Name = "PracticeHead" }), "practice has left the profile")
+ 		a:shot("phone-profile-practice")
+ 	end)
+ 
+@@ -373,7 +378,8 @@ end }
+ 		local a = join(world, server, 1, "Robin")
+ 		set(a, "Winner", 1)
+ 		show(world, a, "DotsAndBoxes")
+-		tap(world, a, "Easy", 1)
++		tap(world, a, "Easy", 0.3)
++		tap(world, a, "PlayCpu", 1)
+ 		finish(world, a)
+ 		t.eq(text(a, "Title"), "You won!")
+ 		t.ok(a:findText("Win streak 1"), a:tree())
+@@ -406,7 +412,8 @@ end }
+ 		t.ok(a:find({ Name = "SeeResult" }), "still on the board")
+ 		tap(world, a, "SeeResult", 1)
+ 		tap(world, a, "ChangeOpponent", 1)
+-		tap(world, a, "Hard", 1)
++		tap(world, a, "Hard", 0.3)
++		tap(world, a, "PlayCpu", 1)
+ 		t.ok(a:findText("Hard") and not a:find({ Name = "Title" }), a:tree())
+ 		finish(world, a)
+ 		tap(world, a, "ChangeOpponent", 1)
+@@ -438,7 +445,8 @@ end }
+ 		a:shot("phone-result-online-asked")
+ 		tap(world, a, "ChangeOpponent", 1)
+ 		t.ok(not b:findText("has left"), "nothing picked yet")
+-		tap(world, a, "Medium", 2)
++		tap(world, a, "Medium", 0.3)
++		tap(world, a, "PlayCpu", 2)
+ 		t.ok(b:findText("has left"), b:tree())
+ 		t.ok(a:findText("Medium"), a:tree())
+ 		tap(world, a, "Leave")
+@@ -474,7 +482,8 @@ end }
+ 			tap(world, a, "Aim", 1)
+ 			t.ok(picked())
+ 			a:shot(`{size.X}-variant-sheet`)
+-			tap(world, a, "Easy", 1)
++			tap(world, a, "Easy", 0.3)
++			tap(world, a, "PlayCpu", 1)
+ 			t.ok(a:findText("First to three") or a:find({ Name = "Cell1" }), "the Aim stand-in\n" .. a:tree())
+ 			tap(world, a, "Leave")
+ 			tap(world, a, "Confirm", 1)
+diff --git a/tests/sim/Chess.spec.luau b/tests/sim/Chess.spec.luau
+index 3d9d174..7259199 100644
+--- a/tests/sim/Chess.spec.luau
++++ b/tests/sim/Chess.spec.luau
+@@ -339,6 +339,8 @@ return function(t)
+ 		a:tap(card)
+ 		world:advance(1)
+ 		a:tap(find("Hard"))
++		world:advance(0.3)
++		a:tap(find("PlayCpu"))
+ 		world:advance(12)
+ 		a:shot("chess-app-hard")
+ 		local e2 = find("e2")
+diff --git a/tests/sim/Filler.spec.luau b/tests/sim/Filler.spec.luau
+index fe02a3b..a11892e 100644
+--- a/tests/sim/Filler.spec.luau
++++ b/tests/sim/Filler.spec.luau
+@@ -52,6 +52,8 @@ return function(t)
+ 		c:tap(card)
+ 		world:advance(0.8)
+ 		c:tap(c:find({ Name = "Medium", ClassName = "TextButton" }) or c:find({ Text = "Medium" }))
++		world:advance(0.3)
++		c:tap(c:find({ Name = "PlayCpu" }))
+ 		world:advance(4.5)
+ 		return world, c
+ 	end
+diff --git a/tests/sim/Home.spec.luau b/tests/sim/Home.spec.luau
+index 1337c32..2c95a63 100644
+--- a/tests/sim/Home.spec.luau
++++ b/tests/sim/Home.spec.luau
+@@ -146,7 +146,8 @@ return function(t)
+ 		local world, _, a = boot()
+ 		tap(world, a, "SeeAll", 1)
+ 		tap(world, a, "TicTacToe", 1)
+-		tap(world, a, "Medium", 5)
++		tap(world, a, "Medium", 0.3)
++		tap(world, a, "PlayCpu", 5)
+ 		local match = a:find({ Name = "Match" })
+ 		t.ok(match, a:tree())
+ 		local under = match.Parent:FindFirstChild("AllGames")
+diff --git a/tests/sim/Invites.spec.luau b/tests/sim/Invites.spec.luau
+index e9cf593..51e9267 100644
+--- a/tests/sim/Invites.spec.luau
++++ b/tests/sim/Invites.spec.luau
+@@ -166,7 +166,8 @@ return function(t)
+ 	t.test("against the CPU and in practice only the game ends", function()
+ 		local world, _, a, _, c, d = boot(PHONE)
+ 		tap(world, a, "TicTacToe")
+-		tap(world, a, "Medium", 6)
++		tap(world, a, "Medium", 0.3)
++		tap(world, a, "PlayCpu", 6)
+ 		local got = a:find({ Text = "Got it", ClassName = "TextButton" })
+ 		if got then
+ 			a:tap(got)
+diff --git a/tests/sim/LobbyScreens.spec.luau b/tests/sim/LobbyScreens.spec.luau
+index e001add..c3c000f 100644
+--- a/tests/sim/LobbyScreens.spec.luau
++++ b/tests/sim/LobbyScreens.spec.luau
+@@ -145,6 +145,14 @@ return function(t)
+ 				t.ok(button(a, "Pause") and button(a, "EndMix"))
+ 				t.ok(button(b, "Pause") and not button(b, "EndMix"))
+ 				a:shot(tag .. "-8-between")
++				-- The results can be put away to look at the finished board.
++				tap(world, a, "CloseResult", 1)
++				t.ok(a:find({ Name = "FinishedBoard" }), a:tree())
++				t.ok(a:find({ Name = "Leave" }), "leaving still works from there")
++				a:shot(tag .. "-8b-board")
++				tap(world, a, "SeeResult", 1)
++				t.ok(not a:find({ Name = "FinishedBoard" }))
++				seen(world, a, "Next: Four in a Row")
+ 				tap(world, b, "Pause", 1)
+ 				seen(world, a, "Paused")
+ 				a:shot(tag .. "-9-paused")
+diff --git a/tests/sim/Parts.spec.luau b/tests/sim/Parts.spec.luau
+index 9a7fcd5..cd3726c 100644
+--- a/tests/sim/Parts.spec.luau
++++ b/tests/sim/Parts.spec.luau
+@@ -82,7 +82,7 @@ return function(t)
+ 				c:shot(`parts_{case[1]}_{theme}`)
+ 			end
+ 			local main = c:find({ Name = "main", ClassName = "TextButton" })
+-			t.ok(main:FindFirstChildOfClass("UIGradient"), "bottom edge")
++			t.ok(not main:FindFirstChildOfClass("UIGradient"), "no bottom edge")
+ 			t.ok(main:FindFirstChildOfClass("UIStroke"), "outline")
+ 			c:tap(main)
+ 			t.eq(out.pressed, "main")
+diff --git a/tests/sim/ProfileScreens.spec.luau b/tests/sim/ProfileScreens.spec.luau
+index bba7b3d..2b82d7d 100644
+--- a/tests/sim/ProfileScreens.spec.luau
++++ b/tests/sim/ProfileScreens.spec.luau
+@@ -58,7 +58,7 @@ return function(t)
+ 			t.eq(c:find({ Name = "Total" }).Text, "63", c:tree())
+ 			t.ok(c:findText("61%"), c:tree())
+ 			t.ok(c:findText("People 12 - 7 · CPU 5 - 2"), c:tree())
+-			t.ok(c:find({ Name = "PracticeHead" }), c:tree())
++			t.ok(not c:find({ Name = "PracticeHead" }), c:tree())
+ 			c:shot("profile-" .. case[1])
+ 			t.ok(c:findText("Won against Sam"), c:tree())
+ 
+@@ -151,13 +151,20 @@ return function(t)
+ 			return list
+ 		end
+ 		t.eq(rows("ByGame"), { "8 Ball Pool", "Chess", "Mini Golf" })
+-		t.eq(#rows("Practice"), 3)
++		t.ok(not c:find({ Name = "Practice" }), "no practice section")
++		t.ok(out.data.marks["Game2048/practice"], "the bests are kept")
+ 		t.eq(c:find({ Name = "ByGameMore" }).Text, "Show all (5)")
+ 		t.ok(not c:find({ Name = "HeadToHead" }), "not on your own")
+ 		tap(world, c, "ByGameMore")
+-		t.eq(#rows("ByGame"), 5)
+-		tap(world, c, "ByGameMore")
+-		t.eq(#rows("ByGame"), 3)
++		t.eq(#rows("ByGame"), 3, "the card stays as it was")
++		local all = c:find({ Name = "GamesAll" })
++		t.ok(all, c:tree())
++		for _, id in { "Darts", "Filler" } do
++			t.ok(c:findText(if id == "Darts" then "Darts" else "Filler"), "in the window: " .. id)
++		end
++		c:shot("profile-all-games-320")
++		tap(world, c, "Close", 1)
++		t.ok(not c:find({ Name = "GamesAll" }))
+ 		c:reveal(c:find({ Name = "ByGameMore" }))
+ 		c:shot("profile-folded-320")
+ 
+diff --git a/tests/sim/Records2.spec.luau b/tests/sim/Records2.spec.luau
+index 8db5dae..296efc7 100644
+--- a/tests/sim/Records2.spec.luau
++++ b/tests/sim/Records2.spec.luau
+@@ -366,7 +366,7 @@ return function(t)
+ 		t.ok(not server:run(Records.restore, 101), "once")
+ 		world:advance(70)
+ 		profile = a:ok("Profile", { userId = 101 })
+-		t.eq(profile.xp, 55)
++		t.eq(profile.xp, 85)
+ 		t.eq(profile.total.w, 1)
+ 		t.eq(b:ok("Profile", { userId = 101 }).versus.total, { w = 0, l = 1, d = 0 })
+ 		board = b:ok("Leaderboard", { board = "all", period = "today", scope = "everyone" })
+diff --git a/tests/sim/Round5.spec.luau b/tests/sim/Round5.spec.luau
+new file mode 100644
+index 0000000..3fdeb05
+--- /dev/null
++++ b/tests/sim/Round5.spec.luau
+@@ -0,0 +1,188 @@
++--!nocheck
++-- What the owner asked for after playing the live game: choosing a level only
++-- selects it, end screens can be put away, lists open in their own window, the
++-- ways-to-play filter, the How to Play switch, and one font family everywhere.
++local PHONE = Vector2.new(390, 844)
++local SMALL = Vector2.new(320, 568)
++local PC = Vector2.new(1440, 810)
++
++return function(t)
++	local function boot(size)
++		local world = t.World.new({ pictures = true })
++		local server = world:startServer()
++		local c = server:join({ UserId = 1, Name = "Robin", viewport = size })
++		world:advance(3)
++		return world, server, c
++	end
++
++	local function tap(world, c, name, settle)
++		if name ~= "Close" and c:find({ Name = "HowTo" }) then
++			c:key(Enum.KeyCode.Escape)
++			world:advance(0.5)
++		end
++		local found = c:find({ Name = name, ClassName = "TextButton" })
++			or c:find({ Text = name, ClassName = "TextButton" })
++		t.ok(found, "no button " .. name .. "\n" .. c:tree())
++		c:reveal(found)
++		c:tap(found)
++		world:advance(settle or 0.7)
++	end
++
++	-- Every text on screen uses the buttons' family, and none is cut short.
++	local function words(c, where)
++		local wrong = {}
++		for _, x in
++			c:findAll(function(x)
++				return x:IsA("TextLabel") or x:IsA("TextButton") or x:IsA("TextBox")
++			end)
++		do
++			if x.Text ~= "" then
++				if not string.find(x.FontFace.Family, "FredokaOne") then
++					table.insert(wrong, `font: "{x.Text}" {x.FontFace.Family}`)
++				end
++				if not x.TextFits then
++					table.insert(wrong, `cut: "{x.Text}" at {x.TextSize} in {x.AbsoluteSize}`)
++				end
++			end
++		end
++		if #wrong > 0 then
++			print(where .. "\n" .. table.concat(wrong, "\n"))
++		end
++		for _, line in wrong do
++			t.ok(not string.find(line, "^font"), where .. " " .. line)
++		end
++	end
++
++	local function open(world, c, id)
++		tap(world, c, "SeeAll", 1)
++		tap(world, c, id, 1)
++	end
++
++	for _, case in { { "small", SMALL }, { "phone", PHONE }, { "pc", PC } } do
++		for _, theme in { "light", "dark" } do
++			local tag = `r5-{case[1]}-{theme}`
++			t.test(`the screens, {case[1]} {theme}`, function()
++				local world, _, c = boot(case[2])
++				local Theme = c:require(c.ctx.playerScripts.Client.Ui.Theme)
++				c:run(Theme.set, theme)
++				world:advance(0.5)
++				local function seen(name)
++					words(c, tag .. " " .. name)
++					c:shot(tag .. "-" .. name)
++				end
++				t.ok(c:findText("Real players: up to 60 XP a game"), "on the Play screen")
++				seen("home")
++				open(world, c, "TicTacToe")
++				tap(world, c, "Easy", 1)
++				t.ok(not c:find({ Name = "Match" }), "choosing a level starts nothing")
++				t.ok(c:findText("Real players: up to 60 XP a game"), c:tree())
++				t.ok(c:findText("CPU and practice: 5 XP, 100 a day at most"), c:tree())
++				seen("game")
++				tap(world, c, "PlayCpu", 3)
++				t.ok(c:find({ Name = "Match" }), "Play starts it")
++				if c:find({ Name = "HowTo" }) then
++					seen("howto")
++					c:key(Enum.KeyCode.Escape)
++				end
++				world:advance(70)
++				t.ok(c:find({ Name = "Result" }), c:tree())
++				t.ok(c:findText("Real players: up to 60 XP a game"), "against the CPU")
++				seen("result")
++				tap(world, c, "CloseResult", 1)
++				t.ok(not c:find({ Name = "Result" }))
++				seen("board")
++				tap(world, c, "SeeResult", 1)
++				t.ok(c:find({ Name = "Result" }))
++				tap(world, c, "CloseResult", 1)
++				tap(world, c, "Leave", 1)
++				t.ok(not c:find({ Name = "Match" }), "leaving works from the board")
++			end)
++		end
++	end
++
++	for _, case in { { "small", SMALL }, { "phone", PHONE }, { "pc", PC } } do
++		for _, theme in { "light", "dark" } do
++			local tag = `r5-{case[1]}-{theme}`
++			t.test(`tabs, {case[1]} {theme}`, function()
++				local world, server, c = boot(case[2])
++				server:run(function()
++					local Profiles = require(game:GetService("ServerScriptService").Server.Systems.Profiles)
++					local data = Profiles.data(1)
++					data.total = { w = 6, l = 2, d = 0 }
++					data.games = { MiniGolf = { w = 6, l = 2, d = 0, streak = 0, bestStreak = 4 } }
++					data.history = {}
++					for i = 1, 12 do
++						data.history[i] = {
++							game = "MiniGolf",
++							opponentId = 7,
++							opponent = "Sam",
++							outcome = "win",
++							at = os.time(),
++						}
++					end
++				end)
++				local Theme = c:require(c.ctx.playerScripts.Client.Ui.Theme)
++				c:run(Theme.set, theme)
++				world:advance(0.5)
++				local function seen(name)
++					words(c, tag .. " " .. name)
++					c:shot(tag .. "-" .. name)
++				end
++
++				tap(world, c, "Profile", 2)
++				seen("profile")
++				tap(world, c, "Levels", 1)
++				t.ok(c:findText("40 XP a game, 60 for a win, +25"), c:tree())
++				seen("levels")
++				tap(world, c, "Close", 1)
++				tap(world, c, "RecentMore", 1)
++				t.ok(c:find({ Name = "HistoryAll" }), c:tree())
++				seen("history")
++				tap(world, c, "Close", 1)
++				t.ok(not c:find({ Name = "HistoryAll" }))
++
++				tap(world, c, "Social", 2)
++				seen("social")
++
++				tap(world, c, "Settings", 2)
++				seen("settings")
++				local row = c:find({ Name = "How to Play popups" })
++				c:reveal(row)
++				c:tap(row)
++				world:advance(0.5)
++				local profile
++				server:run(function()
++					local Profiles = require(game:GetService("ServerScriptService").Server.Systems.Profiles)
++					profile = Profiles.data(1)
++				end)
++				t.eq(profile.settings.howTo, false, "saved as off")
++				t.ok(row:FindFirstChild("Cross", true).Visible, "a red cross when off")
++				t.ok(not row:FindFirstChild("Tick", true).Visible)
++				seen("settings-off")
++				tap(world, c, "WhatsNew", 1)
++				seen("whatsnew")
++				tap(world, c, "Close", 1)
++
++				tap(world, c, "Play", 2)
++				tap(world, c, "WayPractice", 1)
++				t.ok(not c:find({ Name = "TicTacToe", ClassName = "TextButton" }), "no practice in it")
++				seen("home-practice")
++				tap(world, c, "WayAgainst CPU", 1)
++				t.ok(c:find({ Name = "TicTacToe", ClassName = "TextButton" }), c:tree())
++				tap(world, c, "SeeAll", 1)
++				seen("allgames-cpu")
++				tap(world, c, "WayAgainst Others", 1)
++				tap(world, c, "WayAll", 1)
++				seen("allgames")
++				tap(world, c, "Back", 1)
++
++				tap(world, c, "SeeAll", 1)
++				tap(world, c, "TicTacToe", 1)
++				tap(world, c, "Medium", 0.5)
++				tap(world, c, "PlayCpu", 2)
++				t.ok(c:find({ Name = "Match" }), "Play starts it")
++				t.ok(not c:find({ Name = "HowTo" }), "switched off, it does not open itself")
++			end)
++		end
++	end
++end
+diff --git a/tests/sim/Server.spec.luau b/tests/sim/Server.spec.luau
+index 202d734..124f989 100644
+--- a/tests/sim/Server.spec.luau
++++ b/tests/sim/Server.spec.luau
+@@ -196,8 +196,8 @@ return function(t)
+ 		local endA, endB = play(world, a, b)
+ 		t.eq(endA.outcome, "win")
+ 		t.eq(endB.outcome, "loss")
+-		t.eq(endA.xp.gained, 55, "20 + 10 + first of day")
+-		t.eq(endB.xp.gained, 45)
++		t.eq(endA.xp.gained, 85, "40 + 20 + first of day")
++		t.eq(endB.xp.gained, 65)
+ 		t.eq(endA.versus.total, { w = 1, l = 0, d = 0 })
+ 		t.eq(endB.versus.games.TicTacToe, { w = 0, l = 1, d = 0 })
+ 		world:advance(0.5)
+@@ -210,7 +210,7 @@ return function(t)
+ 		end
+ 
+ 		local profile = b:ok("Profile", { userId = 101 })
+-		t.eq(profile.xp, 55)
++		t.eq(profile.xp, 85)
+ 		t.eq(profile.games.TicTacToe.w, 1)
+ 		t.eq(profile.games.TicTacToe.best, nil, "a streak game keeps no score")
+ 		t.eq(profile.games.TicTacToe.bestStreak, 1)
+@@ -844,7 +844,7 @@ return function(t)
+ 
+ 		local fresh = world:startServer()
+ 		local a2 = join(fresh, 101, "Ann")
+-		t.eq(a2.boot.profile.xp, 55)
++		t.eq(a2.boot.profile.xp, 85)
+ 		t.eq(a2.boot.profile.total, { w = 1, l = 0, d = 0 })
+ 		t.eq(a2.boot.settings.theme, "dark")
+ 		-- Bob is offline: read without taking his session.
+@@ -874,7 +874,7 @@ return function(t)
+ 		world:advance(20)
+ 		local endA, endB = play(world, a2, b2)
+ 		t.eq(endA.xp.gained, 0)
+-		t.eq(endB.xp.gained, 20, "the one whose data did load")
++		t.eq(endB.xp.gained, 40, "the one whose data did load")
+ 		t.eq(endA.versus, nil)
+ 		a2.h:leave()
+ 		world:advance(5)
+@@ -882,7 +882,7 @@ return function(t)
+ 		world.dataStoreFailure = nil
+ 		world:advance(30, { dt = 0.1 })
+ 		local a3 = join(server, 101, "Ann")
+-		t.eq(a3.boot.profile.xp, 55, "what was saved before is intact")
++		t.eq(a3.boot.profile.xp, 85, "what was saved before is intact")
+ 		t.eq(a3.boot.profile.total, { w = 1, l = 0, d = 0 })
+ 		world:expectErrors()
+ 	end)
+diff --git a/tests/unit/Xp.spec.luau b/tests/unit/Xp.spec.luau
+new file mode 100644
+index 0000000..d06c2d2
+--- /dev/null
++++ b/tests/unit/Xp.spec.luau
+@@ -0,0 +1,24 @@
++local Shop = require("../../src/shared/Shop")
++local Xp = require("../../src/shared/Xp")
++local t = require("./t")
++
++t.test("a real person's game pays far more than the computer", function()
++	t.eq(Xp.FINISH, 40)
++	t.eq(Xp.WIN, 20)
++	t.eq(Xp.CPU, 5)
++	t.eq(Xp.CPU_DAILY_CAP, 100)
++	-- Even halved, for the same person over and over, it pays several times more.
++	t.ok(Xp.FINISH // 2 >= Xp.CPU * 4)
++end)
++
++t.test("the words shown say what is paid", function()
++	t.eq(Xp.peopleLine(), "Real players: up to 60 XP a game")
++	t.eq(Xp.soloLine(), "CPU and practice: 5 XP, 100 a day at most")
++end)
++
++t.test("nothing sold gives XP", function()
++	for _, item in Shop.items do
++		local words = string.lower(item.key .. " " .. item.name)
++		t.ok(not string.find(words, "xp") and not string.find(words, "boost"), words)
++	end
++end)

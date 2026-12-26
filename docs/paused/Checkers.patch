@@ -1,0 +1,1665 @@
+diff --git a/docs/art/store-art.js b/docs/art/store-art.js
+index 5075642..4d2fb80 100644
+--- a/docs/art/store-art.js
++++ b/docs/art/store-art.js
+@@ -43,7 +43,7 @@ const games = {
+   // tile shuffle: Shuffleboard
+   // tile coloursort: ColourSort
+   // tile memory: MemoryMatch
+-  // tile checkers: Checkers
++  checkers: ['#d9574a', () => R(24, 24, 152, 152, 16, '#fff3df', 8) + rep(16, i => { const x = i % 4, y = i >> 2; return (x + y) % 2 ? R(28 + x * 36, 28 + y * 36, 36, 36, 0, '#8a5a3c', 0) : ''; }) + C(72, 132, 34, '#5aa5ff', 7) + C(72, 132, 18, 'none', 6) + C(128, 72, 34, '#ff8275', 7) + P('M128 56 L144 72 L128 88 L112 72 Z', 'none', 6) + P('M70 82 Q78 34 118 30', 'none', 8) + P('M106 18 L122 30 L108 44', 'none', 8)],
+   // tile reversi: Reversi
+   // tile archery: Archery
+   // tile emoji: EmojiRiddles
+diff --git a/src/client/Games/CheckersView.luau b/src/client/Games/CheckersView.luau
+new file mode 100644
+index 0000000..9aeac4a
+--- /dev/null
++++ b/src/client/Games/CheckersView.luau
+@@ -0,0 +1,531 @@
++--!strict
++-- Checkers with your side at the bottom. Tap a piece then a lit square, or drag.
++-- Pieces that have to jump are ringed. Yours carry a circle, theirs a diamond.
++local ReplicatedStorage = game:GetService("ReplicatedStorage")
++local UserInputService = game:GetService("UserInputService")
++
++local Kit = require(script.Parent.Parent.Ui.Kit)
++local Maid = require(script.Parent.Parent.Ui.Maid)
++local Motion = require(script.Parent.Parent.Ui.Motion)
++local Sound = require(script.Parent.Parent.Ui.Sound)
++local Theme = require(script.Parent.Parent.Ui.Theme)
++local Board = require(ReplicatedStorage.Shared.Games.Checkers.Board)
++local Types = require(ReplicatedStorage.Shared.Types)
++
++local NOTE, GAP = 24, 4
++local GLIDE = 0.22
++local DRAG_START = 8 -- pixels before a press becomes a drag
++
++type Press = { input: InputObject, square: number, start: Vector3, dragging: boolean, again: boolean }
++type Piece = { frame: Frame, scale: UIScale, value: number }
++
++local View = {}
++
++function View.mount(ctx: Types.ViewContext): Types.GameView
++	local maid = Maid.new()
++	local seat = ctx.seat
++	local current: any = ctx.state
++	local white: boolean = current.white == seat
++	local side = if white then 1 else -1
++	local myTurn = false -- the frame says this side may move
++	local predicted: { from: number, to: number }? = nil -- drawn, waiting for the server
++	local selected: number? = nil
++	local press: Press? = nil
++	local alive = true
++
++	local board: { number } = {}
++	local pieces: { [number]: Piece } = {}
++	local squares: { TextButton } = {}
++	local marks: { Instance } = {}
++
++	local root = maid:add(Kit.group({ Name = "Checkers", Parent = ctx.parent }))
++	local stack = Kit.group({
++		AnchorPoint = Vector2.new(0.5, 0.5),
++		Position = UDim2.fromScale(0.5, 0.5),
++		Parent = root,
++	})
++	local note = Kit.text("", Theme.Size.Body, {
++		Name = "Note",
++		Size = UDim2.new(1, 0, 0, NOTE),
++		TextXAlignment = Enum.TextXAlignment.Center,
++		Parent = stack,
++	})
++	local base = Kit.new("Frame", {
++		Name = "Board",
++		Position = UDim2.fromOffset(0, NOTE + GAP),
++		Theme = { BackgroundColor3 = "quiet" },
++		Parent = stack,
++	})
++	local under = Kit.group({ Name = "Squares", ZIndex = 1, Parent = base })
++	local field = Kit.group({ Name = "Pieces", ZIndex = 2, Parent = base })
++	local over = Kit.group({ Name = "Marks", ZIndex = 3, Parent = base })
++
++	-- Column and row on screen, 0..7 from the top left.
++	local function cell(square: number): (number, number)
++		local file, rank = (square - 1) % 8, (square - 1) // 8
++		if white then
++			return file, 7 - rank
++		end
++		return 7 - file, rank
++	end
++
++	local function spot(square: number): UDim2
++		local column, row = cell(square)
++		return UDim2.fromScale((column + 0.5) / 8, (row + 0.5) / 8)
++	end
++
++	local function squareAt(position: Vector3): number?
++		local at, size = base.AbsolutePosition, base.AbsoluteSize
++		local column = math.floor((position.X - at.X) / size.X * 8)
++		local row = math.floor((position.Y - at.Y) / size.Y * 8)
++		if column < 0 or column > 7 or row < 0 or row > 7 then
++			return nil
++		end
++		if white then
++			return (7 - row) * 8 + column + 1
++		end
++		return row * 8 + (7 - column) + 1
++	end
++
++	local function mine(piece: number): boolean
++		return piece * side > 0
++	end
++
++	-- A centred part of a piece, sized as a share of it.
++	local function part(parent: Instance, x: number, y: number, w: number, h: number): Frame
++		return Kit.new("Frame", {
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			Position = UDim2.fromScale(x, y),
++			Size = UDim2.fromScale(w, h),
++			Theme = { BackgroundColor3 = "onColor" },
++			Parent = parent,
++		})
++	end
++
++	local function newPiece(value: number): Piece
++		local own = mine(value)
++		local colour: Theme.Token = if own then "you" else "opp"
++		local frame = Kit.new("Frame", {
++			Name = "Piece",
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			Size = UDim2.fromScale(1 / 8, 1 / 8),
++			BackgroundTransparency = 1,
++			Parent = field,
++		})
++		local function disc(y: number, token: Theme.Token): Frame
++			local made = part(frame, 0.5, y, 0.8, 0.8)
++			Theme.bind(made, { BackgroundColor3 = token })
++			Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = made })
++			Kit.new("UIStroke", { Thickness = 1.5, Theme = { Color = "onColor" }, Parent = made })
++			return made
++		end
++		disc(0.53, colour) -- the edge of the disc, for some depth
++		local top = disc(0.47, colour)
++		local mark = part(top, 0.5, 0.5, if own then 0.68 else 0.5, if own then 0.68 else 0.5)
++		mark.Name = "Mark"
++		mark.BackgroundTransparency = 1
++		mark.Rotation = if own then 0 else 45
++		if own then
++			Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = mark })
++		end
++		Kit.new("UIStroke", { Thickness = 2, Theme = { Color = "onColor" }, Parent = mark })
++		if math.abs(value) == 2 then
++			local crown = part(top, 0.5, 0.5, 1, 1)
++			crown.Name = "Crown"
++			crown.BackgroundTransparency = 1
++			part(crown, 0.5, 0.62, 0.46, 0.13)
++			for i, x in { 0.32, 0.5, 0.68 } do
++				local point = part(crown, x, if i == 2 then 0.43 else 0.48, 0.14, 0.14)
++				point.Rotation = 45
++				part(crown, x, 0.54, 0.09, 0.1)
++			end
++		end
++		local scale = Kit.new("UIScale", { Parent = frame })
++		return { frame = frame, scale = scale, value = value }
++	end
++
++	local function place(square: number, value: number)
++		board[square] = value
++		local made = newPiece(value)
++		made.frame.Position = spot(square)
++		pieces[square] = made
++	end
++
++	-- Highlights ----------------------------------------------------------------
++
++	local function myTurnNow(): boolean
++		return myTurn and not predicted and not current.done and current.turn == seat
++	end
++
++	local function hops(): { Board.Hop }
++		return if myTurnNow() then Board.hops(board, side, current.chain) else {}
++	end
++
++	local function targets(from: number): { number }
++		local out: { number } = {}
++		for _, hop in hops() do
++			if hop.from == from then
++				table.insert(out, hop.to)
++			end
++		end
++		return out
++	end
++
++	local function mark(parent: Instance, size: number, see: number, token: Theme.Token): Frame
++		local frame = Kit.new("Frame", {
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			Position = UDim2.fromScale(0.5, 0.5),
++			Size = UDim2.fromScale(size, size),
++			BackgroundTransparency = see,
++			Theme = { BackgroundColor3 = token },
++			Parent = parent,
++		})
++		table.insert(marks, frame)
++		return frame
++	end
++
++	local function onTop(square: number, size: number): Frame
++		local frame = mark(over, size / 8, 0, "you")
++		frame.Position = spot(square)
++		Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = frame })
++		return frame
++	end
++
++	local function refresh()
++		for _, old in marks do
++			old:Destroy()
++		end
++		marks = {}
++		local last = predicted or current.last
++		if last then
++			mark(squares[last.from], 1, 0.65, "near")
++			mark(squares[last.to], 1, 0.5, "near")
++		end
++		local open = hops()
++		local jumping = open[1] ~= nil and open[1].over ~= nil
++		if jumping then
++			local ringed: { [number]: boolean } = {}
++			for _, hop in open do
++				if not ringed[hop.from] then
++					ringed[hop.from] = true
++					local frame = onTop(hop.from, 0.94)
++					frame.Name = "Must"
++					frame.BackgroundTransparency = 1
++					Kit.new("UIStroke", { Thickness = 3, Theme = { Color = "good" }, Parent = frame })
++				end
++			end
++		end
++		if selected then
++			mark(squares[selected], 1, 0.35, "you")
++			for _, to in targets(selected) do
++				local dot = onTop(to, 0.36)
++				dot.Name = "Target"
++				Kit.new("UIStroke", { Thickness = 2, Theme = { Color = "onColor" }, Parent = dot })
++			end
++		end
++		note.Text = if not jumping then "" elseif current.chain > 0 then "Jump again!" else "You must jump"
++	end
++
++	local function deselect()
++		selected = nil
++		refresh()
++	end
++
++	-- Moving pieces -------------------------------------------------------------
++
++	local function redraw()
++		for _, piece in pieces do
++			piece.frame:Destroy()
++		end
++		pieces = {}
++		board = table.create(64, 0)
++		for square, value in current.board do
++			if value ~= 0 then
++				place(square, value)
++			end
++		end
++		refresh()
++	end
++
++	-- A jumped piece shrinks away.
++	local function remove(square: number)
++		local piece = pieces[square]
++		if not piece then
++			return
++		end
++		pieces[square] = nil
++		board[square] = 0
++		Motion.to(piece.scale, 0.3, { Scale = 0 })
++		task.delay(0.31, function()
++			if alive then
++				piece.frame:Destroy()
++			end
++		end)
++	end
++
++	-- `move` is an event from the server, or our own prediction shaped like one.
++	local function animate(move: any, instant: boolean)
++		local piece = pieces[move.from]
++		if not piece then
++			return
++		end
++		pieces[move.from] = nil
++		pieces[move.to] = piece
++		board[move.to], board[move.from] = piece.value, 0
++		if move.over then
++			remove(move.over)
++		end
++		if instant or Motion.reduced() then
++			piece.frame.Position = spot(move.to)
++		else
++			piece.frame.ZIndex = 2
++			Motion.to(piece.frame, GLIDE, { Position = spot(move.to) })
++			task.delay(GLIDE, function()
++				if alive and piece.frame.Parent then
++					piece.frame.ZIndex = 1
++				end
++			end)
++		end
++		if move.crowned then
++			piece.frame:Destroy()
++			place(move.to, piece.value * 2)
++			Motion.pop(pieces[move.to].frame, 0.5)
++		end
++		Sound.play("place")
++	end
++
++	-- Draws our move at once, then sends it.
++	local function commit(from: number, to: number, instant: boolean)
++		local value = board[from]
++		local far = if side > 0 then to > 56 else to <= 8
++		local jumped = math.abs((to - 1) % 8 - (from - 1) % 8) == 2
++		predicted = { from = from, to = to }
++		selected = nil
++		animate({
++			from = from,
++			to = to,
++			over = if jumped then (from + to) // 2 else nil,
++			crowned = math.abs(value) == 1 and far,
++		}, instant)
++		refresh()
++		ctx.act({ from = from, to = to })
++	end
++
++	-- Input -----------------------------------------------------------------------
++
++	local function down(square: number, input: InputObject)
++		if press or not myTurnNow() then
++			return
++		end
++		if selected and table.find(targets(selected), square) then
++			commit(selected, square, false)
++		elseif mine(board[square]) and #targets(square) > 0 then
++			local again = selected == square
++			selected = square
++			press =
++				{ input = input, square = square, start = input.Position, dragging = false, again = again }
++			Sound.play("tap")
++			refresh()
++		else
++			-- A piece that may not move while another has to jump.
++			local open = hops()
++			if mine(board[square]) and open[1] and open[1].over then
++				Sound.play("bad")
++				Motion.pulse(note, 1, 1.15)
++			end
++			-- In the middle of a run the jumping piece stays picked.
++			selected = if current.chain > 0 then current.chain else nil
++			refresh()
++		end
++	end
++
++	local function held(input: InputObject): Press?
++		local now = press
++		if not now then
++			return nil
++		end
++		if now.input.UserInputType == Enum.UserInputType.Touch then
++			return if input == now.input then now else nil
++		end
++		local kind = input.UserInputType
++		return if kind == Enum.UserInputType.MouseMovement or kind == Enum.UserInputType.MouseButton1
++			then now
++			else nil
++	end
++
++	local function drop()
++		local now = press
++		press = nil
++		if now and now.dragging then
++			local piece = pieces[now.square]
++			if piece then
++				piece.frame.ZIndex = 1
++				piece.frame.Position = spot(now.square)
++				piece.scale.Scale = 1
++			end
++		end
++	end
++
++	for square = 1, 64 do
++		local column, row = cell(square)
++		local button: TextButton = Kit.new("TextButton", {
++			Name = Board.name(square),
++			Position = UDim2.fromScale(column / 8, row / 8),
++			Size = UDim2.fromScale(1 / 8, 1 / 8),
++			Theme = { BackgroundColor3 = "well" },
++			Parent = under,
++		})
++		squares[square] = button
++		button.InputBegan:Connect(function(input: InputObject)
++			local kind = input.UserInputType
++			if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
++				down(square, input)
++			end
++		end)
++	end
++
++	maid:add(UserInputService.InputChanged:Connect(function(input: InputObject)
++		local now = held(input)
++		if not now then
++			return
++		end
++		local piece = pieces[now.square]
++		if not piece then
++			return
++		end
++		if not now.dragging then
++			if (input.Position - now.start).Magnitude < DRAG_START then
++				return
++			end
++			now.dragging = true
++			piece.frame.ZIndex = 5
++			-- Bigger under a finger, so it can still be seen.
++			piece.scale.Scale = if now.input.UserInputType == Enum.UserInputType.Touch then 1.5 else 1.15
++		end
++		local at, size = base.AbsolutePosition, base.AbsoluteSize
++		piece.frame.Position =
++			UDim2.fromScale((input.Position.X - at.X) / size.X, (input.Position.Y - at.Y) / size.Y)
++	end))
++	maid:add(UserInputService.InputEnded:Connect(function(input: InputObject)
++		local now = held(input)
++		if not now then
++			return
++		end
++		local dragged = now.dragging
++		drop()
++		if not dragged then
++			if now.again and current.chain == 0 then
++				deselect()
++			end
++			return
++		end
++		local to = squareAt(input.Position)
++		if to and table.find(targets(now.square), to) then
++			commit(now.square, to, true)
++		else
++			refresh()
++		end
++	end))
++
++	-- Layout and theme --------------------------------------------------------
++
++	local function layout()
++		local size = root.AbsoluteSize
++		local width = math.floor(math.min(size.X, size.Y - NOTE - GAP) / 8) * 8
++		if width <= 0 then
++			return
++		end
++		stack.Size = UDim2.fromOffset(width, width + NOTE + GAP)
++		base.Size = UDim2.fromOffset(width, width)
++	end
++
++	-- Both tones are mixed from the colour underneath, differently in each theme.
++	local painted = ""
++	local function paint()
++		if painted == Theme.name then
++			return
++		end
++		painted = Theme.name
++		local light, dark = 0.06, 0.5
++		if painted == "dark" then
++			light, dark = 0.72, 0.3
++		end
++		for square, button in squares do
++			local isDark = ((square - 1) % 8 + (square - 1) // 8) % 2 == 0
++			button.BackgroundTransparency = if isDark then dark else light
++		end
++	end
++
++	redraw()
++	paint()
++	layout()
++	maid:add(root:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout))
++	maid:add(base:GetPropertyChangedSignal("BackgroundColor3"):Connect(paint))
++
++	local function matches(): boolean
++		for square = 1, 64 do
++			if board[square] ~= current.board[square] then
++				return false
++			end
++		end
++		return true
++	end
++
++	-- In the middle of a run the piece that must jump on is picked already.
++	local function pickChain()
++		if myTurnNow() and current.chain > 0 then
++			selected = current.chain
++		end
++		refresh()
++	end
++
++	local function update(state: any, events: { Types.Event })
++		current = state
++		local finished = false
++		for _, event in events do
++			if event.kind == "resync" then
++				predicted, selected = nil, nil
++				drop()
++				redraw()
++			elseif event.kind == "move" then
++				if event.seat == seat and predicted then
++					predicted = nil
++				else
++					drop()
++					selected = nil
++					animate(event, false)
++					Motion.wait(GLIDE)
++				end
++			elseif event.kind == "over" then
++				finished = true
++			end
++		end
++		if not predicted and not matches() then
++			redraw()
++		end
++		if finished then
++			predicted, selected = nil, nil
++			refresh()
++			Motion.wait(0.9)
++		end
++		pickChain()
++	end
++
++	return {
++		update = update,
++		setTurn = function(value: boolean)
++			myTurn = value
++			if not value then
++				drop()
++				selected = nil
++			end
++			pickChain()
++		end,
++		destroy = function()
++			alive = false
++			maid:clean()
++		end,
++	}
++end
++
++return View
+diff --git a/src/client/Screens/Icons.luau b/src/client/Screens/Icons.luau
+index 5e7f3e5..60a54ce 100644
+--- a/src/client/Screens/Icons.luau
++++ b/src/client/Screens/Icons.luau
+@@ -524,7 +524,20 @@ end
+ 
+ -- icon MemoryMatch
+ 
+--- icon Checkers
++function drawings.Checkers(root, s)
++	-- a corner of the board: their piece about to be jumped, and yours
++	for row = 0, 2 do
++		for column = 0, 2 do
++			local token: Theme.Token = if (row + column) % 2 == 0 then "quiet" else "well"
++			box(root, 20 + column * 30, 20 + row * 30, 30, 30, token, 0.12)
++		end
++	end
++	dot(root, 25, 75, 38, "you")
++	ring(root, 25, 75, 19, "onColor", 2.5 * s)
++	dot(root, 50, 50, 38, "opp")
++	box(root, 50, 50, 14, 14, "onColor", 0.12, 45)
++	dot(root, 75, 25, 26, "you")
++end
+ 
+ -- icon Reversi
+ 
+diff --git a/src/client/Screens/MatchText.luau b/src/client/Screens/MatchText.luau
+index 05fae5b..84cf02d 100644
+--- a/src/client/Screens/MatchText.luau
++++ b/src/client/Screens/MatchText.luau
+@@ -40,7 +40,9 @@ local PLAIN = {
+ 	-- reason Shuffleboard
+ 	-- reason ColourSort
+ 	-- reason MemoryMatch
+-	-- reason Checkers
++	["no moves"] = "No moves left",
++	["all taken"] = "Every piece taken",
++	["forty moves"] = "Forty moves with no jump or crown",
+ 	-- reason Reversi
+ 	-- reason Archery
+ 	-- reason EmojiRiddles
+diff --git a/src/shared/Catalog.luau b/src/shared/Catalog.luau
+index a41b09f..93cafd4 100644
+--- a/src/shared/Catalog.luau
++++ b/src/shared/Catalog.luau
+@@ -560,7 +560,10 @@ local games: { Types.GameInfo } = {
+ 		name = "Checkers",
+ 		category = "board",
+ 		blurb = "Jump and crown",
+-		howTo = { "Jump over the other pieces to capture them." },
++		howTo = {
++			"Move diagonally. Jump a piece to take it.",
++			"If you can jump, you must. Cross the board to be crowned.",
++		},
+ 	},
+ 	{
+ 		id = "Reversi",
+diff --git a/src/shared/Games/Checkers/Board.luau b/src/shared/Games/Checkers/Board.luau
+new file mode 100644
+index 0000000..41f41ac
+--- /dev/null
++++ b/src/shared/Games/Checkers/Board.luau
+@@ -0,0 +1,147 @@
++--!strict
++-- The 8x8 board: a1 = 1, h8 = 64, played on the dark squares (a1 is dark).
++-- 1 is a man and 2 a king of the side that moves up; -1 and -2 move down.
++local Board = {}
++
++export type Hop = { from: number, to: number, over: number? }
++export type Turn = { hops: { Hop }, board: { number }, takes: boolean }
++
++type Line = { step: number, jump: number? }
++-- For each square the four diagonals: two upward first, then two downward.
++local LINES: { { Line | false } } = {}
++for square = 1, 64 do
++	local file, rank = (square - 1) % 8, (square - 1) // 8
++	local lines: { Line | false } = table.create(4, false)
++	for i, d in { { -1, 1 }, { 1, 1 }, { -1, -1 }, { 1, -1 } } do
++		local function at(far: number): number?
++			local f, r = file + d[1] * far, rank + d[2] * far
++			return if f >= 0 and f < 8 and r >= 0 and r < 8 then r * 8 + f + 1 else nil
++		end
++		local step = at(1)
++		lines[i] = if step then { step = step, jump = at(2) } else false
++	end
++	LINES[square] = lines
++end
++
++function Board.name(square: number): string
++	local file = (square - 1) % 8
++	return string.sub("abcdefgh", file + 1, file + 1) .. tostring((square - 1) // 8 + 1)
++end
++
++function Board.start(): { number }
++	local board = table.create(64, 0)
++	for square = 1, 64 do
++		local file, rank = (square - 1) % 8, (square - 1) // 8
++		if (file + rank) % 2 == 0 then
++			board[square] = if rank < 3 then 1 elseif rank > 4 then -1 else 0
++		end
++	end
++	return board
++end
++
++local function dirs(piece: number): (number, number)
++	if piece == 1 then
++		return 1, 2
++	elseif piece == -1 then
++		return 3, 4
++	end
++	return 1, 4
++end
++
++local function jumps(board: { number }, from: number, out: { Hop })
++	local piece = board[from]
++	local first, last = dirs(piece)
++	for i = first, last do
++		local line = LINES[from][i]
++		if line and line.jump and board[line.step] * piece < 0 and board[line.jump] == 0 then
++			table.insert(out, { from = from, to = line.jump, over = line.step })
++		end
++	end
++end
++
++-- The single steps or jumps `side` (1 or -1) may make now. `chain` is the square
++-- of a piece in the middle of a run of jumps, else 0. Jumping is compulsory.
++function Board.hops(board: { number }, side: number, chain: number): { Hop }
++	local out: { Hop } = {}
++	if chain > 0 then
++		jumps(board, chain, out)
++		return out
++	end
++	for from = 1, 64 do
++		if board[from] * side > 0 then
++			jumps(board, from, out)
++		end
++	end
++	if #out > 0 then
++		return out
++	end
++	for from = 1, 64 do
++		local piece = board[from]
++		if piece * side > 0 then
++			local first, last = dirs(piece)
++			for i = first, last do
++				local line = LINES[from][i]
++				if line and board[line.step] == 0 then
++					table.insert(out, { from = from, to = line.step })
++				end
++			end
++		end
++	end
++	return out
++end
++
++-- Makes a legal hop. Returns whether it crowned, and whether the same piece
++-- must jump again (never right after being crowned).
++function Board.make(board: { number }, hop: Hop): (boolean, boolean)
++	local piece = board[hop.from]
++	board[hop.from] = 0
++	local far = if piece > 0 then hop.to > 56 else hop.to <= 8
++	local crowned = math.abs(piece) == 1 and far
++	board[hop.to] = if crowned then piece * 2 else piece
++	if not hop.over then
++		return crowned, false
++	end
++	board[hop.over] = 0
++	if crowned then
++		return true, false
++	end
++	local more: { Hop } = {}
++	jumps(board, hop.to, more)
++	return false, #more > 0
++end
++
++-- Every whole turn open to `side`, a run of jumps counting as one.
++function Board.turns(board: { number }, side: number, chain: number): { Turn }
++	local out: { Turn } = {}
++	local function follow(from: { number }, hops: { Hop }, done: { Hop })
++		for _, hop in hops do
++			local after = table.clone(from)
++			local _, again = Board.make(after, hop)
++			local path = table.clone(done)
++			table.insert(path, hop)
++			if again then
++				follow(after, Board.hops(after, side, hop.to), path)
++			else
++				table.insert(out, { hops = path, board = after, takes = hop.over ~= nil })
++			end
++		end
++	end
++	follow(board, Board.hops(board, side, chain), {})
++	return out
++end
++
++function Board.key(board: { number }, side: number): string
++	local parts = table.create(33, "")
++	local n = 0
++	for square = 1, 64 do
++		local file, rank = (square - 1) % 8, (square - 1) // 8
++		if (file + rank) % 2 == 0 then
++			n += 1
++			parts[n] = string.char(67 + board[square])
++		end
++	end
++	parts[33] = if side > 0 then "+" else "-"
++	return table.concat(parts)
++end
++
++return Board
+diff --git a/src/shared/Games/Checkers/Cpu.luau b/src/shared/Games/Checkers/Cpu.luau
+new file mode 100644
+index 0000000..0966e59
+--- /dev/null
++++ b/src/shared/Games/Checkers/Cpu.luau
+@@ -0,0 +1,44 @@
++--!strict
++-- easy: looks one turn ahead and sometimes just moves something.
++-- medium: thinks of the reply, with a little fuzziness.
++-- hard: three turns ahead and seldom careless.
++local Board = require("./Board")
++local Rules = require("./Rules")
++local Search = require("./Search")
++
++local Cpu = {}
++
++-- How often each level moves without looking, then how it searches when it does.
++local LEVELS: { [string]: { slip: number, depth: number, noise: number } } = {
++	easy = { slip = 0.2, depth = 2, noise = 60 },
++	medium = { slip = 0.1, depth = 2, noise = 30 },
++	hard = { slip = 0.04, depth = 3, noise = 20 },
++}
++
++local function think(state: Rules.State, seat: number, level: string, rng: any): Board.Hop
++	local side = Rules.side(state, seat)
++	local how = LEVELS[level] or LEVELS.medium
++	if rng:chance(how.slip) then
++		return rng:pick(Board.hops(state.board, side, state.chain))
++	end
++	return Search.best(state.board, side, state.chain, {
++		depth = how.depth,
++		noise = how.noise,
++		nodes = 5000,
++		rng = rng,
++		history = state.keys,
++	})
++end
++
++function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, _now: number): (number, any?)
++	if state.done or state.turn ~= seat then
++		return 0.3, nil
++	end
++	-- Long enough for the last move to glide home.
++	local wait = rng:range(0.6, 1.2)
++	local began = os.clock()
++	local hop = think(state, seat, level, rng)
++	return math.max(0.4, wait - (os.clock() - began)), { from = hop.from, to = hop.to }
++end
++
++return Cpu
+diff --git a/src/shared/Games/Checkers/Rules.luau b/src/shared/Games/Checkers/Rules.luau
+new file mode 100644
+index 0000000..e2e8b56
+--- /dev/null
++++ b/src/shared/Games/Checkers/Rules.luau
+@@ -0,0 +1,162 @@
++--!strict
++-- Checkers (English draughts). The seat that moves first plays up the board.
++-- Action: { from = 1..64, to = 1..64 }, one step or one jump. A run of jumps is
++-- several actions: the turn stays until that piece can jump no further.
++local Check = require("../../Check")
++local Types = require("../../Types")
++local Board = require("./Board")
++local Search = require("./Search")
++
++export type State = {
++	board: { number },
++	white: number, -- which seat moves up
++	turn: number,
++	chain: number, -- square of the piece that must jump again, else 0
++	quiet: number, -- turns by either side since a capture or crowning
++	keys: { string }, -- earlier positions that could still come back
++	last: { from: number, to: number }?,
++	taken: { number }, -- by seat: pieces that seat has captured
++	done: boolean,
++	winner: number,
++	reason: string,
++}
++
++-- Forty moves by each side.
++local QUIET_LIMIT = 80
++
++local Rules = { turnSeconds = 45 }
++
++function Rules.side(state: State, seat: number): number
++	return if seat == state.white then 1 else -1
++end
++
++function Rules.new(_seed: number, first: number): State
++	local board = Board.start()
++	return {
++		board = board,
++		white = first,
++		turn = first,
++		chain = 0,
++		quiet = 0,
++		keys = { Board.key(board, 1) },
++		taken = { 0, 0 },
++		done = false,
++		winner = 0,
++		reason = "",
++	}
++end
++
++function Rules.turn(state: State): number
++	return state.turn
++end
++
++local function find(state: State, action: any): Board.Hop?
++	if not Check.int(action.from, 1, 64) or not Check.int(action.to, 1, 64) then
++		return nil
++	end
++	for _, hop in Board.hops(state.board, Rules.side(state, state.turn), state.chain) do
++		if hop.from == action.from and hop.to == action.to then
++			return hop
++		end
++	end
++	return nil
++end
++
++function Rules.validate(state: State, seat: number, action: unknown, _now: number): boolean
++	if state.done or state.turn ~= seat or type(action) ~= "table" then
++		return false
++	end
++	return find(state, action) ~= nil
++end
++
++function Rules.apply(state: State, seat: number, action: any, _now: number): { Types.Event }
++	local hop = find(state, action) :: Board.Hop
++	local man = math.abs(state.board[hop.from]) == 1
++	local board = table.clone(state.board)
++	local crowned, again = Board.make(board, hop)
++	state.board = board
++	state.last = { from = hop.from, to = hop.to }
++	if hop.over then
++		state.taken[seat] += 1
++	end
++	local event: Types.Event = {
++		kind = "move",
++		seat = seat,
++		from = hop.from,
++		to = hop.to,
++		over = hop.over,
++		crowned = crowned,
++		again = again,
++	}
++	if hop.over or crowned then
++		state.quiet = 0
++	else
++		state.quiet += 1
++	end
++	if again then
++		state.chain = hop.to
++		return { event }
++	end
++	state.chain = 0
++	state.turn = 3 - seat
++
++	-- After a capture or a man's move no earlier position can come back.
++	if hop.over or man then
++		table.clear(state.keys)
++	end
++	local side = Rules.side(state, state.turn)
++	local key = Board.key(board, side)
++	local repeats = 0
++	for _, earlier in state.keys do
++		repeats += if earlier == key then 1 else 0
++	end
++	table.insert(state.keys, key)
++
++	local reason: string? = nil
++	if #Board.hops(board, side, 0) == 0 then
++		local left = false
++		for _, piece in board do
++			left = left or piece * side > 0
++		end
++		reason, state.winner = if left then "no moves" else "all taken", seat
++	elseif repeats >= 2 then
++		reason = "repetition"
++	elseif state.quiet >= QUIET_LIMIT then
++		reason = "forty moves"
++	end
++	if reason then
++		state.done, state.reason = true, reason
++		-- Time for the last move to be seen before the result covers it.
++		event.pause = 1
++		return { event, { kind = "over", seat = state.winner, reason = reason } }
++	end
++	return { event }
++end
++
++-- A quick, sensible move for a player whose time ran out.
++function Rules.timeout(state: State, seat: number): any
++	local side = Rules.side(state, seat)
++	local hop = Search.best(state.board, side, state.chain, { depth = 2, history = state.keys })
++	return { from = hop.from, to = hop.to }
++end
++
++function Rules.result(state: State): Types.Result?
++	if not state.done then
++		return nil
++	end
++	return { winner = state.winner, reason = state.reason }
++end
++
++function Rules.view(state: State, _seat: number): any
++	return {
++		board = state.board,
++		white = state.white,
++		turn = state.turn,
++		chain = state.chain,
++		last = state.last,
++		score = { state.taken[1], state.taken[2] },
++		done = state.done,
++	}
++end
++
++return Rules
+diff --git a/src/shared/Games/Checkers/Search.luau b/src/shared/Games/Checkers/Search.luau
+new file mode 100644
+index 0000000..247a256
+--- /dev/null
++++ b/src/shared/Games/Checkers/Search.luau
+@@ -0,0 +1,150 @@
++--!strict
++-- A small alpha-beta search over whole turns. A position with a jump waiting is
++-- never judged: the search plays it out first.
++local Breathe = require("../../Breathe")
++local Board = require("./Board")
++
++export type Options = {
++	depth: number, -- deepest to look
++	nodes: number?, -- stop deepening after about this many positions
++	noise: number?, -- random points added to each choice
++	rng: any?,
++	history: { string }?, -- earlier positions, so a draw by repeating is seen
++}
++
++local Search = {}
++
++local WIN = 100000
++local SLICE = 150 -- positions between pauses
++
++local nodes, limit = 0, 0
++local stopped = false
++
++local function judge(board: { number }, side: number): number
++	local score, material = 0, 0
++	local kings: { number } = {}
++	local others: { number } = {}
++	local count = 0
++	for square = 1, 64 do
++		local piece = board[square]
++		if piece ~= 0 then
++			local sign = if piece > 0 then 1 else -1
++			local file, rank = (square - 1) % 8, (square - 1) // 8
++			local worth
++			count += 1
++			if piece == sign then
++				local advanced = if sign > 0 then rank else 7 - rank
++				-- The back row guards against crowning.
++				worth = 100 + advanced * 3 + (if advanced == 0 then 10 else 0)
++				material += sign * 100
++			else
++				worth = 165
++				material += sign * 165
++			end
++			if file >= 2 and file <= 5 and rank >= 2 and rank <= 5 then
++				worth += 5
++			end
++			score += sign * worth
++		end
++	end
++	-- Ahead with few pieces left: kings go and fetch the others, to finish it.
++	if count <= 10 and material ~= 0 then
++		local lead = if material > 0 then 1 else -1
++		for square = 1, 64 do
++			local piece = board[square]
++			if piece * lead == 2 then
++				table.insert(kings, square)
++			elseif piece * lead < 0 then
++				table.insert(others, square)
++			end
++		end
++		for _, a in kings do
++			local near = 14
++			for _, b in others do
++				local far =
++					math.max(math.abs((a - 1) % 8 - (b - 1) % 8), math.abs((a - 1) // 8 - (b - 1) // 8))
++				near = math.min(near, far)
++			end
++			score -= lead * near * 4
++		end
++		score += lead * (10 - count) * 8
++	end
++	return score * side
++end
++
++local function negamax(board: { number }, side: number, depth: number, alpha: number, beta: number): number
++	nodes += 1
++	if nodes % SLICE == 0 then
++		Breathe()
++	end
++	if limit > 0 and nodes > limit then
++		stopped = true
++		return 0
++	end
++	local turns = Board.turns(board, side, 0)
++	if #turns == 0 then
++		return -WIN - depth
++	end
++	if depth <= 0 and not turns[1].takes then
++		return judge(board, side)
++	end
++	for _, turn in turns do
++		local score = -negamax(turn.board, -side, depth - 1, -beta, -alpha)
++		if score >= beta then
++			return score
++		end
++		alpha = math.max(alpha, score)
++	end
++	return alpha
++end
++
++-- The first hop of the best turn. There must be at least one.
++function Search.best(board: { number }, side: number, chain: number, options: Options): Board.Hop
++	local turns = Board.turns(board, side, chain)
++	if #turns == 1 then
++		return turns[1].hops[1]
++	end
++	local rng = options.rng
++	local seen: { [string]: number } = {}
++	for _, key in options.history or {} do
++		seen[key] = (seen[key] or 0) + 1
++	end
++	local noise: { number } = {}
++	for i = 1, #turns do
++		noise[i] = if rng and options.noise then rng:range(0, options.noise) else 0
++	end
++
++	nodes, limit, stopped = 0, 0, false
++	local best = turns[1]
++	-- Deepen a step at a time so a node budget still leaves a whole answer.
++	for depth = 1, options.depth do
++		-- The first depth always finishes.
++		limit = if depth > 1 then options.nodes or 0 else 0
++		local found: Board.Turn? = nil
++		local top = -math.huge
++		for i, turn in turns do
++			local score
++			if (seen[Board.key(turn.board, -side)] or 0) >= 2 then
++				score = 0
++			else
++				-- Only choices within reach of the best need an exact score.
++				local floor = top - (options.noise or 0) - 1
++				score = -negamax(turn.board, -side, depth - 1, -math.huge, -floor)
++			end
++			if stopped then
++				break
++			end
++			score += noise[i]
++			if score > top then
++				found, top = turn, score
++			end
++		end
++		if stopped or not found then
++			break
++		end
++		best = found :: Board.Turn
++	end
++	return best.hops[1]
++end
++
++return Search
+diff --git a/src/shared/Settings.luau b/src/shared/Settings.luau
+index b116464..bee3b49 100644
+--- a/src/shared/Settings.luau
++++ b/src/shared/Settings.luau
+@@ -127,7 +127,7 @@ rounds(6, { 4, 6, 9 }, { "Sudoku" }) -- the grid's size: easy, medium, hard
+ -- rounds Shuffleboard
+ -- rounds ColourSort
+ -- rounds MemoryMatch
+--- rounds Checkers
++rounds(1, { 1 }, { "Checkers" })
+ -- rounds Reversi
+ -- rounds Archery
+ -- rounds EmojiRiddles
+diff --git a/tests/sim/Checkers.spec.luau b/tests/sim/Checkers.spec.luau
+new file mode 100644
+index 0000000..d3e0c14
+--- /dev/null
++++ b/tests/sim/Checkers.spec.luau
+@@ -0,0 +1,311 @@
++-- Mounts the checkers view on its own and plays it with real taps and drags
++-- against the real Rules, then once through the whole app.
++
++local PHONE = { name = "phone", viewport = Vector2.new(390, 844), area = Vector2.new(358, 430) }
++local SMALL = { name = "small", viewport = Vector2.new(320, 568), area = Vector2.new(288, 340) }
++local PC = { name = "pc", viewport = Vector2.new(1280, 800), area = Vector2.new(640, 640) }
++
++-- How to Play opens on a first game; MatchFrame.spec covers it.
++local function seenHowTo(c)
++	c:run(function()
++		local Store = c:require(c.ctx.playerScripts.Client.Core.Store)
++		local settings = table.clone(Store.get("settings"))
++		settings.howToSeen = setmetatable({}, {
++			__index = function()
++				return true
++			end,
++		})
++		Store.set("settings", settings)
++	end)
++end
++
++-- The home screen scrolls down, and its rows sideways.
++local function reveal(world, card)
++	local scroll = card.Parent
++	while scroll do
++		if scroll:IsA("ScrollingFrame") then
++			local at = card.AbsolutePosition - scroll.AbsolutePosition
++			local past = at + card.AbsoluteSize - scroll.AbsoluteSize
++			scroll.CanvasPosition += Vector2.new(math.max(0, past.X + 8), math.max(0, past.Y + 80))
++			world:advance(0.2)
++		end
++		scroll = scroll.Parent
++	end
++end
++
++return function(t)
++	local function stage(screen, seat, first, theme)
++		local world = t.World.new()
++		local server = world:startServer()
++		local client = server:join({ UserId = 7, Name = "Tester", viewport = screen.viewport })
++		world:advance(3)
++
++		local globals = client.ctx.globals
++		local shared = globals.game:GetService("ReplicatedStorage").Shared
++		local scripts = client.ctx.playerScripts.Client
++		local Rules = client:require(shared.Games.Checkers.Rules)
++		local Board = client:require(shared.Games.Checkers.Board)
++		local View = client:require(scripts.Games.CheckersView)
++		local Theme = client:require(scripts.Ui.Theme)
++
++		local s = { world = world, client = client, Rules = Rules, Board = Board, sent = {} }
++		s.state = Rules.new(1, first)
++		local queue, busy = {}, false
++
++		local function copy(value)
++			if type(value) ~= "table" then
++				return value
++			end
++			local out = {}
++			for k, v in value do
++				out[k] = copy(v)
++			end
++			return out
++		end
++		local function pump()
++			if busy then
++				return
++			end
++			busy = true
++			while queue[1] do
++				local item = table.remove(queue, 1)
++				if item.state.turn ~= seat then
++					s.view.setTurn(false)
++				end
++				s.view.update(item.state, item.events)
++				s.view.setTurn(item.state.turn == seat and not item.state.done)
++			end
++			busy = false
++		end
++		function s.push(events)
++			table.insert(queue, { state = copy(Rules.view(s.state, seat)), events = copy(events) })
++			globals.task.delay(0.1, pump)
++		end
++		local function square(name)
++			return (tonumber(string.sub(name, 2)) - 1) * 8 + string.find("abcdefgh", string.sub(name, 1, 1))
++		end
++		s.index = square
++		local function action(text)
++			return { from = square(string.sub(text, 1, 2)), to = square(string.sub(text, 3, 4)) }
++		end
++		function s.act(who, move)
++			t.ok(Rules.validate(s.state, who, move, 1), "view or test sent an illegal move")
++			s.push(Rules.apply(s.state, who, move, 1))
++		end
++		function s.opp(text)
++			s.act(3 - seat, action(text))
++			world:advance(1.2)
++		end
++		-- A position to look at: lists of squares, a K suffix for a king.
++		function s.set(up, down, turn)
++			s.state.board = table.create(64, 0)
++			for sign, list in { [1] = up, [2] = down } do
++				for _, name in list do
++					local worth = if string.sub(name, 3) == "K" then 2 else 1
++					s.state.board[square(name)] = if sign == 1 then worth else -worth
++				end
++			end
++			s.state.turn = turn
++			s.push({ { kind = "resync" } })
++			world:advance(1.2)
++		end
++
++		client:run(function()
++			client.player.PlayerGui:ClearAllChildren()
++			Theme.set(theme)
++			local gui = globals.Instance.new("ScreenGui")
++			gui.Name = "Stage"
++			local back = globals.Instance.new("Frame")
++			back.Position = UDim2.fromOffset(0, -100)
++			back.Size = UDim2.new(1, 0, 1, 200)
++			back.BorderSizePixel = 0
++			Theme.bind(back, { BackgroundColor3 = "bg" })
++			back.Parent = gui
++			local area = globals.Instance.new("Frame")
++			area.Name = "Area"
++			area.BackgroundTransparency = 1
++			area.AnchorPoint = Vector2.new(0.5, 0.5)
++			area.Position = UDim2.fromScale(0.5, 0.5)
++			area.Size = UDim2.fromOffset(screen.area.X, screen.area.Y)
++			area.Parent = gui
++			gui.Parent = client.player.PlayerGui
++			s.area = area
++			s.view = View.mount({
++				parent = area,
++				seat = seat,
++				state = copy(Rules.view(s.state, seat)),
++				act = function(move)
++					table.insert(s.sent, move)
++					if s.refuse then
++						s.push({ { kind = "resync" } })
++					else
++						s.act(seat, move)
++					end
++				end,
++				now = function()
++					return world:now()
++				end,
++			})
++			s.view.setTurn(s.state.turn == seat)
++		end)
++		world:advance(1)
++
++		function s.square(name)
++			return client:find(function(x)
++				return x.Name == name and x.ClassName == "TextButton" and x:IsDescendantOf(s.area)
++			end)
++		end
++		function s.tap(name)
++			local button = s.square(name)
++			t.ok(button, "no square " .. name)
++			client:tap(button)
++			world:advance(0.5)
++		end
++		function s.centre(name)
++			local button = s.square(name)
++			return button.AbsolutePosition + button.AbsoluteSize / 2
++		end
++		function s.count(name)
++			return #client:findAll(function(x)
++				return x.Name == name and x:IsDescendantOf(s.area)
++			end)
++		end
++		function s.note()
++			return client:find(function(x)
++				return x.Name == "Note" and x:IsDescendantOf(s.area)
++			end).Text
++		end
++		function s.shot(name)
++			client:shot(`checkers-{screen.name}-{theme}-{name}`)
++		end
++		return s
++	end
++
++	t.test("tap to move, lit squares, and your side sits at the bottom", function()
++		local s = stage(PHONE, 1, 1, "light")
++		s.shot("start")
++		t.ok(s.square("a1").AbsoluteSize.X >= 44, "squares are big enough to tap")
++		t.ok(s.centre("a1").Y > s.centre("a8").Y)
++		t.eq(s.count("Piece"), 24)
++		s.tap("c3")
++		t.eq(s.count("Target"), 2)
++		s.shot("selected")
++		s.tap("c3")
++		t.eq(s.count("Target"), 0, "tapping again deselects")
++		s.tap("c3")
++		s.tap("d4")
++		t.eq(#s.sent, 1)
++		t.eq(s.state.board[s.index("d4")], 1)
++		s.opp("f6e5")
++		t.eq(s.note(), "You must jump")
++		t.eq(s.count("Must"), 1)
++		s.tap("a3")
++		t.eq(s.count("Target"), 0, "only the jump is allowed")
++		s.shot("must")
++		s.tap("d4")
++		s.tap("f6")
++		t.eq(s.state.taken[1], 1)
++		s.world:advance(0.5)
++		t.eq(s.count("Piece"), 23)
++
++		local other = stage(PHONE, 2, 1, "dark")
++		t.ok(other.centre("h8").Y > other.centre("a1").Y)
++		other.shot("other-start")
++	end)
++
++	t.test("drag and drop, and a refused move snaps back", function()
++		local s = stage(PHONE, 1, 1, "dark")
++		s.client:drag({ s.centre("c3"), s.centre("c4"), s.centre("d4") }, 0.3)
++		s.world:advance(0.5)
++		t.eq(s.sent[1], { from = 19, to = 28 })
++		s.opp("b6a5")
++		s.client:drag({ s.centre("d4"), s.centre("d5"), s.centre("d6") }, 0.3)
++		s.world:advance(0.5)
++		t.eq(#s.sent, 1, "no move to an unlit square")
++		s.refuse = true
++		s.tap("g3")
++		s.tap("h4")
++		s.world:advance(1)
++		s.refuse = false
++		s.tap("g3")
++		t.eq(s.count("Target"), 2, "the piece is back")
++		t.eq(s.count("Piece"), 24)
++	end)
++
++	t.test("a run of jumps, crowning and kings", function()
++		for _, screen in { PHONE, SMALL, PC } do
++			for _, theme in { "light", "dark" } do
++				local s = stage(screen, 1, 1, theme)
++				s.set({ "a1", "g1", "h4K" }, { "b2", "d4", "f6", "c7K" }, 1)
++				s.shot("kings")
++				s.tap("a1")
++				s.tap("c3")
++				t.eq(s.note(), "Jump again!")
++				t.eq(s.count("Target"), 1, "the jumping piece stays picked")
++				s.tap("g1")
++				t.eq(s.count("Target"), 1)
++				s.shot("again")
++				s.tap("e5")
++				s.tap("g7")
++				t.eq(s.state.taken[1], 3)
++				s.world:advance(0.5)
++				t.eq(s.count("Piece"), 4)
++			end
++		end
++		local s = stage(PHONE, 1, 1, "light")
++		s.set({ "b6" }, { "c7", "e7" }, 1)
++		s.tap("b6")
++		s.tap("d8")
++		t.eq(s.count("Crown"), 1)
++		t.eq(s.state.turn, 2)
++	end)
++
++	t.test("the end of the game, and less movement", function()
++		local s = stage(PHONE, 1, 1, "dark")
++		s.client:run(function()
++			s.client:require(s.client.ctx.playerScripts.Client.Ui.Motion).less = true
++		end)
++		s.set({ "c3" }, { "d4" }, 1)
++		s.tap("c3")
++		s.tap("e5")
++		s.world:advance(1.5)
++		t.eq(s.Rules.result(s.state), { winner = 1, reason = "all taken" })
++		s.shot("won")
++		s.tap("e5")
++		t.eq(s.count("Target"), 0, "nothing to do after the end")
++	end)
++
++	t.test("plays in the app against the hard CPU", function()
++		for _, screen in { SMALL, PHONE, PC } do
++			local world = t.World.new()
++			local server = world:startServer()
++			local a = server:join({ UserId = 1, Name = "Robin", viewport = screen.viewport })
++			world:advance(3)
++			seenHowTo(a)
++			local function find(name)
++				return a:find({ Name = name, ClassName = "TextButton" })
++					or a:find({ Text = name, ClassName = "TextButton" })
++			end
++			local card = find("Checkers")
++			if not card then
++				for _, scroller in a:findAll({ ClassName = "ScrollingFrame" }) do
++					scroller.CanvasPosition = Vector2.new(0, 2000)
++				end
++				world:advance(0.3)
++				card = find("Checkers")
++			end
++			reveal(world, card)
++			a:tap(card)
++			world:advance(1)
++			a:tap(find("Hard"))
++			world:advance(8)
++			local c3 = find("c3")
++			t.ok(c3, "board is up")
++			a:tap(c3)
++			world:advance(0.5)
++			a:tap(find("d4"))
++			world:advance(8)
++			a:shot("checkers-app-" .. screen.name)
++		end
++	end)
++end
+diff --git a/tests/sim/Online.spec.luau b/tests/sim/Online.spec.luau
+index 82ff4cc..d79ff9b 100644
+--- a/tests/sim/Online.spec.luau
++++ b/tests/sim/Online.spec.luau
+@@ -31,7 +31,7 @@ return function(t)
+ 		-- group Shuffleboard
+ 		-- group ColourSort
+ 		-- group MemoryMatch
+-		-- group Checkers
++		{ "Checkers" },
+ 		-- group Reversi
+ 		-- group Archery
+ 		-- group EmojiRiddles
+diff --git a/tests/unit/Checkers.spec.luau b/tests/unit/Checkers.spec.luau
+new file mode 100644
+index 0000000..9903426
+--- /dev/null
++++ b/tests/unit/Checkers.spec.luau
+@@ -0,0 +1,160 @@
++local Board = require("../../src/shared/Games/Checkers/Board")
++local Cpu = require("../../src/shared/Games/Checkers/Cpu")
++local Rules = require("../../src/shared/Games/Checkers/Rules")
++local Search = require("../../src/shared/Games/Checkers/Search")
++local Rng = require("../../src/shared/Rng")
++local t = require("./t")
++
++local function sq(name)
++	return (tonumber(string.sub(name, 2)) - 1) * 8 + string.find("abcdefgh", string.sub(name, 1, 1))
++end
++
++local function move(text)
++	return { from = sq(string.sub(text, 1, 2)), to = sq(string.sub(text, 3, 4)) }
++end
++
++-- A game set up from lists of squares; capital K suffix makes a king.
++local function at(up, down, turn)
++	local state = Rules.new(1, 1)
++	state.board = table.create(64, 0)
++	for sign, list in { [1] = up, [2] = down } do
++		for _, name in list do
++			local king = string.sub(name, 3) == "K"
++			state.board[sq(name)] = (if sign == 1 then 1 else -1) * (if king then 2 else 1)
++		end
++	end
++	state.turn = turn or 1
++	state.keys = {}
++	return state
++end
++
++local function play(state, text)
++	local seat = state.turn
++	t.ok(Rules.validate(state, seat, move(text), 0), "illegal " .. text)
++	return Rules.apply(state, seat, move(text), 0)
++end
++
++t.test("opening moves, and rubbish is refused", function()
++	local state = Rules.new(1, 2)
++	t.eq(#Board.hops(state.board, 1, 0), 7)
++	t.eq(state.turn, 2, "whoever starts moves up")
++	t.ok(Rules.validate(state, 2, move("c3d4"), 0))
++	t.ok(not Rules.validate(state, 1, move("c3d4"), 0), "not their turn")
++	for _, bad in
++		{ 1, "x", {}, { from = 0 / 0, to = 2 }, { from = 19, to = 1e9 }, { from = 19.5, to = 28 } } :: { any }
++	do
++		t.ok(not Rules.validate(state, 2, bad, 0))
++	end
++	t.ok(not Rules.validate(state, 2, move("c3c4"), 0))
++end)
++
++t.test("jumping is compulsory, men do not jump backwards", function()
++	local state = at({ "c3", "g3" }, { "d4", "h8" })
++	t.ok(not Rules.validate(state, 1, move("g3f4"), 0))
++	play(state, "c3e5")
++	t.eq(state.taken, { 1, 0 })
++	t.eq(state.board[sq("d4")], 0)
++	local back = at({ "e5" }, { "d4", "h8" })
++	t.ok(not Rules.validate(back, 1, move("e5c3"), 0))
++	local king = at({ "e5K" }, { "d4", "h8" })
++	t.ok(Rules.validate(king, 1, move("e5c3"), 0))
++end)
++
++t.test("a run of jumps keeps the turn until it ends", function()
++	local state = at({ "a1", "g1" }, { "b2", "d4", "h8" })
++	play(state, "a1c3")
++	t.eq(state.turn, 1)
++	t.eq(state.chain, sq("c3"))
++	t.ok(not Rules.validate(state, 1, move("g1h2"), 0))
++	play(state, "c3e5")
++	t.eq(state.turn, 2)
++	t.eq(state.chain, 0)
++	t.eq(state.taken, { 2, 0 })
++end)
++
++t.test("crowning ends the turn", function()
++	local state = at({ "b6" }, { "c7", "e7" })
++	play(state, "b6d8")
++	t.eq(state.board[sq("d8")], 2)
++	t.eq(state.turn, 2)
++end)
++
++t.test("all taken, and no moves left", function()
++	local state = at({ "c3" }, { "d4" })
++	play(state, "c3e5")
++	t.eq(Rules.result(state), { winner = 1, reason = "all taken" })
++	local stuck = at({ "f6", "g5" }, { "h6" })
++	play(stuck, "f6g7")
++	t.eq(Rules.result(stuck), { winner = 1, reason = "no moves" })
++end)
++
++t.test("repetition and forty quiet moves are draws", function()
++	local state = at({ "a1K" }, { "h8K" })
++	for _ = 1, 3 do
++		for _, text in { "a1b2", "h8g7", "b2a1", "g7h8" } do
++			if not state.done then
++				play(state, text)
++			end
++		end
++	end
++	t.eq(Rules.result(state), { winner = 0, reason = "repetition" })
++	local long = at({ "a1K" }, { "h8K" })
++	long.quiet = 79
++	play(long, "a1b2")
++	t.eq(Rules.result(long), { winner = 0, reason = "forty moves" })
++end)
++
++t.test("the search takes what is free and keeps out of harm", function()
++	local state = at({ "c3", "g1" }, { "h8", "f6" })
++	local hop = Search.best(state.board, 1, 0, { depth = 3 })
++	local after = table.clone(state.board)
++	Board.make(after, hop)
++	t.ok(not Board.hops(after, -1, 0)[1].over, "gave a piece away")
++end)
++
++t.test("a timed out player still moves", function()
++	local state = Rules.new(1, 1)
++	t.ok(Rules.validate(state, 1, Rules.timeout(state, 1), 0))
++end)
++
++-- A sensible person: thinks of the reply, and now and then moves without looking.
++local function person(state, rng)
++	local side = Rules.side(state, 1)
++	local hop = if rng:chance(0.1)
++		then rng:pick(Board.hops(state.board, side, state.chain))
++		else Search.best(
++			state.board,
++			side,
++			state.chain,
++			{ depth = 2, noise = 30, rng = rng, history = state.keys }
++		)
++	return { from = hop.from, to = hop.to }
++end
++
++t.test("the three levels are clearly apart", function()
++	local rates = {}
++	for i, level in { "easy", "medium", "hard" } do
++		local score, matches = 0, if level == "hard" then 8 else 16
++		for match = 1, matches do
++			local rng = Rng.new(match * 31 + 7)
++			local state = Rules.new(match, 1 + match % 2)
++			while not state.done do
++				local seat = state.turn
++				local action
++				if seat == 2 then
++					local wait
++					wait, action = Cpu.next(state, 2, level, rng, 0)
++					t.ok(wait >= 0.4)
++				else
++					action = person(state, rng)
++				end
++				t.ok(Rules.validate(state, seat, action, 0))
++				Rules.apply(state, seat, action, 0)
++			end
++			score += if state.winner == 2 then 1 elseif state.winner == 0 then 0.5 else 0
++		end
++		rates[i] = score / matches
++	end
++	print("win rates", rates[1], rates[2], rates[3])
++	t.ok(rates[1] < rates[2] and rates[2] < rates[3])
++end)
+diff --git a/tests/unit/Rounds.spec.luau b/tests/unit/Rounds.spec.luau
+index c201405..3329439 100644
+--- a/tests/unit/Rounds.spec.luau
++++ b/tests/unit/Rounds.spec.luau
+@@ -109,7 +109,7 @@ local GAMES = {
+ 	-- choices Shuffleboard
+ 	-- choices ColourSort
+ 	-- choices MemoryMatch
+-	-- choices Checkers
++	Checkers = { 1 },
+ 	-- choices Reversi
+ 	-- choices Archery
+ 	-- choices EmojiRiddles
+@@ -137,7 +137,7 @@ local COUNTED = {
+ 	-- counted Shuffleboard
+ 	-- counted ColourSort
+ 	-- counted MemoryMatch
+-	-- counted Checkers
++	Checkers = true,
+ 	-- counted Reversi
+ 	-- counted Archery
+ 	-- counted EmojiRiddles

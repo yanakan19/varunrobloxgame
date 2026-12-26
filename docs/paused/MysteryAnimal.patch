@@ -1,0 +1,1401 @@
+diff --git a/docs/art/store-art.js b/docs/art/store-art.js
+index 5075642..74aed35 100644
+--- a/docs/art/store-art.js
++++ b/docs/art/store-art.js
+@@ -47,7 +47,8 @@ const games = {
+   // tile reversi: Reversi
+   // tile archery: Archery
+   // tile emoji: EmojiRiddles
+-  // tile animal: MysteryAnimal
++  // a paw print and the question of whose it is
++  animal: ['#e8912d', () => P('M84 96 C112 96 140 138 134 160 C128 182 102 166 84 166 C66 166 40 182 34 160 C28 138 56 96 84 96 Z', '#fff', 8) + [[32, 92, 18], [66, 62, 20], [108, 62, 20], [140, 94, 18]].map(([x, y, r]) => C(x, y, r, '#fff', 7)).join('') + T(160, 150, 88, '?', '#ffd84d', 12)],
+   // tile bits: WordBits
+   // tile wordcross: WordCross
+   // tile rescue: WordRescue
+diff --git a/src/client/Games/MysteryAnimalView.luau b/src/client/Games/MysteryAnimalView.luau
+new file mode 100644
+index 0000000..283d7c4
+--- /dev/null
++++ b/src/client/Games/MysteryAnimalView.luau
+@@ -0,0 +1,397 @@
++--!strict
++-- Mystery Animal: five clue rows, each with what it is worth, over eight names.
++-- Everything is drawn from state; the server alone knows the animal.
++local ReplicatedStorage = game:GetService("ReplicatedStorage")
++local RunService = game:GetService("RunService")
++
++local Keys = require(script.Parent.Parent.Ui.Keys)
++local Kit = require(script.Parent.Parent.Ui.Kit)
++local Maid = require(script.Parent.Parent.Ui.Maid)
++local Motion = require(script.Parent.Parent.Ui.Motion)
++local Sound = require(script.Parent.Parent.Ui.Sound)
++local Theme = require(script.Parent.Parent.Ui.Theme)
++local Rules = require(ReplicatedStorage.Shared.Games.MysteryAnimal.Rules)
++local Types = require(ReplicatedStorage.Shared.Types)
++
++-- 1 to 8, on the number row or the number pad.
++local KEYS: { Enum.KeyCode } = {}
++for _, prefix in { "", "Keypad" } do
++	for _, digit in { "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight" } do
++		table.insert(KEYS, (Enum.KeyCode :: any)[prefix .. digit])
++	end
++end
++
++local GAP = 4
++local HEAD = 22 -- the status line and the timer under it
++
++local View = {}
++
++type Row = { frame: Frame, chip: Frame, points: TextLabel, clue: TextLabel, blank: Frame }
++type Choice = {
++	button: TextButton,
++	label: TextLabel,
++	stroke: UIStroke,
++	tick: Frame,
++	cross: Frame,
++	theirs: Frame,
++}
++
++-- A tick or a cross out of two bars, so no font has to have the glyph.
++local function icon(parent: Instance, kind: "tick" | "cross", token: Theme.Token): Frame
++	local holder = Kit.group({
++		Name = kind,
++		AnchorPoint = Vector2.new(1, 0.5),
++		Position = UDim2.new(1, -6, 0.5, 0),
++		Size = UDim2.fromOffset(16, 16),
++		Visible = false,
++		Parent = parent,
++	})
++	local bars = if kind == "tick"
++		then { { 0.3, 0.62, 0.36, 45 }, { 0.62, 0.5, 0.68, -50 } }
++		else { { 0.5, 0.5, 0.8, 45 }, { 0.5, 0.5, 0.8, -45 } }
++	for _, bar in bars do
++		Kit.new("Frame", {
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			Position = UDim2.fromScale(bar[1], bar[2]),
++			Size = UDim2.new(bar[3], 0, 0, 3),
++			Rotation = bar[4],
++			Corner = 1,
++			Theme = { BackgroundColor3 = token },
++			Parent = holder,
++		})
++	end
++	return holder
++end
++
++-- A coral diamond: them, by shape as well as colour.
++local function diamond(parent: Instance, props: Kit.Props): Frame
++	local all: Kit.Props = {
++		Size = UDim2.fromOffset(9, 9),
++		Rotation = 45,
++		Theme = { BackgroundColor3 = "opp" },
++		Parent = parent,
++	}
++	for key, value in props do
++		all[key] = value
++	end
++	local frame = Kit.new("Frame", all)
++	Kit.new("UIStroke", { Thickness = 1.5, Theme = { Color = "card" }, Parent = frame })
++	return frame
++end
++
++function View.mount(ctx: Types.ViewContext): Types.GameView
++	local maid = Maid.new()
++	local state: any = ctx.state
++	local solo: boolean = state.solo == true
++	local active = false
++	local pending = 0 -- a name sent and not yet answered
++	local shownRound, shownClues, revealed = 0, 0, 0
++
++	local root = maid:add(Kit.group({ Name = "MysteryAnimal", Parent = ctx.parent }))
++
++	local status = Kit.text("", Theme.Size.Label, {
++		Name = "Status",
++		Size = UDim2.new(1, 0, 0, 16),
++		FontFace = Theme.Bold,
++		Parent = root,
++	})
++	local them = Kit.group({
++		Name = "OpponentSolved",
++		AnchorPoint = Vector2.new(1, 0),
++		Position = UDim2.fromScale(1, 0),
++		Size = UDim2.fromOffset(84, 16),
++		Visible = false,
++		Parent = root,
++	})
++	diamond(them, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 8, 0.5, 0) })
++	Kit.text("They got it", Theme.Size.Tag, {
++		Position = UDim2.fromOffset(18, 0),
++		Size = UDim2.new(1, -18, 1, 0),
++		TextXAlignment = Enum.TextXAlignment.Right,
++		Theme = { TextColor3 = "opp" },
++		Parent = them,
++	})
++
++	local track = Kit.new("Frame", {
++		Position = UDim2.fromOffset(0, 19),
++		Size = UDim2.new(1, 0, 0, 3),
++		Corner = 1,
++		Theme = { BackgroundColor3 = "well" },
++		Parent = root,
++	})
++	local bar = Kit.new("Frame", {
++		Name = "Timer",
++		Size = UDim2.fromScale(1, 1),
++		Corner = 1,
++		Theme = { BackgroundColor3 = "ink" },
++		Parent = track,
++	})
++
++	local card = Kit.new("Frame", {
++		Name = "Clues",
++		Corner = Theme.Corner.card,
++		Theme = { BackgroundColor3 = "card" },
++		Parent = root,
++	})
++	local rows: { Row } = {}
++	for i = 1, Rules.CLUES do
++		local frame = Kit.group({ Name = "Clue" .. i, Parent = card })
++		local chip = Kit.new("Frame", {
++			AnchorPoint = Vector2.new(0, 0.5),
++			Position = UDim2.fromScale(0, 0.5),
++			Size = UDim2.fromOffset(30, 16),
++			Corner = Theme.Corner.key,
++			Theme = { BackgroundColor3 = "well" },
++			Parent = frame,
++		})
++		local points = Kit.text(tostring(Rules.POINTS[i]), Theme.Size.Tag, {
++			Size = UDim2.fromScale(1, 1),
++			FontFace = Theme.Bold,
++			TextXAlignment = Enum.TextXAlignment.Center,
++			Parent = chip,
++		})
++		local clue = Kit.text("", Theme.Size.Label, {
++			Name = "Text",
++			Position = UDim2.fromOffset(36, 0),
++			Size = UDim2.new(1, -36, 1, 0),
++			TextWrapped = true,
++			Parent = frame,
++		})
++		local blank = Kit.new("Frame", {
++			AnchorPoint = Vector2.new(0, 0.5),
++			Position = UDim2.new(0, 36, 0.5, 0),
++			Size = UDim2.new(0.5, 0, 0, 4),
++			Corner = 1,
++			Theme = { BackgroundColor3 = "well" },
++			Parent = frame,
++		})
++		rows[i] = { frame = frame, chip = chip, points = points, clue = clue, blank = blank }
++	end
++
++	local grid = Kit.group({
++		AnchorPoint = Vector2.new(0, 1),
++		Position = UDim2.fromScale(0, 1),
++		Parent = root,
++	})
++	local choices: { Choice } = {}
++
++	local function open(): boolean
++		return state.phase == "ask" and not state.done and state.solved == 0 and not state.locked
++	end
++
++	local render: (boolean) -> ()
++
++	local function choose(i: number)
++		if not active or pending ~= 0 or not open() or table.find(state.wrong, i) then
++			return
++		end
++		pending = i
++		Sound.play("tap")
++		Motion.pop(choices[i].button, 0.94, 0.2)
++		render(false)
++		ctx.act({ round = state.round, choice = i })
++	end
++
++	for i = 1, Rules.NAMES do
++		local column, row = (i - 1) % 2, (i - 1) // 2
++		local slot = Kit.group({
++			Position = UDim2.new(column / 2, column * GAP, row / 4, row),
++			Size = UDim2.new(0.5, -GAP, 0.25, -3),
++			Parent = grid,
++		})
++		local button = Kit.new("TextButton", {
++			Name = "Choice" .. i,
++			AnchorPoint = Vector2.new(0.5, 0.5),
++			Position = UDim2.fromScale(0.5, 0.5),
++			Size = UDim2.fromScale(1, 1),
++			Corner = Theme.Corner.key,
++			Theme = { BackgroundColor3 = "card" },
++			Parent = slot,
++		})
++		local stroke = Kit.key(button)
++		Motion.press(button)
++		local label = Kit.text("", Theme.Size.Body, {
++			Position = UDim2.fromOffset(20, 0),
++			Size = UDim2.new(1, -40, 1, 0),
++			FontFace = Theme.Title,
++			TextXAlignment = Enum.TextXAlignment.Center,
++			Parent = button,
++		})
++		choices[i] = {
++			button = button,
++			label = label,
++			stroke = stroke,
++			tick = icon(button, "tick", "onColor"),
++			cross = icon(button, "cross", "bad"),
++			theirs = diamond(button, {
++				Name = "OpponentChoice",
++				AnchorPoint = Vector2.new(0.5, 0.5),
++				Position = UDim2.new(0, 11, 0.5, 0),
++				Visible = false,
++			}),
++		}
++		button.Activated:Connect(function()
++			choose(i)
++		end)
++	end
++
++	local function layout()
++		local size = root.AbsoluteSize
++		if size.Y <= 0 then
++			return
++		end
++		local key = if size.Y >= 400 then 52 else 44
++		local high = key * 4 + 9
++		grid.Size = UDim2.new(1, -2, 0, high)
++		-- The card takes what is left, up to a comfortable row.
++		local room = math.min(size.Y - HEAD - high - 8, Rules.CLUES * 46)
++		card.Position = UDim2.fromOffset(0, HEAD + 4)
++		card.Size = UDim2.new(1, 0, 0, room)
++		local each = (room - 4) / Rules.CLUES
++		local big = each >= 30 and size.X >= 350
++		for i, row in rows do
++			row.frame.Position = UDim2.fromOffset(6, 2 + math.floor(each * (i - 1)))
++			row.frame.Size = UDim2.new(1, -10, 0, math.floor(each))
++			row.clue.TextSize = if big then Theme.Size.Body else Theme.Size.Label
++		end
++	end
++	maid:add(root:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout))
++	layout()
++
++	function render(animate: boolean)
++		if state.round ~= shownRound then
++			shownRound, shownClues, pending = state.round, 0, 0
++		end
++		if state.solved > 0 or state.locked or table.find(state.wrong, pending) then
++			pending = 0
++		end
++		local reveal = state.reveal
++		local solved: number = state.solved
++
++		for i, row in rows do
++			local text: string? = state.clues[i]
++			local now = not reveal and i == (if solved > 0 then solved else state.clue)
++			row.clue.Text = text or ""
++			row.blank.Visible = text == nil
++			Theme.bind(row.chip, { BackgroundColor3 = if now then "accent" else "well" })
++			Theme.bind(row.points, { TextColor3 = if now then "onAccent" else "quiet" })
++			Theme.bind(row.clue, { TextColor3 = if i == state.clue or reveal then "text" else "quiet" })
++			if text and i > shownClues then
++				row.clue.TextTransparency = 0
++				if animate and not reveal and not Motion.reduced() then
++					row.clue.TextTransparency = 1
++					Motion.to(row.clue, 0.3, { TextTransparency = 0 })
++				end
++			end
++		end
++		shownClues = #state.clues
++
++		for i, choice in choices do
++			local name: string = state.choices[i]
++			local out = table.find(state.wrong, i) ~= nil
++			local fill: Theme.Token, ink: Theme.Token = "card", "text"
++			local mine = i == pending
++			local tick, faded = false, 0
++			if reveal then
++				if i == reveal.answer then
++					fill, ink, tick = "good", "onColor", true
++				else
++					faded = if out then 0 else 0.55
++				end
++				mine = reveal.picks[ctx.seat] == i
++			elseif solved > 0 then
++				if i == state.pick or i == pending then
++					fill, ink, tick = "good", "onColor", true
++				else
++					faded = 0.55
++				end
++			elseif state.locked and not out then
++				faded = 0.55
++			end
++			if out and not tick then
++				fill, ink = "well", "quiet"
++			elseif mine and not tick then
++				fill = "youSoft"
++			end
++			choice.label.Text = name
++			choice.label.TextTransparency = faded
++			Theme.bind(choice.button, { BackgroundColor3 = fill })
++			Theme.bind(choice.label, { TextColor3 = ink })
++			Theme.bind(choice.stroke, { Color = if mine then "you" else "edge" })
++			choice.tick.Visible = tick
++			choice.cross.Visible = out and not tick
++			choice.theirs.Visible = reveal ~= nil and reveal.picks[3 - ctx.seat] == i
++		end
++
++		them.Visible = not solo and not reveal and state.opponentSolved
++		if reveal then
++			local gain: number = reveal.gains[ctx.seat]
++			local name = state.choices[reveal.answer]
++			status.Text = `It was {name}` .. (if gain > 0 then ` · +{gain}` else "")
++		elseif solved > 0 then
++			status.Text = `Correct! +{Rules.POINTS[solved]}`
++		elseif state.clue >= Rules.CLUES and state.locked then
++			status.Text = "Not that one"
++		elseif state.locked then
++			status.Text = "Wrong. Wait for a clue"
++		elseif solo then
++			status.Text = `Animal {state.round}/{state.rounds} · scores {Rules.POINTS[state.clue]}`
++		else
++			status.Text = `A right name now scores {Rules.POINTS[state.clue]}`
++		end
++		status.Size = UDim2.new(1, if them.Visible then -88 else 0, 0, 16)
++
++		if reveal and revealed ~= state.round then
++			revealed = state.round
++			if animate then
++				Motion.pulse(choices[reveal.answer].button, 1, 1.05)
++				Sound.play(if reveal.gains[ctx.seat] > 0 then "good" else "bad")
++			end
++		end
++	end
++
++	render(false)
++
++	maid:add(RunService.Heartbeat:Connect(function()
++		if state.phase ~= "ask" then
++			return
++		end
++		-- Time to the next clue; on the last, to the end.
++		local gone = ctx.now() - state.phaseAt - (state.clue - 1) * Rules.EVERY
++		local span = if state.clue < Rules.CLUES
++			then Rules.EVERY
++			else Rules.ASK - (Rules.CLUES - 1) * Rules.EVERY
++		bar.Size = UDim2.fromScale(math.clamp(1 - gone / span, 0, 1), 1)
++	end))
++
++	Keys.bind(maid, KEYS, function(code)
++		choose(((table.find(KEYS, code) :: number) - 1) % Rules.NAMES + 1)
++	end)
++
++	return {
++		update = function(newState: any, events: { Types.Event })
++			local was = state
++			state = newState
++			for _, event in events do
++				if event.kind == "resync" then
++					pending, shownRound, revealed = 0, 0, 0
++					render(false)
++					return
++				end
++			end
++			render(true)
++			if state.locked and not was.locked and not state.reveal and state.pick ~= 0 then
++				Motion.shake(choices[state.pick].button)
++				Sound.play("bad")
++			end
++		end,
++		setTurn = function(value: boolean)
++			active = value
++		end,
++		destroy = function()
++			maid:clean()
++		end,
++	}
++end
++
++return View
+diff --git a/src/client/Screens/Icons.luau b/src/client/Screens/Icons.luau
+index 5e7f3e5..72b7dd7 100644
+--- a/src/client/Screens/Icons.luau
++++ b/src/client/Screens/Icons.luau
+@@ -532,7 +532,14 @@ end
+ 
+ -- icon EmojiRiddles
+ 
+--- icon MysteryAnimal
++function drawings.MysteryAnimal(root, s)
++	-- a paw print: whose is it?
++	dot(root, 50, 66, 40, "you")
++	for _, at in { { 20, 48 }, { 36, 24 }, { 64, 24 }, { 80, 48 } } do
++		dot(root, at[1], at[2], 19, "you")
++	end
++	ring(root, 50, 66, 16, "card", 2 * s)
++end
+ 
+ -- icon WordBits
+ 
+diff --git a/src/client/Screens/MatchText.luau b/src/client/Screens/MatchText.luau
+index 05fae5b..9a799b7 100644
+--- a/src/client/Screens/MatchText.luau
++++ b/src/client/Screens/MatchText.luau
+@@ -44,7 +44,7 @@ local PLAIN = {
+ 	-- reason Reversi
+ 	-- reason Archery
+ 	-- reason EmojiRiddles
+-	-- reason MysteryAnimal
++	animals = "Most points wins",
+ 	-- reason WordBits
+ 	-- reason WordCross
+ 	-- reason WordRescue
+diff --git a/src/shared/Games/MysteryAnimal/Animals.luau b/src/shared/Games/MysteryAnimal/Animals.luau
+new file mode 100644
+index 0000000..5c430a7
+--- /dev/null
++++ b/src/shared/Games/MysteryAnimal/Animals.luau
+@@ -0,0 +1,189 @@
++--!strict
++-- The animals: "Name|clue|clue|clue|clue|clue", clues from hard to easy, 36 letters
++-- at most so each fits one line on a small phone. Groups supply the wrong names;
++-- the three lists inside each group run from well known to little known.
++return {
++	-- big wild mammals
++	{
++		{
++			"Lion|Males sleep most of the day|My group is called a pride|Males grow a thick mane|I live on the African savanna|I roar and am called king of beasts",
++			"Elephant|I listen to rumbles with my feet|I spray dust to shield my skin|I am the heaviest animal on land|My ivory tusks are long teeth|I drink by using my long trunk",
++			"Giraffe|I sleep very little, often standing|My long tongue is very dark|My neck has seven bones, like yours|I browse leaves high in the trees|I am the tallest animal on land",
++			"Zebra|I can sleep standing up|I am a close cousin of the donkey|No two of us look exactly alike|I graze in herds in Africa|I have black and white stripes",
++			"Tiger|I am a strong swimmer|I mostly hunt alone at night|I am the largest wild cat|I live in the forests of Asia|I am orange with black stripes",
++			"Kangaroo|My big tail helps me balance|A group of us is called a mob|My baby rides in a pouch|I live in Australia|I hop on huge back legs",
++		},
++		{
++			"Panda|A wrist bone of mine acts as a thumb|I spend many hours a day eating|My newborn is tiny and pink|I come from mountains in China|I am a black and white bear",
++			"Gorilla|I build a fresh nest to sleep in|My nose print is one of a kind|Older males get silver backs|I live in African forests|I am the largest ape; I beat my chest",
++			"Camel|I have three eyelids on each eye|I can close my nostrils|I can drink very fast after a trek|I carry people across deserts|I have one or two humps",
++			"Rhino|I see poorly but hear well|I wallow in mud to stay cool|My skin is very thick and grey|I can charge surprisingly fast|I have one or two horns on my nose",
++			"Hippo|I make my own pinkish sun lotion|I cannot really swim; I trot along|I have huge tusk-like teeth|I rest in African rivers all day|I am round, grey and yawn very wide",
++			"Cheetah|I chirp and purr but cannot roar|My claws do not fully pull back|Black tear lines run from my eyes|I am a slim spotted cat|I am the fastest runner on land",
++			"Wolf|My packs are mostly families|I can smell prey from very far|I am the wild cousin of dogs|I hunt deer in a pack|I howl to call to my family",
++		},
++		{
++			"Hyena|My females are bigger than males|I can crunch and digest bones|My back slopes down to my tail|I am a spotted hunter in Africa|My call sounds like laughing",
++			"Moose|I can dive to eat water plants|A flap of skin hangs from my throat|I live in cold northern forests|Males grow wide, flat antlers|I am the largest deer",
++			"Orangutan|I use big leaves as umbrellas|I rest in nests high in trees|I live in Borneo and Sumatra|My arms are much longer than my legs|I am a shaggy orange ape",
++			"Bison|I can jump a fence despite my size|I roll in dust to shake off bugs|I have a big hump on my shoulders|I roam North American prairies|I am a huge shaggy wild ox",
++			"Leopard|I often drag my meal up a tree|My spots are called rosettes|Some of us are almost all black|I live in Africa and Asia|I am a spotted big cat that climbs",
++			"Reindeer|My eyes change colour in winter|My hooves click when I walk|Both males and females grow antlers|I live in the Arctic north|In stories I pull a sleigh",
++		},
++	},
++	-- smaller wild mammals
++	{
++		{
++			"Fox|I hear mice moving under snow|I often visit towns at night|My home is called a den|I am a wild cousin of the dog|I am reddish with a bushy tail",
++			"Squirrel|My front teeth never stop growing|I forget some food I have buried|I make a nest called a drey|I leap from branch to branch|I hoard nuts and have a bushy tail",
++			"Rabbit|I can see almost all around me|I thump my foot to warn others|My home is called a warren|I hop and have a fluffy white tail|I have long ears and love to nibble",
++			"Monkey|I groom my friends to bond|I live in a group called a troop|Some of us grip with our tails|I swing through the treetops|I am cheeky and love bananas",
++			"Bat|I often live for over 20 years|I find my way using echoes|I hang upside down to rest|I come out at night|I am the only mammal that truly flies",
++			"Hedgehog|I snuffle loudly as I hunt|I sleep through cold winters|I eat beetles and caterpillars|I roll into a ball when scared|I am small and covered in spines",
++		},
++		{
++			"Koala|My fingerprints look much like yours|I sleep about 18 hours a day|I carry my baby in a pouch|I eat eucalyptus leaves|I am a grey tree hugger in Australia",
++			"Sloth|I can hold my breath a very long time|Green algae can grow in my fur|I climb down about once a week|I hang from branches by long claws|I am famous for moving very slowly",
++			"Raccoon|I can turn my back feet to climb down|I feel my food with clever paws|I often raid rubbish bins|I have a ringed tail|I wear a black mask around my eyes",
++			"Skunk|I often eat bees and grubs|I may stamp my feet as a warning|Some of us do handstands to threaten|I am black with white stripes|I spray a terrible smell",
++			"Otter|I have some of the thickest fur|I may hold paws while I sleep|I crack shells open with stones|I am a playful swimmer in rivers|My home by the water is a holt",
++			"Beaver|My front teeth are orange|I slap the water to warn others|I live in a home called a lodge|I have a wide flat tail|I fell trees to build dams",
++			"Mole|My fur can lie in any direction|My eyes are tiny|I eat lots of earthworms|My front paws are like shovels|I dig tunnels and leave little hills",
++		},
++		{
++			"Platypus|I sense prey with electric signals|Males have a venom spur on the leg|I am a mammal that lays eggs|I have webbed feet and a flat tail|I have a bill like a duck",
++			"Armadillo|My babies are often identical fours|I can walk along a river bed|I dig for ants and grubs|I come from the Americas|I wear bony armour like a shell",
++			"Meerkat|Dark eye patches cut the sun's glare|I can eat some scorpions|I live in a mob in southern Africa|We take turns keeping watch|I stand up tall on my back legs",
++			"Porcupine|My baby is called a porcupette|I am a large rodent|I rattle my tail as a warning|Some of us climb trees very well|I am covered in long sharp quills",
++			"Anteater|I have no teeth at all|I walk on my knuckles|My tongue flicks very fast|I have a long bushy tail|My long snout hoovers up insects",
++			"Lemur|We often let the females lead|I sunbathe with my arms spread|I leap between trees with a long tail|Many of us have big bright eyes|I only live wild in Madagascar",
++		},
++	},
++	-- farm animals and pets
++	{
++		{
++			"Cow|I have one stomach with four parts|I chew the same food twice|I can sleep lying or dozing upright|I give lots of milk on farms|I say moo",
++			"Pig|I have a great sense of smell|I am clever and can learn tricks|I roll in mud to cool down|My tail is often curly|I say oink",
++			"Sheep|My pupils are shaped like rectangles|I can remember many faces|I stick close to my flock|My coat is shorn for wool|I say baa",
++			"Horse|I cannot be sick|I can sleep standing up|My baby is called a foal|I wear metal shoes|People ride me and I neigh",
++			"Dog|My nose print is one of a kind|I cool down by panting|I can learn many words|I love walks and fetching sticks|I bark and wag my tail",
++			"Cat|I cannot taste sweet things|My whiskers help me judge gaps|I sleep most of the day|I often land on my feet|I purr and say meow",
++		},
++		{
++			"Goat|I have no top front teeth|My pupils are flat bars|I am a brilliant climber|I will nibble almost anything|Males often have beards and horns",
++			"Chicken|I see colours better than you do|I dust bathe to stay clean|I peck at seeds in the yard|I lay eggs people eat for breakfast|I cluck",
++			"Duck|I can sleep with one eye open|I oil my feathers to stay dry|I dabble with my tail in the air|I have webbed feet and a flat bill|I say quack",
++			"Donkey|I can remember places for years|I am known for being stubborn|I am a strong pack carrier|I have very long ears|I say hee-haw",
++			"Hamster|I can run miles in one night|I am mostly awake at night|I have a very short tail|I stuff food in my cheek pouches|I am a small pet who loves a wheel",
++		},
++		{
++			"Turkey|A flap of skin hangs over my beak|I can see in colour very well|Wild ones roost in trees|Males fan out their tail feathers|I say gobble gobble",
++			"Alpaca|I hum to others in my herd|I may spit when I am annoyed|I come from the Andes mountains|I am smaller than my llama cousin|I am kept for my soft fleece",
++			"Ferret|A group of us is called a business|I sleep very deeply|I do a bouncy war dance when happy|I have a long bendy body|I am a pet cousin of the polecat",
++			"Parrot|I have two toes forward, two back|Some of us live over 60 years|I use my curved beak to climb|I am often bright and colourful|I can copy human speech",
++			"Goldfish|I can see some light that you cannot|I have no eyelids|I can learn feeding times|I often live in a tank or pond|I am a small orange pet fish",
++		},
++	},
++	-- birds
++	{
++		{
++			"Penguin|I drink sea water and sneeze out salt|Many of us huddle to keep warm|I slide along on my tummy|I am black and white and waddle|A bird that swims but cannot fly",
++			"Owl|My eyes cannot move in their sockets|I fly almost without a sound|I can turn my head very far round|I hunt mostly at night|I say twit twoo",
++			"Eagle|My nest is called an eyrie|I can see far better than you|I have strong hooked talons|I soar high on broad wings|I am a huge bird of prey",
++			"Flamingo|I feed with my head upside down|My food gives me my colour|I often rest on one leg|I wade on very long thin legs|I am a bright pink bird",
++			"Peacock|My train is shed and regrown yearly|I have a loud wailing call|I wear a little crest on my head|My tail feathers have eye spots|I spread a huge shimmering fan",
++			"Swan|My baby is called a cygnet|I can be fierce near my nest|I often keep one mate for years|I have a long curved neck|I am a large white bird on lakes",
++		},
++		{
++			"Ostrich|My eye is bigger than my brain|I have only two toes on each foot|I lay the largest eggs of any bird|I cannot fly but run very fast|I am the biggest bird alive",
++			"Toucan|I tuck my tail over my head to sleep|I nest in holes in trees|I love fruit|I live in tropical American forests|I have a huge colourful beak",
++			"Hummingbird|I cannot really walk|I can fly backwards|My wings make a buzzing sound|I sip nectar from flowers|I am the tiniest kind of bird",
++			"Woodpecker|My tongue wraps round my skull|Stiff tail feathers prop me up|I dig grubs out of bark|I climb straight up tree trunks|I drum on wood with my beak",
++			"Pigeon|I make a kind of milk for my chicks|I can find my way home from far off|I bob my head as I walk|I am very common in town squares|I coo",
++			"Crow|I can remember human faces|I can use sticks as tools|A group of us is called a murder|I am all black and very clever|I say caw",
++			"Seagull|I can drink salty water|I stamp the ground to bring up worms|I have webbed feet|I am white and grey by the coast|I may snatch your chips at the beach",
++		},
++		{
++			"Pelican|I often fish in a team|Some of us dive from high up|I am a big water bird|I have a very long bill|I scoop fish in my throat pouch",
++			"Puffin|I nest in burrows on cliffs|I can carry many small fish at once|I flap my wings to swim|I am black and white with orange feet|My bright beak looks like a clown's",
++			"Vulture|My stomach acid is very strong|Many of us have bald heads|I circle on warm rising air|I have a hooked beak|I eat animals that have already died",
++			"Kingfisher|I dig a tunnel nest in a river bank|I have a long dagger beak|I perch quietly above streams|I am bright blue and orange|I dive headfirst to catch small fish",
++			"Kiwi|My nostrils are at the tip of my bill|My egg is huge for my size|I have tiny wings and cannot fly|I come from New Zealand|I share my name with a fuzzy fruit",
++		},
++	},
++	-- sea life
++	{
++		{
++			"Shark|I can sense tiny electric signals|My skin feels like sandpaper|My skeleton is made of cartilage|I keep growing new rows of teeth|I am a fish with a famous back fin",
++			"Dolphin|I rest one half of my brain at a time|I call my friends by whistles|I breathe through a blowhole|I leap and play near boats|I am a clever, friendly grey swimmer",
++			"Octopus|I have three hearts|I can squeeze through tiny gaps|I change colour to hide|I squirt ink to escape|I have eight arms",
++			"Whale|I am a mammal that sings|I can stay underwater a long time|I blow a spout when I surface|I have a thick layer of blubber|The blue one is the largest animal",
++			"Crab|I can regrow a lost leg|I wear my skeleton outside|I have ten legs|I often walk sideways|I pinch with my two claws",
++			"Jellyfish|Some of us can glow|I have no brain or heart|My body is mostly water|I drift along like a soft bell|My trailing tentacles can sting",
++		},
++		{
++			"Seahorse|I have no stomach|My eyes can look two ways at once|I grip seaweed with my tail|The fathers carry the babies|My head looks like a tiny pony",
++			"Starfish|I have no brain and no blood|I push my stomach out to eat|I move on hundreds of tube feet|I can regrow a lost arm|I usually have five arms",
++			"Seal|I can sleep underwater|I have whiskers that track fish|I have ear holes but no ear flaps|I wriggle on my belly on land|My fluffy babies are called pups",
++			"Walrus|My skin can turn pink in the sun|I use my whiskers to find clams|I live in the Arctic|I am huge with flippers|I have two long tusks and a moustache",
++			"Lobster|I taste with my legs|I can live for many decades|I hide in rocks on the sea floor|I have two big claws and a long tail|I turn bright red when cooked",
++			"Sea Turtle|I shed salty tears|I return to my birth beach|I bury my eggs in sand|I swim with long flippers|I am a reptile with a shell at sea",
++		},
++		{
++			"Stingray|My mouth is on my underside|I am related to sharks|I often hide under the sand|I am flat and flap like wings|I have a barb on my whip tail",
++			"Pufferfish|My teeth are fused like a beak|Males of one kind draw sand circles|Many of us are very poisonous|I gulp water when in danger|I blow up into a spiky ball",
++			"Squid|I have three hearts and blue blood|Some of us have eyes like plates|I shoot backwards with a water jet|I squirt ink|I have eight arms and two tentacles",
++			"Manatee|I replace my teeth all my life|I am a distant cousin of elephants|I graze on sea grass|I live in warm shallow water|I am often called a sea cow",
++			"Eel|I can swim backwards|Some of us travel oceans to breed|I often hide in cracks|I am a fish that looks like a snake|Some of my namesakes can give shocks",
++			"Swordfish|I warm my eyes to see better|Adults have no teeth|I am a very fast ocean fish|I have a tall fin on my back|My long flat bill looks like a blade",
++		},
++	},
++	-- reptiles and amphibians
++	{
++		{
++			"Crocodile|I swallow stones|I cannot stick out my tongue|I carry my babies in my mouth|My lower teeth show when I shut up|I am a huge snappy reptile",
++			"Snake|I smell with my forked tongue|I have no eyelids|I shed my skin in one piece|I swallow my food whole|I have no legs and I hiss",
++			"Frog|I drink through my skin|I push food down with my eyes|I start life as a tadpole|I have long jumping legs|I say ribbit",
++			"Tortoise|Some of us live over 100 years|I have no teeth|I plod on sturdy legs|I live on land, not in the sea|I hide inside my shell",
++		},
++		{
++			"Chameleon|My eyes move separately|My toes are joined like tongs|My tongue shoots out very far|My tail curls round branches|I am famous for changing colour",
++			"Gecko|I clean my eyes with my tongue|I can drop my tail to escape|Many of us chirp at night|I am a small lizard|I can walk up glass",
++			"Iguana|I have a third eye on my head|I sneeze out extra salt|A flap of skin hangs under my chin|I bask on branches and eat leaves|I am a big lizard with a spiny back",
++			"Toad|I swallow the skin that I shed|I walk or make short hops|I lay eggs in long strings|I like damp shady gardens|I am like a frog with dry bumpy skin",
++			"Rattlesnake|I sense heat with pits on my face|My young are born alive|My fangs fold away|I am a venomous snake|I shake the tip of my tail as warning",
++		},
++		{
++			"Cobra|Some of us eat other snakes|I can spread my neck ribs|I raise the front of my body|I am a venomous snake of hot lands|I flare a wide hood",
++			"Salamander|I can regrow a lost leg|Many of us breathe through our skin|I like cool damp places|I am an amphibian with a tail|I look like a lizard with moist skin",
++			"Komodo Dragon|I smell prey from far with my tongue|I have a venomous bite|I live on a few Indonesian islands|I can bring down a deer|I am the largest lizard alive",
++			"Axolotl|I can regrow parts of my heart|I stay young looking all my life|I come from lakes near Mexico City|I have feathery gills on my head|I am a water creature that smiles",
++		},
++	},
++	-- bugs and other small creatures
++	{
++		{
++			"Bee|I have five eyes|I dance to show where food is|I live with a queen|I collect pollen from flowers|I make honey",
++			"Ant|I leave a scent trail|I have two stomachs|I can lift many times my weight|I live in a colony with a queen|I am tiny and march to your picnic",
++			"Spider|Some of us float away on silk|I have blood that is bluish|I usually have eight eyes|I have eight legs|I spin a web",
++			"Butterfly|I taste with my feet|I sip through a curled straw|I was once a caterpillar|I rest with my wings held up|I have big colourful wings",
++			"Ladybird|I ooze yellow liquid when scared|I sleep through winter in clusters|I eat lots of greenfly|I am a small round beetle|I am red with black spots",
++			"Snail|I have thousands of tiny teeth|I can sleep for very long spells|I leave a silvery trail|My eyes sit on stalks|I carry a spiral shell",
++		},
++		{
++			"Grasshopper|My ears are on my tummy|I sing by rubbing leg on wing|I chew grass and leaves|I have short feelers|I leap huge distances in meadows",
++			"Dragonfly|My young live underwater|My eyes cover most of my head|I can hover and fly backwards|I dart about over ponds|I have four long clear wings",
++			"Firefly|My young often eat snails|I am really a kind of beetle|I come out on summer evenings|I flash to find a mate|My tail end glows in the dark",
++			"Worm|I have five pairs of simple hearts|I breathe through my skin|I make soil healthy|I come up when it rains|I am long, pink and have no legs",
++			"Mosquito|Only the females of my kind bite|My young wriggle in still water|I find you by your breath|I whine in your ear at night|My bite leaves an itchy bump",
++			"Fly|I taste with my feet|My young are called maggots|I have only one pair of wings|I rub my front legs together|I buzz round your food",
++		},
++		{
++			"Scorpion|I glow under ultraviolet light|I carry my babies on my back|I have eight legs|I have two pincers|My curled tail has a sting",
++			"Caterpillar|I have far more muscles than you|I have six true legs and some stubby|I munch leaves all day|I build a chrysalis or cocoon|One day I will grow wings",
++			"Praying Mantis|I may have only one ear|I can turn my head to look behind|I sit very still to ambush|I am a green or brown insect|I fold my front legs as if in prayer",
++			"Centipede|I usually hide under stones|I have one pair of legs per segment|I am a fast hunter|My first legs inject venom|My name suggests a hundred legs",
++			"Moth|My feelers are often feathery|Some adults of my kind never eat|I rest with my wings spread flat|I mostly fly at night|I am drawn to lamps",
++		},
++	},
++}
+diff --git a/src/shared/Games/MysteryAnimal/Cpu.luau b/src/shared/Games/MysteryAnimal/Cpu.luau
+new file mode 100644
+index 0000000..b8d8929
+--- /dev/null
++++ b/src/shared/Games/MysteryAnimal/Cpu.luau
+@@ -0,0 +1,39 @@
++--!strict
++-- Each level draws the clue on which the animal comes to it: easy late, hard early.
++-- The engine holds the answer back until then.
++local Rules = require("./Rules")
++
++local Cpu = {}
++
++-- The chance of having it by clue 1 to 5.
++local LEVELS: { [string]: { number } } = {
++	easy = { 0.01, 0.1, 0.31, 0.64, 0.92 },
++	medium = { 0.02, 0.13, 0.39, 0.72, 0.95 },
++	hard = { 0.04, 0.2, 0.48, 0.79, 0.97 },
++}
++
++function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, now: number): (number, any?)
++	if state.done or state.phase ~= "ask" or state.solved[seat] ~= 0 or state.locked[seat] >= Rules.CLUES then
++		return 0.2, nil
++	end
++	local by = LEVELS[level] or LEVELS.medium
++	local roll = rng:float()
++	local clue = 1
++	while clue <= Rules.CLUES and roll >= by[clue] do
++		clue += 1
++	end
++	local answer = state.rounds[state.round].answer
++	local choice = answer
++	if clue > Rules.CLUES then
++		-- Never worked it out: a last guess.
++		clue = Rules.CLUES
++		choice = (answer - 1 + rng:int(1, Rules.NAMES - 1)) % Rules.NAMES + 1
++		if table.find(state.wrong[seat], choice) then
++			choice = answer % Rules.NAMES + 1
++		end
++	end
++	local wait = (clue - 1) * Rules.EVERY + rng:range(1, 3) - (now - state.phaseAt)
++	return math.max(0.3, wait), { round = state.round, choice = choice }
++end
++
++return Cpu
+diff --git a/src/shared/Games/MysteryAnimal/Rules.luau b/src/shared/Games/MysteryAnimal/Rules.luau
+new file mode 100644
+index 0000000..1f03a10
+--- /dev/null
++++ b/src/shared/Games/MysteryAnimal/Rules.luau
+@@ -0,0 +1,282 @@
++--!strict
++-- Mystery Animal: both get the same animal and up to five clues, hard to easy, one
++-- every four seconds. Eight names to pick from at any time.
++-- Action: { round = current round, choice = 1..8 }
++-- A wrong name locks you out until the next clue. Solo (practice): seat 1 alone.
++local Check = require("../../Check")
++local Rng = require("../../Rng")
++local Types = require("../../Types")
++local Animals = require("./Animals")
++
++export type Animal = { name: string, clues: { string }, group: number, difficulty: number }
++export type Round = { clues: { string }, choices: { string }, answer: number }
++export type State = {
++	rounds: { Round },
++	round: number,
++	phase: "ask" | "reveal",
++	phaseAt: number,
++	clue: number, -- how many clues are out
++	picks: { number }, -- the last name picked, 0 = none
++	wrong: { { number } }, -- names this seat has ruled out, this round
++	locked: { number }, -- the clue at which the last wrong pick was made
++	solved: { number }, -- the clue at which it was got, 0 = not
++	gains: { number },
++	score: { number },
++	marks: { { boolean } },
++	done: boolean,
++	solo: boolean,
++}
++
++local Rules = {
++	ROUNDS = 10,
++	CHOICES = { 5, 10, 15 },
++	CLUES = 5,
++	EVERY = 4, -- seconds between clues
++	ASK = 23, -- the last clue gets a little longer
++	GRACE = 0.3,
++	REVEAL = 3,
++	NAMES = 8,
++	POINTS = { 100, 80, 60, 40, 20 }, -- by the clue you got it on
++}
++
++-- Too alike for the clues to be fair side by side.
++local TWINS = {
++	{ "Frog", "Toad" },
++	{ "Tortoise", "Sea Turtle" },
++	{ "Seal", "Walrus" },
++	{ "Butterfly", "Moth" },
++	{ "Octopus", "Squid" },
++	{ "Snake", "Cobra" },
++	{ "Snake", "Rattlesnake" },
++}
++
++local animals: { Animal } = {}
++local byName: { [string]: Animal } = {}
++for group, difficulties in Animals do
++	for difficulty, lines in difficulties do
++		for _, line in lines do
++			local parts = string.split(line, "|")
++			local name = table.remove(parts, 1) :: string
++			local animal = { name = name, clues = parts, group = group, difficulty = difficulty }
++			table.insert(animals, animal)
++			byName[name] = animal
++		end
++	end
++end
++Rules.animals = animals
++Rules.byName = byName
++
++local function twins(a: string, b: string): boolean
++	for _, pair in TWINS do
++		if (pair[1] == a and pair[2] == b) or (pair[1] == b and pair[2] == a) then
++			return true
++		end
++	end
++	return false
++end
++
++function Rules.new(seed: number, _first: number, options: Types.Options?): State
++	local rng = Rng.new(seed)
++	local wanted = options and (options :: any).rounds
++	local total: number = if table.find(Rules.CHOICES, wanted) then wanted :: number else Rules.ROUNDS
++	local split = if total == 5 then { 2, 2, 1 } elseif total == 15 then { 6, 5, 4 } else { 4, 3, 3 }
++	local rounds: { Round } = {}
++	for difficulty, count in split do
++		local pool: { Animal } = {}
++		for _, animal in animals do
++			if animal.difficulty == difficulty then
++				table.insert(pool, animal)
++			end
++		end
++		rng:shuffle(pool)
++		for i = 1, count do
++			local animal = pool[i]
++			local others: { string } = {}
++			for _, other in animals do
++				if other.group == animal.group and other ~= animal and not twins(animal.name, other.name) then
++					table.insert(others, other.name)
++				end
++			end
++			rng:shuffle(others)
++			local choices: { string } = {}
++			for j = 1, Rules.NAMES - 1 do
++				choices[j] = others[j]
++			end
++			local answer = rng:int(1, Rules.NAMES)
++			table.insert(choices, answer, animal.name)
++			table.insert(rounds, { clues = animal.clues, choices = choices, answer = answer })
++		end
++	end
++	return {
++		rounds = rounds,
++		round = 1,
++		phase = "ask",
++		phaseAt = 0,
++		clue = 1,
++		picks = { 0, 0 },
++		wrong = { {}, {} },
++		locked = { 0, 0 },
++		solved = { 0, 0 },
++		gains = { 0, 0 },
++		score = { 0, 0 },
++		marks = { {}, {} },
++		done = false,
++		solo = options ~= nil and options.solo == true,
++	}
++end
++
++function Rules.turn(_state: State): number
++	return 0
++end
++
++function Rules.validate(state: State, seat: number, action: unknown, now: number): boolean
++	if state.done or (state.solo and seat ~= 1) or state.phase ~= "ask" or type(action) ~= "table" then
++		return false
++	end
++	local round, choice = (action :: any).round, (action :: any).choice
++	return round == state.round
++		and Check.int(choice, 1, Rules.NAMES)
++		and state.solved[seat] == 0
++		and state.locked[seat] < state.clue
++		and table.find(state.wrong[seat], choice) == nil
++		and now - state.phaseAt <= Rules.ASK + Rules.GRACE
++end
++
++-- Nothing more this seat can do this round.
++local function finished(state: State, seat: number): boolean
++	return state.solved[seat] > 0 or state.locked[seat] >= Rules.CLUES
++end
++
++-- Scores only move here, so a score can never give away a pick early.
++local function reveal(state: State, now: number): Types.Event
++	for seat = 1, 2 do
++		local at = state.solved[seat]
++		state.gains[seat] = if at > 0 then Rules.POINTS[at] else 0
++		state.score[seat] += state.gains[seat]
++		state.marks[seat][state.round] = at > 0
++	end
++	state.phase = "reveal"
++	state.phaseAt = now
++	return { kind = "reveal" }
++end
++
++function Rules.apply(state: State, seat: number, action: any, now: number): { Types.Event }
++	local choice: number = action.choice
++	state.picks[seat] = choice
++	local events: { Types.Event } = {}
++	if choice == state.rounds[state.round].answer then
++		state.solved[seat] = state.clue
++		table.insert(events, { kind = "solved", seat = seat })
++	else
++		state.locked[seat] = state.clue
++		table.insert(state.wrong[seat], choice)
++		-- The other player never hears of a wrong name.
++		table.insert(events, { kind = "wrong", seat = seat, only = seat })
++	end
++	if finished(state, seat) and (state.solo or finished(state, 3 - seat)) then
++		table.insert(events, reveal(state, now))
++	end
++	return events
++end
++
++function Rules.tick(state: State, now: number): { Types.Event }
++	if state.done then
++		return {}
++	end
++	local since = now - state.phaseAt
++	if state.phase == "ask" then
++		if since > Rules.ASK + Rules.GRACE then
++			return { reveal(state, now) }
++		end
++		local clue = math.min(Rules.CLUES, math.floor(since / Rules.EVERY) + 1)
++		if clue > state.clue then
++			-- One at a time, however late the tick.
++			state.clue += 1
++			return { { kind = "clue" } }
++		end
++		return {}
++	end
++	if since < Rules.REVEAL then
++		return {}
++	end
++	if state.round >= #state.rounds then
++		state.done = true
++		return { { kind = "done" } }
++	end
++	state.round += 1
++	state.phase = "ask"
++	state.phaseAt = now
++	state.clue = 1
++	state.picks = { 0, 0 }
++	state.wrong = { {}, {} }
++	state.locked = { 0, 0 }
++	state.solved = { 0, 0 }
++	state.gains = { 0, 0 }
++	return { { kind = "round" } }
++end
++
++function Rules.result(state: State): Types.Result?
++	if not state.done then
++		return nil
++	end
++	local a, b = state.score[1], state.score[2]
++	local winner = if state.solo then 1 elseif a == b then 0 elseif a > b then 1 else 2
++	return { winner = winner, reason = "animals", score = { a, b } }
++end
++
++function Rules.best(state: State, seat: number): number?
++	-- Only the usual length compares fairly.
++	local usual = #state.rounds == Rules.ROUNDS
++	return if usual and state.score[seat] > 0 then state.score[seat] else nil
++end
++
++function Rules.view(state: State, seat: number): any
++	local round = state.rounds[state.round]
++	local shown = state.phase == "reveal"
++	local right = { 0, 0 }
++	for s = 1, 2 do
++		for _, mark in state.marks[s] do
++			right[s] += if mark then 1 else 0
++		end
++	end
++	local clues = {}
++	-- Clues still to come stay on the server until the answer is out.
++	for i = 1, if shown then Rules.CLUES else state.clue do
++		clues[i] = round.clues[i]
++	end
++	return {
++		round = state.round,
++		rounds = #state.rounds,
++		series = {
++			mode = "questions",
++			round = state.round,
++			total = #state.rounds,
++			wins = right,
++			over = false,
++			winner = 0,
++		},
++		phase = state.phase,
++		phaseAt = state.phaseAt,
++		clue = state.clue,
++		clues = clues,
++		pick = state.picks[seat],
++		choices = table.clone(round.choices),
++		wrong = table.clone(state.wrong[seat]),
++		locked = state.locked[seat] >= state.clue,
++		solved = state.solved[seat],
++		opponentSolved = state.solved[3 - seat] > 0,
++		score = table.clone(state.score),
++		reveal = if shown
++			then {
++				answer = round.answer,
++				picks = table.clone(state.picks),
++				solved = table.clone(state.solved),
++				gains = table.clone(state.gains),
++			}
++			else nil,
++		done = state.done,
++		solo = if state.solo then true else nil,
++	}
++end
++
++return Rules
+diff --git a/src/shared/Settings.luau b/src/shared/Settings.luau
+index b116464..819b9f6 100644
+--- a/src/shared/Settings.luau
++++ b/src/shared/Settings.luau
+@@ -131,7 +131,6 @@ rounds(6, { 4, 6, 9 }, { "Sudoku" }) -- the grid's size: easy, medium, hard
+ -- rounds Reversi
+ -- rounds Archery
+ -- rounds EmojiRiddles
+--- rounds MysteryAnimal
+ -- rounds WordBits
+ -- rounds WordCross
+ -- rounds WordRescue
+diff --git a/tests/sim/MysteryAnimal.spec.luau b/tests/sim/MysteryAnimal.spec.luau
+new file mode 100644
+index 0000000..207aedc
+--- /dev/null
++++ b/tests/sim/MysteryAnimal.spec.luau
+@@ -0,0 +1,195 @@
++-- Mystery Animal's view, driven by its real Rules: real taps and keys, both themes,
++-- small phone to desktop.
++local LATENCY = 0.1
++
++return function(t)
++	-- Plays the engine's part for one view.
++	local function mount(game: string, viewport, size, seed: number, options: any?)
++		local world = t.World.new()
++		local server = world:startServer()
++		local client = server:join({ UserId = 1, Name = "Alice", viewport = viewport })
++		world:advance(0.5)
++		local scripts = "Players.Alice.PlayerScripts.Client."
++		local Kit = client:require(scripts .. "Ui.Kit")
++		local Theme = client:require(scripts .. "Ui.Theme")
++		local Rules = client:require(`ReplicatedStorage.Shared.Games.{game}.Rules`)
++		local View = client:require(scripts .. "Games." .. game .. "View")
++
++		local m = { world = world, client = client, Rules = Rules, Theme = Theme, sent = {}, refused = 0 }
++		m.state = Rules.new(seed, 1, options)
++		local start = world:now()
++		local function now()
++			return world:now() - start
++		end
++		m.now = now
++		local function copy(value)
++			if type(value) ~= "table" then
++				return value
++			end
++			local out = {}
++			for k, v in value do
++				out[k] = copy(v)
++			end
++			return out
++		end
++		local inbox = {} -- { due, action }
++		client:run(function()
++			client.player.PlayerGui:ClearAllChildren()
++			local screen = Kit.new("ScreenGui", { Name = "Test", Parent = client.player.PlayerGui })
++			Kit.new("Frame", {
++				Position = UDim2.fromOffset(0, -100),
++				Size = UDim2.new(1, 0, 1, 200),
++				Theme = { BackgroundColor3 = "bg" },
++				Parent = screen,
++			})
++			m.parent = Kit.new("Frame", {
++				AnchorPoint = Vector2.new(0.5, 0.5),
++				Position = UDim2.fromScale(0.5, 0.5),
++				Size = UDim2.fromOffset(size.X, size.Y),
++				BackgroundTransparency = 1,
++				Parent = screen,
++			})
++			m.view = View.mount({
++				parent = m.parent,
++				seat = 1,
++				state = copy(Rules.view(m.state, 1)),
++				act = function(action)
++					table.insert(m.sent, action)
++					table.insert(inbox, { due = now() + LATENCY, action = action })
++				end,
++				now = now,
++			})
++			m.view.setTurn(true)
++		end)
++
++		function m.push(events)
++			client:run(function()
++				m.view.update(copy(Rules.view(m.state, 1)), events)
++			end)
++		end
++		function m.play(seat: number, action)
++			t.ok(Rules.validate(m.state, seat, action, now()), "rules refused a scripted move")
++			m.push(Rules.apply(m.state, seat, action, now()))
++		end
++		function m.run(seconds: number)
++			local target = world:now() + seconds
++			local nextTick = 0
++			while world:now() < target - 1e-6 do
++				world:advance(0.05)
++				while inbox[1] and inbox[1].due <= now() do
++					local action = table.remove(inbox, 1).action
++					if Rules.validate(m.state, 1, action, now()) then
++						m.push(Rules.apply(m.state, 1, action, now()))
++					else
++						m.refused += 1
++						m.push({ { kind = "resync" } })
++					end
++				end
++				if Rules.tick and now() >= nextTick then
++					nextTick = now() + 0.2
++					local events = Rules.tick(m.state, now())
++					if #events > 0 then
++						m.push(events)
++					end
++				end
++			end
++		end
++		function m.theme(name: string)
++			client:run(Theme.set, name)
++			m.run(0.3)
++		end
++		function m.find(name: string)
++			return client:find({ Name = name })
++		end
++		function m.tap(name: string)
++			client:tap(m.find(name))
++		end
++		m.run(0.6)
++		m.theme("dark") -- after the app has applied its own saved setting
++		return m
++	end
++
++	local CASES = {
++		{ name = "phone", viewport = Vector2.new(390, 844), area = Vector2.new(358, 430) },
++		{ name = "small", viewport = Vector2.new(320, 568), area = Vector2.new(296, 300) },
++		{ name = "desktop", viewport = Vector2.new(1280, 800), area = Vector2.new(640, 640) },
++	}
++	for _, case in CASES do
++		t.test(`a match on {case.name}`, function()
++			local m = mount("MysteryAnimal", case.viewport, case.area, 7)
++			for i = 1, 8 do
++				local size = m.find("Choice" .. i).AbsoluteSize
++				t.ok(size.Y >= 43 and size.X >= 130, `small answer button {size}`)
++			end
++			local round = m.state.rounds[1]
++			local wrong = round.answer % 8 + 1
++			t.ok(m.client:findText(round.clues[1]))
++			t.eq(m.client:findText(round.clues[2]), nil)
++			m.client:shot(`animal_{case.name}_ask`)
++			m.run(4)
++			t.ok(m.client:findText(round.clues[2]), "second clue")
++			m.tap("Choice" .. wrong)
++			m.run(0.6)
++			t.ok(m.client:findText("Wrong. Wait for a clue"))
++			m.play(2, { round = 1, choice = round.answer })
++			m.run(0.4)
++			t.ok(m.client:findText("They got it"))
++			t.eq(m.client:findText(round.clues[3]), nil)
++			m.client:shot(`animal_{case.name}_locked`)
++			m.tap("Choice" .. round.answer) -- still locked: nothing is sent
++			t.eq(#m.sent, 1)
++			m.run(8)
++			m.theme("light")
++			m.client:shot(`animal_{case.name}_light`)
++			m.tap("Choice" .. round.answer)
++			m.run(0.6)
++			t.eq(m.state.phase, "reveal")
++			t.ok(m.client:findText(`It was {round.choices[round.answer]} · +40`))
++			t.ok(m.client:findText(round.clues[5]))
++			m.client:shot(`animal_{case.name}_reveal`)
++			m.run(3.2)
++			t.eq(m.state.round, 2)
++			t.eq(m.client:findText(round.clues[1]), nil)
++			t.eq(m.refused, 0)
++		end)
++	end
++
++	t.test("the longest clues and names fit on a small phone", function()
++		local m = mount("MysteryAnimal", Vector2.new(320, 568), Vector2.new(296, 300), 7)
++		local round = m.state.rounds[1]
++		local clues, names = {}, {}
++		for _, animal in m.Rules.animals do
++			for _, clue in animal.clues do
++				table.insert(clues, clue)
++			end
++			table.insert(names, animal.name)
++		end
++		local function longest(a, b)
++			return #a > #b
++		end
++		table.sort(clues, longest)
++		table.sort(names, longest)
++		for i = 1, 5 do
++			round.clues[i] = clues[i]
++		end
++		for i = 1, 8 do
++			round.choices[i] = names[i]
++		end
++		m.state.clue = 5
++		m.push({ { kind = "resync" } })
++		m.client:shot("animal_small_long")
++	end)
++
++	t.test("practice runs to the end with the keys", function()
++		local m = mount("MysteryAnimal", Vector2.new(390, 844), Vector2.new(358, 430), 3, { solo = true })
++		local keys = { "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight" }
++		for _ = 1, 10 do
++			m.client:key(Enum.KeyCode[keys[m.state.rounds[m.state.round].answer]])
++			m.run(3.8)
++		end
++		t.ok(m.state.done, "did not finish")
++		t.eq(m.state.score[1], 1000)
++		t.eq(m.refused, 0)
++		m.client:shot("animal_solo_end")
++	end)
++end
+diff --git a/tests/sim/Online.spec.luau b/tests/sim/Online.spec.luau
+index 82ff4cc..336f7a7 100644
+--- a/tests/sim/Online.spec.luau
++++ b/tests/sim/Online.spec.luau
+@@ -35,7 +35,7 @@ return function(t)
+ 		-- group Reversi
+ 		-- group Archery
+ 		-- group EmojiRiddles
+-		-- group MysteryAnimal
++		{ "MysteryAnimal" },
+ 		-- group WordBits
+ 		-- group WordCross
+ 		-- group WordRescue
+diff --git a/tests/unit/MysteryAnimal.spec.luau b/tests/unit/MysteryAnimal.spec.luau
+new file mode 100644
+index 0000000..3817b42
+--- /dev/null
++++ b/tests/unit/MysteryAnimal.spec.luau
+@@ -0,0 +1,169 @@
++local Cpu = require("../../src/shared/Games/MysteryAnimal/Cpu")
++local Rules = require("../../src/shared/Games/MysteryAnimal/Rules")
++local t = require("./t")
++
++local function pick(s, seat, right, now)
++	local round = s.rounds[s.round]
++	local choice = if right then round.answer else round.answer % 8 + 1
++	while not right and table.find(s.wrong[seat], choice) do
++		choice = choice % 8 + 1
++	end
++	local action = { round = s.round, choice = choice }
++	t.ok(Rules.validate(s, seat, action, now), "refused")
++	return Rules.apply(s, seat, action, now)
++end
++
++t.test("at least 100 sound animals", function()
++	local names, count = {}, 0
++	for _, animal in Rules.animals do
++		count += 1
++		t.ok(not names[animal.name] and #animal.name <= 14, animal.name)
++		names[animal.name] = true
++		t.eq(#animal.clues, 5)
++		local low = string.lower(animal.name)
++		for _, clue in animal.clues do
++			t.ok(#clue <= 37, `{#clue} long: {clue}`)
++			local said = " " .. string.lower(clue) .. " "
++			t.ok(not string.find(said, "%A" .. low .. "s?%A"), `{animal.name} is named: {clue}`)
++		end
++	end
++	t.ok(count >= 100, "count " .. count)
++end)
++
++t.test("easy first, no repeats, eight different names", function()
++	for seed = 1, 600 do
++		local total = ({ 5, 10, 15 })[seed % 3 + 1]
++		local s = Rules.new(seed, 1, { rounds = total })
++		t.eq(#s.rounds, total)
++		local seen, last = {}, 1
++		for _, round in s.rounds do
++			local name = round.choices[round.answer]
++			local animal = Rules.byName[name]
++			t.eq(animal.clues, round.clues)
++			t.ok(not seen[name] and animal.difficulty >= last, name)
++			seen[name], last = true, animal.difficulty
++			local names = {}
++			for _, choice in round.choices do
++				t.ok(not names[choice] and Rules.byName[choice].group == animal.group, choice)
++				names[choice] = true
++			end
++			t.eq(#round.choices, 8)
++		end
++	end
++end)
++
++t.test("clues come one at a time and no sooner", function()
++	local s = Rules.new(3, 1)
++	for clue = 2, 5 do
++		t.eq(#Rules.view(s, 1).clues, clue - 1)
++		t.eq(#Rules.tick(s, (clue - 1) * 4 - 0.1), 0)
++		t.eq(#Rules.tick(s, (clue - 1) * 4), 1)
++		t.eq(s.clue, clue)
++	end
++	t.eq(#Rules.tick(s, 23), 0)
++	t.eq(Rules.tick(s, 23.4)[1].kind, "reveal")
++end)
++
++t.test("a wrong name locks until the next clue; earlier scores more", function()
++	local s = Rules.new(3, 1)
++	local first = pick(s, 1, false, 1)
++	t.eq(first[1].only, 1)
++	local answer = s.rounds[1].answer
++	t.ok(not Rules.validate(s, 1, { round = 1, choice = answer }, 2), "locked")
++	Rules.tick(s, 4)
++	t.ok(not Rules.validate(s, 1, { round = 1, choice = s.wrong[1][1] }, 5), "ruled out")
++	pick(s, 2, true, 5)
++	t.eq(s.score, { 0, 0 })
++	local events = pick(s, 1, false, 6)
++	t.eq(#events, 1)
++	Rules.tick(s, 8)
++	events = pick(s, 1, true, 9)
++	t.eq(events[#events].kind, "reveal")
++	t.eq(s.score, { 60, 80 })
++end)
++
++t.test("neither the answer, the clues to come nor the other's pick is sent", function()
++	local s = Rules.new(4, 1)
++	pick(s, 2, false, 1)
++	local view = Rules.view(s, 1)
++	t.eq(view.reveal, nil)
++	t.eq(view.answer, nil)
++	t.eq(#view.clues, 1)
++	t.eq(view.wrong, {})
++	t.eq(view.opponentSolved, false)
++	t.serialisable(view)
++	Rules.tick(s, 4)
++	pick(s, 2, true, 5)
++	view = Rules.view(s, 1)
++	t.eq(view.opponentSolved, true)
++	t.eq(view.reveal, nil)
++	t.eq(view.score, { 0, 0 })
++	pick(s, 1, true, 6)
++	t.eq(#Rules.view(s, 1).clues, 5)
++	t.eq(Rules.view(s, 1).reveal.answer, s.rounds[1].answer)
++end)
++
++t.test("rejects hostile and stale input", function()
++	local s = Rules.new(2, 1)
++	t.rejectsHostile(Rules, s, 1)
++	for _, bad in { 0, 9, 1.5, 0 / 0, math.huge, "1" } do
++		t.ok(not Rules.validate(s, 1, { round = 1, choice = bad }, 1), "accepted " .. tostring(bad))
++	end
++	t.ok(not Rules.validate(s, 1, { round = 2, choice = 1 }, 1), "future round")
++	t.ok(not Rules.validate(s, 1, { round = 1, choice = 1 }, 24), "too late")
++end)
++
++t.test("practice ends a round alone and keeps a best", function()
++	local s = Rules.new(4, 1, { solo = true })
++	local now = 0
++	for _ = 1, 10 do
++		now += 0.3
++		pick(s, 1, true, now)
++		now += 3.1
++		Rules.tick(s, now)
++	end
++	t.eq(Rules.result(s).winner, 1)
++	t.eq(Rules.best(s, 1), 1000)
++end)
++
++t.test("CPU wins about a quarter, a half and three quarters", function()
++	-- A sensible person: knows it by a clue that varies, needs a moment to find the
++	-- name, and now and then jumps early at a wrong one.
++	local BY = { 0.03, 0.14, 0.4, 0.73, 0.95 }
++	local function person(state, seat, rng, now)
++		if state.done or state.phase ~= "ask" or state.solved[seat] ~= 0 or state.locked[seat] >= 5 then
++			return 0.2, nil
++		end
++		local roll, clue = rng:float(), 1
++		while clue <= 5 and roll >= BY[clue] do
++			clue += 1
++		end
++		local answer = state.rounds[state.round].answer
++		local choice = if clue <= 5 then answer else answer % 8 + 1
++		if table.find(state.wrong[seat], choice) then
++			choice = answer
++		end
++		local wait = (math.min(clue, 5) - 1) * 4 + rng:range(1.5, 3.5) - (now - state.phaseAt)
++		return math.max(0.3, wait), { round = state.round, choice = choice }
++	end
++	local both = {
++		next = function(state, seat, who, rng, now)
++			if who == "person" then
++				return person(state, seat, rng, now)
++			end
++			return Cpu.next(state, seat, who, rng, now)
++		end,
++	}
++	local target = { easy = 0.25, medium = 0.5, hard = 0.75 }
++	for _, level in { "easy", "medium", "hard" } do
++		local wins = 0
++		for seed = 1, 200 do
++			local result = t.playout(Rules, both, { level, "person" }, seed)
++			wins += if result.winner == 1 then 1 elseif result.winner == 0 then 0.5 else 0
++		end
++		print(`    CPU {level}: {wins / 2}%`)
++		t.ok(math.abs(wins / 200 - target[level]) < 0.1, level .. " " .. wins / 200)
++	end
++end)
++
++t.done()
+diff --git a/tests/unit/Rounds.spec.luau b/tests/unit/Rounds.spec.luau
+index c201405..0f9abc6 100644
+--- a/tests/unit/Rounds.spec.luau
++++ b/tests/unit/Rounds.spec.luau
+@@ -113,7 +113,7 @@ local GAMES = {
+ 	-- choices Reversi
+ 	-- choices Archery
+ 	-- choices EmojiRiddles
+-	-- choices MysteryAnimal
++	MysteryAnimal = { 5, 10, 15 },
+ 	-- choices WordBits
+ 	-- choices WordCross
+ 	-- choices WordRescue
+@@ -141,7 +141,7 @@ local COUNTED = {
+ 	-- counted Reversi
+ 	-- counted Archery
+ 	-- counted EmojiRiddles
+-	-- counted MysteryAnimal
++	MysteryAnimal = true,
+ 	-- counted WordBits
+ 	-- counted WordCross
+ 	-- counted WordRescue

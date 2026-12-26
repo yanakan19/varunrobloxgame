@@ -1,0 +1,1330 @@
+diff --git a/src/client/Games/MinesweeperView.luau b/src/client/Games/MinesweeperView.luau
+new file mode 100644
+index 0000000..458059e
+--- /dev/null
++++ b/src/client/Games/MinesweeperView.luau
+@@ -0,0 +1,402 @@
++--!strict
++-- Minesweeper Race. Tap a square to open it; hold it, right click it or switch
++-- to Flag to mark it. Only whoever runs the rules knows where the mines are, so
++-- an opened square waits for its answer. The other player is a bar.
++local ReplicatedStorage = game:GetService("ReplicatedStorage")
++
++local Keys = require(script.Parent.Parent.Ui.Keys)
++local Kit = require(script.Parent.Parent.Ui.Kit)
++local Maid = require(script.Parent.Parent.Ui.Maid)
++local Motion = require(script.Parent.Parent.Ui.Motion)
++local Sound = require(script.Parent.Parent.Ui.Sound)
++local Theme = require(script.Parent.Parent.Ui.Theme)
++local Board = require(ReplicatedStorage.Shared.Games.Minesweeper.Board)
++local Types = require(ReplicatedStorage.Shared.Types)
++
++local HOLD = 0.4 -- seconds a press takes to become a flag
++local LARGEST = 56 -- pixels a square
++local COLUMN = 76 -- what stands beside the field when there is no room under it
++local NUMBERS: { Theme.Token } = { "you", "good", "opp", "near", "text", "text", "text", "text" }
++
++local View = {}
++
++-- A flag from two frames, filling its holder.
++local function flag(parent: Instance, pole: Theme.Token): Frame
++	local holder = Kit.group({ Name = "Flag", Parent = parent })
++	Kit.new("Frame", {
++		Position = UDim2.fromScale(0.34, 0.2),
++		Size = UDim2.fromScale(0.09, 0.6),
++		Theme = { BackgroundColor3 = pole },
++		Parent = holder,
++	})
++	Kit.new("Frame", {
++		Position = UDim2.fromScale(0.43, 0.2),
++		Size = UDim2.fromScale(0.34, 0.3),
++		Corner = 2,
++		Theme = { BackgroundColor3 = "accent" },
++		Parent = holder,
++	})
++	return holder
++end
++
++function View.mount(ctx: Types.ViewContext): Types.GameView
++	local maid = Maid.new()
++	local seat = ctx.seat
++	local state: any = ctx.state
++	local rows: number = state.rows
++	local alive, mine = true, false
++	local flagging = false
++	local flags: { [number]: boolean } = {}
++	local pending: { [number]: boolean } = {} -- tapped and not yet answered
++	local counting = false
++
++	local root = maid:add(Kit.group({ Name = "Minesweeper", Parent = ctx.parent }))
++
++	-- How far each has got.
++	local function meter(name: string, who: string, token: Theme.Token)
++		local row = Kit.group({ Name = name, Parent = root })
++		local label = Kit.text(who, Theme.Size.Tag, {
++			Name = "Who",
++			FontFace = Theme.Bold,
++			Theme = { TextColor3 = token },
++			Parent = row,
++		})
++		local percent = Kit.text("0%", Theme.Size.Tag, {
++			Name = "Percent",
++			TextXAlignment = Enum.TextXAlignment.Right,
++			Theme = { TextColor3 = token },
++			Parent = row,
++		})
++		local bar = Kit.progress(token, { Name = "Bar", Parent = row })
++		return { row = row, label = label, percent = percent, bar = bar }
++	end
++	local myMeter = meter("Mine", "You", "you")
++	local theirMeter = meter("Theirs", "Them", "opp")
++
++	local board = Kit.new("Frame", {
++		Name = "Field",
++		Corner = 6,
++		Theme = { BackgroundColor3 = "well" },
++		Parent = root,
++	})
++	local note = Kit.text("", Theme.Size.Label, {
++		Name = "Note",
++		TextXAlignment = Enum.TextXAlignment.Center,
++		Theme = { TextColor3 = "quiet" },
++		Parent = root,
++	})
++	local frozen = Kit.text("", Theme.Size.Body, {
++		Name = "Frozen",
++		BackgroundTransparency = 0,
++		FontFace = Theme.Title,
++		TextXAlignment = Enum.TextXAlignment.Center,
++		TextWrapped = true,
++		Visible = false,
++		ZIndex = 5,
++		Theme = { BackgroundColor3 = "opp", TextColor3 = "onColor" },
++		Parent = root,
++	})
++	Kit.new("UICorner", { CornerRadius = UDim.new(0, 10), Parent = frozen })
++
++	local cells: { TextButton } = {}
++	local marks: { [number]: Frame } = {}
++	local dots: { [number]: Frame } = {}
++
++	-- State -------------------------------------------------------------------
++
++	local function frozenFor(): number
++		return math.max(0, state.frozen - ctx.now())
++	end
++
++	local function playing(): boolean
++		return mine and not state.done
++	end
++
++	local function paintCell(i: number)
++		local cell = cells[i]
++		local value: number = state.cells[i]
++		local hidden = value == Board.HIDDEN
++		local back: Theme.Token = if not hidden
++			then (if value == Board.MINE then "oppSoft" else "card")
++			elseif pending[i] then "line"
++			else "brand"
++		cell.Text = if value >= 1 and value <= 8 then tostring(value) else ""
++		Theme.bind(cell, { BackgroundColor3 = back, TextColor3 = NUMBERS[value] or "text" })
++		local flagged = hidden and flags[i] == true
++		if flagged and not marks[i] then
++			marks[i] = flag(cell, "onBrand")
++		end
++		if marks[i] then
++			marks[i].Visible = flagged
++		end
++		if value == Board.MINE and not dots[i] then
++			dots[i] = Kit.new("Frame", {
++				Name = "Marker",
++				AnchorPoint = Vector2.new(0.5, 0.5),
++				Position = UDim2.fromScale(0.5, 0.5),
++				Size = UDim2.fromScale(0.56, 0.56),
++				Corner = 1,
++				Theme = { BackgroundColor3 = "ink" },
++				Parent = cell,
++			})
++		end
++	end
++
++	local modes: { TextButton } = {}
++	local function paint()
++		for i = 1, #cells do
++			paintCell(i)
++		end
++		local placed = 0
++		for i, on in flags do
++			if on and state.cells[i] == Board.HIDDEN then
++				placed += 1
++			end
++		end
++		local shown = 0
++		for _, value in state.cells do
++			shown += if value == Board.MINE then 1 else 0
++		end
++		-- The narrow column takes two lines.
++		local between = if note.TextWrapped then "\n" else "  "
++		note.Text = `Mines {state.mines - shown}{between}Flags {placed}`
++		for _, pair in { { myMeter, state.score[seat] }, { theirMeter, state.score[3 - seat] } } do
++			local m, value = pair[1] :: typeof(myMeter), pair[2] :: number
++			m.percent.Text = value .. "%"
++			m.bar.set(value / 100, 0.2)
++		end
++		for n, button in modes do
++			local on = (n == 2) == flagging
++			Theme.bind(button, {
++				BackgroundColor3 = if on then "accent" else "card",
++				TextColor3 = if on then "onAccent" else "text",
++			})
++		end
++	end
++
++	-- The wait after a mine, counted down. Runs only while there is one.
++	local function count()
++		if counting or frozenFor() <= 0 or state.done then
++			return
++		end
++		counting = true
++		frozen.Visible = true
++		board.BackgroundTransparency = 0.5
++		task.spawn(function()
++			while alive and not state.done and frozenFor() > 0 do
++				frozen.Text = `Mine! Wait {math.ceil(frozenFor())}s`
++				task.wait(0.1)
++			end
++			counting = false
++			if alive then
++				frozen.Visible = false
++				board.BackgroundTransparency = 0
++			end
++		end)
++	end
++
++	-- Input -------------------------------------------------------------------
++
++	local function mark(i: number)
++		if not playing() or state.cells[i] ~= Board.HIDDEN or pending[i] then
++			return
++		end
++		flags[i] = not flags[i] or nil
++		Sound.play("place")
++		paint()
++		if flags[i] then
++			Motion.pop(marks[i], 0.4, 0.2)
++		end
++	end
++
++	local function tap(i: number)
++		if flagging then
++			mark(i)
++		elseif playing() and state.cells[i] == Board.HIDDEN and not pending[i] then
++			if flags[i] then
++				-- A flag guards its square.
++				Motion.pulse(cells[i], 1, 1.15)
++			elseif frozenFor() <= 0 then
++				pending[i] = true
++				Sound.play("tap")
++				ctx.act({ open = i })
++				paintCell(i)
++			end
++		end
++	end
++
++	local press = 0 -- which press is being held
++	local held = false -- the press became a flag, so its release opens nothing
++	for i = 1, Board.COLS * rows do
++		local cell = Kit.new("TextButton", {
++			Name = "Cell" .. i,
++			FontFace = Theme.Title,
++			Corner = 4,
++			Parent = board,
++		})
++		maid:add(cell.MouseButton1Down:Connect(function()
++			press += 1
++			held = false
++			local this = press
++			task.delay(HOLD, function()
++				if alive and press == this and playing() and state.cells[i] == Board.HIDDEN then
++					held = true
++					mark(i)
++				end
++			end)
++		end))
++		local function release()
++			press += 1
++		end
++		maid:add(cell.MouseButton1Up:Connect(release))
++		maid:add(cell.MouseLeave:Connect(release))
++		maid:add(cell.Activated:Connect(function()
++			press += 1
++			if held then
++				held = false
++				return
++			end
++			tap(i)
++		end))
++		maid:add(cell.MouseButton2Click:Connect(function()
++			mark(i)
++		end))
++		cells[i] = cell
++	end
++
++	local function choose(value: boolean)
++		if flagging ~= value then
++			flagging = value
++			Sound.play("tap")
++			paint()
++		end
++	end
++	for n, name in { "Open", "Flag" } do
++		local button = Kit.new("TextButton", {
++			Name = name,
++			Text = name,
++			FontFace = Theme.Title,
++			TextSize = 18,
++			Corner = Theme.Corner.key,
++			Theme = { BackgroundColor3 = "card", TextColor3 = "text" },
++			Parent = root,
++		})
++		Kit.key(button)
++		Motion.press(button)
++		maid:add(button.Activated:Connect(function()
++			choose(n == 2)
++		end))
++		modes[n] = button
++	end
++	Keys.bind(maid, { Enum.KeyCode.F }, function()
++		choose(not flagging)
++	end)
++
++	-- Layout ------------------------------------------------------------------
++
++	local function put(object: GuiObject, x: number, y: number, width: number, height: number)
++		object.Position = UDim2.fromOffset(math.floor(x), math.floor(y))
++		object.Size = UDim2.fromOffset(math.floor(width), math.floor(height))
++	end
++
++	local function place(m: typeof(myMeter), x: number, y: number, width: number)
++		put(m.row, x, y, width, 26)
++		put(m.label, 0, 0, width - 36, 16)
++		put(m.percent, width - 36, 0, 36, 16)
++		put(m.bar.frame, 0, 18, width, 8)
++	end
++
++	-- The buttons go under the field, or beside it where that gives bigger squares.
++	local function layout()
++		local width, height = root.AbsoluteSize.X, root.AbsoluteSize.Y
++		if width < 1 or height < 1 then
++			return
++		end
++		local gap = Theme.Gap.s
++		local under = math.min((width - 4) // Board.COLS, (height - 26 - 44 - gap * 2 - 8) // rows)
++		local beside = math.min((width - COLUMN - gap - 4) // Board.COLS, (height - 4) // rows)
++		local side = beside > under
++		local cell = math.min(LARGEST, if side then beside else under)
++		local w, h = cell * Board.COLS + 4, cell * rows + 4
++		note.TextWrapped = side
++		note.TextSize = if side then Theme.Size.Tag else Theme.Size.Label
++		if side then
++			local left, top = (width - w - gap - COLUMN) // 2, (height - h) // 2
++			local x = left + w + gap
++			put(board, left, top, w, h)
++			place(myMeter, x, top, COLUMN)
++			place(theirMeter, x, top + 34, COLUMN)
++			put(note, x, top + 70, COLUMN, 36)
++			put(frozen, x, top + 112, COLUMN, 52)
++			put(modes[1], x, top + h - 100, COLUMN - 3, 44)
++			put(modes[2], x, top + h - 48, COLUMN - 3, 44)
++		else
++			local top = (height - (26 + h + 44 + gap * 2)) // 2
++			local across = math.max(w, math.min(width - 6, 300))
++			local left = (width - across) // 2
++			local half = (across - gap * 2) // 2
++			place(myMeter, left, top, half)
++			place(theirMeter, left + across - half, top, half)
++			put(frozen, left, top - 4, across, 32)
++			put(board, (width - w) // 2, top + 26 + gap, w, h)
++			local y = top + 26 + gap * 2 + h
++			local button = math.min(110, (across - 110) // 2)
++			put(modes[1], left, y, button, 44)
++			put(modes[2], left + button + gap, y, button, 44)
++			put(note, left + button * 2 + gap * 2, y, across - button * 2 - gap * 2, 44)
++		end
++		local text = math.floor(cell * 0.66)
++		for i, object in cells do
++			local x, y = (i - 1) % Board.COLS, (i - 1) // Board.COLS
++			put(object, x * cell + 3, y * cell + 3, cell - 2, cell - 2)
++			object.TextSize = text
++		end
++		paint()
++	end
++
++	maid:add(root:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout))
++	Theme.watch(root, paint)
++	layout()
++	paint()
++	count()
++
++	local function update(value: any, events: { Types.Event })
++		state = value
++		ctx.state = value
++		for _, event in events do
++			if event.kind == "resync" then
++				pending = {}
++			elseif event.kind == "boom" and event.seat == seat then
++				pending[event.cell] = nil
++				Sound.play("bad")
++				Motion.shake(board)
++			elseif event.kind == "open" and event.seat == seat then
++				Sound.play("good")
++			end
++		end
++		for i in pending do
++			if state.cells[i] ~= Board.HIDDEN then
++				pending[i] = nil
++			end
++		end
++		paint()
++		count()
++	end
++
++	return {
++		update = function(value: any, events: { Types.Event })
++			if alive then
++				update(value, events)
++			end
++		end,
++		setTurn = function(value: boolean)
++			mine = value
++		end,
++		destroy = function()
++			alive = false
++			maid:clean()
++		end,
++	}
++end
++
++return View
+diff --git a/src/client/Screens/GamePage.luau b/src/client/Screens/GamePage.luau
+index 0e249c2..9b3db6a 100644
+--- a/src/client/Screens/GamePage.luau
++++ b/src/client/Screens/GamePage.luau
+@@ -39,10 +39,12 @@ local COUNTED = {
+ 	NameThemAll = "Categories",
+ 	Sudoku = "Grid: 4x4, 6x6 or 9x9",
+ 	ElementSymbols = "Questions",
++	Minesweeper = "Field",
+ }
+ -- Choices that are named rather than counted.
+ local NAMED: { [string]: { [number]: string } } = {
+ 	Sudoku = { [4] = "Easy", [6] = "Medium", [9] = "Hard" },
++	Minesweeper = { [9] = "9x9", [12] = "9x12", [15] = "9x15" },
+ }
+ 
+ local GamePage = {}
+diff --git a/src/client/Screens/Icons.luau b/src/client/Screens/Icons.luau
+index 5e7f3e5..10f9ab1 100644
+--- a/src/client/Screens/Icons.luau
++++ b/src/client/Screens/Icons.luau
+@@ -540,7 +540,28 @@ end
+ 
+ -- icon WordRescue
+ 
+--- icon Minesweeper
++function drawings.Minesweeper(root, s)
++	box(root, 50, 50, 96, 96, "well", 0.14)
++	for r = 0, 2 do
++		for c = 0, 2 do
++			box(
++				root,
++				20 + c * 30,
++				20 + r * 30,
++				27,
++				27,
++				if r == 2 or (r == 1 and c == 2) then "card" else "brand",
++				0.18
++			)
++		end
++	end
++	letter(root, 20, 80, 24, "card", "you", "1", s)
++	letter(root, 50, 80, 24, "card", "good", "2", s)
++	-- a flag, and a mine as a plain round marker
++	box(root, 47, 50, 3, 18, "onBrand")
++	box(root, 54, 45, 13, 10, "accent", 0.15)
++	dot(root, 80, 80, 17, "ink")
++end
+ 
+ -- icon Knockout
+ 
+diff --git a/src/client/Screens/MatchText.luau b/src/client/Screens/MatchText.luau
+index 05fae5b..f6ee232 100644
+--- a/src/client/Screens/MatchText.luau
++++ b/src/client/Screens/MatchText.luau
+@@ -48,7 +48,8 @@ local PLAIN = {
+ 	-- reason WordBits
+ 	-- reason WordCross
+ 	-- reason WordRescue
+-	-- reason Minesweeper
++	["field cleared"] = "Cleared the field first",
++	["most cleared"] = "Cleared the most",
+ 	-- reason Knockout
+ 	-- reason AirHockey
+ 	-- reason ReactionDuel
+diff --git a/src/shared/Catalog.luau b/src/shared/Catalog.luau
+index a41b09f..0a8e154 100644
+--- a/src/shared/Catalog.luau
++++ b/src/shared/Catalog.luau
+@@ -553,7 +553,12 @@ local games: { Types.GameInfo } = {
+ 		name = "Minesweeper Race",
+ 		category = "brain",
+ 		blurb = "Clear the field first",
+-		howTo = { "Numbers show how many mines are next to a square." },
++		howTo = {
++			"Tap to open squares. Clear every safe one first.",
++			"A number counts the mines touching that square.",
++			"Hold a square, or switch to Flag, to mark a mine.",
++			"A mine freezes you for 10 seconds.",
++		},
+ 	},
+ 	{
+ 		id = "Checkers",
+diff --git a/src/shared/Games/Minesweeper/Board.luau b/src/shared/Games/Minesweeper/Board.luau
+new file mode 100644
+index 0000000..282b174
+--- /dev/null
++++ b/src/shared/Games/Minesweeper/Board.luau
+@@ -0,0 +1,213 @@
++--!strict
++-- The field, and a solver that sees only what a player sees. A field is kept
++-- only if it can be cleared from the opening without a single guess.
++local Breathe = require("../../Breathe")
++local Rng = require("../../Rng")
++
++local Board = {}
++
++Board.COLS = 9
++Board.MINES = { [9] = 10, [12] = 18, [15] = 28 } :: { [number]: number } -- by rows
++
++-- What a player sees in a square. 0 to 8 are open squares.
++Board.HIDDEN = -1
++Board.MINE = 9
++
++local NEAR: { [number]: { { number } } } = {}
++
++-- The squares touching each square, for a field of this many rows.
++function Board.near(rows: number): { { number } }
++	local known = NEAR[rows]
++	if known then
++		return known
++	end
++	local out = {}
++	for i = 1, Board.COLS * rows do
++		local x, y = (i - 1) % Board.COLS, (i - 1) // Board.COLS
++		local list = {}
++		for dy = -1, 1 do
++			for dx = -1, 1 do
++				local a, b = x + dx, y + dy
++				if (dx ~= 0 or dy ~= 0) and a >= 0 and a < Board.COLS and b >= 0 and b < rows then
++					table.insert(list, b * Board.COLS + a + 1)
++				end
++			end
++		end
++		out[i] = list
++	end
++	NEAR[rows] = out
++	return out
++end
++
++-- Opens a safe square into `seen`, spreading over empty ground. Returns what it opened.
++function Board.open(mines: { boolean }, rows: number, seen: { number }, from: number): { number }
++	local near = Board.near(rows)
++	local opened = {}
++	local queue = { from }
++	while #queue > 0 do
++		local i = table.remove(queue) :: number
++		if seen[i] == Board.HIDDEN then
++			local count = 0
++			for _, j in near[i] do
++				count += if mines[j] then 1 else 0
++			end
++			seen[i] = count
++			table.insert(opened, i)
++			if count == 0 then
++				for _, j in near[i] do
++					table.insert(queue, j)
++				end
++			end
++		end
++	end
++	return opened
++end
++
++type Clue = { cells: { number }, has: { [number]: boolean }, need: number }
++
++-- One round of reasoning: squares that must be safe, and squares that must be
++-- mines. `marked` holds mines already worked out.
++function Board.deduce(seen: { number }, rows: number, marked: { [number]: boolean }): ({ number }, { number })
++	local near = Board.near(rows)
++	local safe: { [number]: boolean }, mined: { [number]: boolean } = {}, {}
++	local clues: { Clue } = {}
++	local unknown, found = {}, 0
++	for i, value in seen do
++		if value == Board.MINE or marked[i] then
++			found += 1
++		elseif value == Board.HIDDEN then
++			table.insert(unknown, i)
++		else
++			local cells, has, need = {}, {}, value
++			for _, j in near[i] do
++				if seen[j] == Board.MINE or marked[j] then
++					need -= 1
++				elseif seen[j] == Board.HIDDEN then
++					table.insert(cells, j)
++					has[j] = true
++				end
++			end
++			if #cells > 0 then
++				table.insert(clues, { cells = cells, has = has, need = need })
++			end
++		end
++	end
++	local function all(cells: { number }, into: { [number]: boolean })
++		for _, j in cells do
++			into[j] = true
++		end
++	end
++	for _, clue in clues do
++		if clue.need == 0 then
++			all(clue.cells, safe)
++		elseif clue.need == #clue.cells then
++			all(clue.cells, mined)
++		end
++	end
++	-- Two numbers that share squares: if one needs as many more mines as it has
++	-- squares of its own, those are all mines and the other's own are safe.
++	if next(safe) == nil and next(mined) == nil then
++		for _, a in clues do
++			for _, b in clues do
++				if a ~= b then
++					local own = {}
++					for _, j in a.cells do
++						if not b.has[j] then
++							table.insert(own, j)
++						end
++					end
++					if #own < #a.cells and a.need - b.need == #own then
++						all(own, mined)
++						for _, j in b.cells do
++							if not a.has[j] then
++								safe[j] = true
++							end
++						end
++					end
++				end
++			end
++		end
++	end
++	-- Counting the mines that are left.
++	local left = (Board.MINES[rows] or 0) - found
++	if next(safe) == nil and next(mined) == nil then
++		if left == 0 then
++			all(unknown, safe)
++		elseif left == #unknown then
++			all(unknown, mined)
++		end
++	end
++	local a, b = {}, {}
++	for _, j in unknown do
++		if safe[j] then
++			table.insert(a, j)
++		elseif mined[j] then
++			table.insert(b, j)
++		end
++	end
++	return a, b
++end
++
++-- Whether reasoning alone clears the field from what is already open.
++function Board.solvable(mines: { boolean }, rows: number, start: { number }): boolean
++	local seen = table.clone(start)
++	local marked: { [number]: boolean } = {}
++	local left = Board.COLS * rows - Board.MINES[rows]
++	for _, value in seen do
++		left -= if value ~= Board.HIDDEN then 1 else 0
++	end
++	while left > 0 do
++		local safe, mined = Board.deduce(seen, rows, marked)
++		if #safe == 0 and #mined == 0 then
++			return false
++		end
++		for _, i in mined do
++			marked[i] = true
++		end
++		for _, i in safe do
++			left -= #Board.open(mines, rows, seen, i)
++		end
++	end
++	return true
++end
++
++-- The mines, and what both players see at the start. The third result is how
++-- many fields were thrown away.
++function Board.generate(seed: number, rows: number): ({ boolean }, { number }, number)
++	local rng = Rng.new(seed)
++	local size = Board.COLS * rows
++	local near = Board.near(rows)
++	local thrown = 0
++	while true do
++		-- The opening is somewhere round the middle.
++		local x, y = rng:int(2, Board.COLS - 3), rng:int(2, rows - 3)
++		local start = y * Board.COLS + x + 1
++		local kept: { [number]: boolean } = { [start] = true }
++		for _, j in near[start] do
++			kept[j] = true
++		end
++		local places = {}
++		for i = 1, size do
++			if not kept[i] then
++				table.insert(places, i)
++			end
++		end
++		rng:shuffle(places)
++		local mines = table.create(size, false)
++		for n = 1, Board.MINES[rows] do
++			mines[places[n]] = true
++		end
++		local seen = table.create(size, Board.HIDDEN)
++		local opened = #Board.open(mines, rows, seen, start)
++		-- Not so big an opening that little is left to race for.
++		if opened <= (size - Board.MINES[rows]) * 0.4 and Board.solvable(mines, rows, seen) then
++			return mines, seen, thrown
++		end
++		thrown += 1
++		if thrown % 8 == 0 then
++			Breathe()
++		end
++	end
++end
++
++return Board
+diff --git a/src/shared/Games/Minesweeper/Cpu.luau b/src/shared/Games/Minesweeper/Cpu.luau
+new file mode 100644
+index 0000000..78e610e
+--- /dev/null
++++ b/src/shared/Games/Minesweeper/Cpu.luau
+@@ -0,0 +1,60 @@
++--!strict
++-- Reasons from what its own seat can see, then opens one square at a person's
++-- pace. Now and then it is careless and opens a square it has not worked out.
++local Breathe = require("../../Breathe")
++local Rng = require("../../Rng")
++local Types = require("../../Types")
++local Board = require("./Board")
++local Rules = require("./Rules")
++
++local Cpu = {}
++
++-- Seconds a square, and how often a careless one.
++local PACE: { [string]: number } = { easy = 3.1, medium = 2.37, hard = 1.9 }
++local CARELESS: { [string]: number } = { easy = 0.03, medium = 0.02, hard = 0.01 }
++
++function Cpu.next(state: Rules.State, seat: number, level: Types.Level, rng: any, now: number): (number, any?)
++	if Rules.result(state) then
++		return 1, nil
++	end
++	if now < state.frozen[seat] then
++		return state.frozen[seat] - now + 0.2, nil
++	end
++	local seen = state.seen[seat]
++	local marked: { [number]: boolean } = {}
++	local safe: { number } = {}
++	while true do
++		local found, mined = Board.deduce(seen, state.rows, marked)
++		safe = found
++		if #found > 0 or #mined == 0 then
++			break
++		end
++		for _, i in mined do
++			marked[i] = true
++		end
++		Breathe()
++	end
++	if #safe == 0 or rng:chance(CARELESS[level]) then
++		local guesses = {}
++		for i, value in seen do
++			if value == Board.HIDDEN and not marked[i] then
++				table.insert(guesses, i)
++			end
++		end
++		if #guesses > 0 then
++			safe = guesses
++		end
++	end
++	if #safe == 0 then
++		return 1, nil
++	end
++	-- Quicker in one match than in the next, as people are.
++	local mood = Rng.new(state.seed % 100003 + seat * 7919)
++	for _ = 1, 4 do
++		mood:float()
++	end
++	local wait = PACE[level] * mood:range(0.55, 1.45) * rng:range(0.5, 1.5)
++	return math.max(0.6, wait), { open = rng:pick(safe) }
++end
++
++return Cpu
+diff --git a/src/shared/Games/Minesweeper/Rules.luau b/src/shared/Games/Minesweeper/Rules.luau
+new file mode 100644
+index 0000000..904dd34
+--- /dev/null
++++ b/src/shared/Games/Minesweeper/Rules.luau
+@@ -0,0 +1,120 @@
++--!strict
++-- Minesweeper as a race: the same field and the same safe opening for both,
++-- first to open every safe square wins, else whoever has opened most when the
++-- time is up. A mine freezes its finder for a while. options.rounds is the
++-- field's rows (9, 12 or 15), not a count.
++-- Action: { open = i }. Flags are the player's own notes and never leave the view.
++local Check = require("../../Check")
++local Types = require("../../Types")
++local Board = require("./Board")
++
++export type State = {
++	seed: number, -- never leaves this side
++	rows: number,
++	mines: { boolean }, -- never leaves this side
++	seen: { { number } }, -- per seat: Board.HIDDEN, 0 to 8, or Board.MINE
++	cleared: { number }, -- squares each has opened beyond the opening
++	goal: number, -- and how many there are to open
++	frozen: { number }, -- match time until which each may not open
++	hits: { number },
++	winner: number, -- 0 until someone clears it
++	over: boolean, -- time ran out
++}
++
++local USUAL = 9
++local FREEZE = 10
++
++local Rules = { duration = 240, FREEZE = FREEZE }
++
++function Rules.new(seed: number, _first: number, options: Types.Options?): State
++	local wanted = options and options.rounds
++	local rows: number = if wanted and Board.MINES[wanted] then wanted else USUAL
++	local mines, seen = Board.generate(seed, rows)
++	local goal = Board.COLS * rows - Board.MINES[rows]
++	for _, value in seen do
++		goal -= if value ~= Board.HIDDEN then 1 else 0
++	end
++	return {
++		seed = seed,
++		rows = rows,
++		mines = mines,
++		seen = { seen, table.clone(seen) },
++		cleared = { 0, 0 },
++		goal = goal,
++		frozen = { 0, 0 },
++		hits = { 0, 0 },
++		winner = 0,
++		over = false,
++	}
++end
++
++function Rules.turn(_state: State): number
++	return 0
++end
++
++local function ended(state: State): boolean
++	return state.winner ~= 0 or state.over
++end
++
++function Rules.validate(state: State, seat: number, action: unknown, now: number): boolean
++	if ended(state) or type(action) ~= "table" or now > Rules.duration or now < state.frozen[seat] then
++		return false
++	end
++	local i = (action :: any).open
++	return Check.int(i, 1, Board.COLS * state.rows) and state.seen[seat][i] == Board.HIDDEN
++end
++
++function Rules.apply(state: State, seat: number, action: any, now: number): { Types.Event }
++	local i: number = action.open
++	if state.mines[i] then
++		state.seen[seat][i] = Board.MINE
++		state.frozen[seat] = now + FREEZE
++		state.hits[seat] += 1
++		return { { kind = "boom", seat = seat, only = seat, cell = i } }
++	end
++	local opened = Board.open(state.mines, state.rows, state.seen[seat], i)
++	state.cleared[seat] += #opened
++	local events: { Types.Event } = { { kind = "open", seat = seat, only = seat, cells = opened } }
++	if state.cleared[seat] >= state.goal then
++		state.winner = seat
++		table.insert(events, { kind = "cleared", seat = seat } :: any)
++	end
++	return events
++end
++
++function Rules.finish(state: State, _now: number): { Types.Event }
++	state.over = true
++	return { { kind = "time" } }
++end
++
++-- Whole percent of the squares there were to open. 100 only when all are.
++local function share(state: State, seat: number): number
++	return math.floor(state.cleared[seat] * 100 / state.goal)
++end
++
++function Rules.result(state: State): Types.Result?
++	if not ended(state) then
++		return nil
++	end
++	local score = { share(state, 1), share(state, 2) }
++	if state.winner ~= 0 then
++		return { winner = state.winner, reason = "field cleared", score = score }
++	end
++	local a, b = state.cleared[1], state.cleared[2]
++	local winner = if a == b then 0 elseif a > b then 1 else 2
++	return { winner = winner, reason = "most cleared", score = score }
++end
++
++-- Where the mines are is never sent, and of the other player only the share.
++function Rules.view(state: State, seat: number): any
++	return {
++		rows = state.rows,
++		mines = Board.MINES[state.rows],
++		cells = table.clone(state.seen[seat]),
++		frozen = state.frozen[seat],
++		done = ended(state),
++		score = { share(state, 1), share(state, 2) },
++	}
++end
++
++return Rules
+diff --git a/src/shared/Settings.luau b/src/shared/Settings.luau
+index b116464..9a71a8b 100644
+--- a/src/shared/Settings.luau
++++ b/src/shared/Settings.luau
+@@ -135,7 +135,7 @@ rounds(6, { 4, 6, 9 }, { "Sudoku" }) -- the grid's size: easy, medium, hard
+ -- rounds WordBits
+ -- rounds WordCross
+ -- rounds WordRescue
+--- rounds Minesweeper
++rounds(9, { 9, 12, 15 }, { "Minesweeper" }) -- the field's rows, nine across
+ -- rounds Knockout
+ -- rounds AirHockey
+ -- rounds ReactionDuel
+diff --git a/tests/sim/Minesweeper.spec.luau b/tests/sim/Minesweeper.spec.luau
+new file mode 100644
+index 0000000..4fbced8
+--- /dev/null
++++ b/tests/sim/Minesweeper.spec.luau
+@@ -0,0 +1,158 @@
++--!nocheck
++-- Minesweeper in the real match screen: every size on every screen, with taps,
++-- flags, a mine and a cleared field.
++local SIZES = {
++	{ "small", Vector2.new(320, 568), "light" },
++	{ "phone", Vector2.new(390, 844), "dark" },
++	{ "pc", Vector2.new(1440, 810), "light" },
++}
++
++return function(t)
++	local function boot(viewport, theme)
++		local world = t.World.new()
++		local server = world:startServer()
++		local c = server:join({ UserId = 1, Name = "Robin", viewport = viewport })
++		world:advance(3)
++		local scripts = c.ctx.playerScripts.Client
++		local s = { world = world, c = c }
++		s.Store = c:require(scripts.Core.Store)
++		s.Session = c:require(scripts.Core.Session)
++		s.Match = c:require(scripts.Screens.Match)
++		local Theme = c:require(scripts.Ui.Theme)
++		-- The field as the match's own rules made it, so the test knows the mines.
++		local Rules =
++			c:require(c.ctx.globals.game:GetService("ReplicatedStorage").Shared.Games.Minesweeper.Rules)
++		local new = Rules.new
++		Rules.new = function(...)
++			s.state = new(...)
++			return s.state
++		end
++		c:run(function()
++			Theme.set(theme)
++			local settings = table.clone(s.Store.get("settings"))
++			settings.howToSeen = { Minesweeper = true }
++			s.Store.set("settings", settings)
++		end)
++		function s.open(rows)
++			local app = { overlay = c.gui, versus = {} }
++			function app.warmupKind()
++				return nil
++			end
++			function app.roomCode()
++				return nil
++			end
++			for _, name in { "mainMenu", "closeMatch", "react", "rematch", "changeGame", "changeOpponent" } do
++				app[name] = function() end
++			end
++			c:run(function()
++				s.session = s.Session.cpu("Minesweeper", "easy", rows)
++				s.match = s.Match.open(app, s.session, nil)
++			end)
++			world:advance(4.5)
++		end
++		function s.find(name)
++			return c:find({ Name = name })
++		end
++		function s.tap(name)
++			c:tap(s.find(name))
++			world:advance(0.15)
++		end
++		function s.hidden(mined)
++			for i, value in s.state.seen[1] do
++				if value == -1 and (s.state.mines[i] == true) == mined then
++					return i
++				end
++			end
++		end
++		return s
++	end
++
++	-- Whole, on the screen, inside the game area, and nothing over anything else.
++	local function laidOut(s, rows, viewport)
++		local names = { "Field", "Open", "Flag", "Note", "Mine", "Theirs" }
++		local view = s.find("Minesweeper")
++		for i, name in names do
++			local a = s.find(name)
++			local low, high = a.AbsolutePosition, a.AbsolutePosition + a.AbsoluteSize
++			t.ok(low.X >= 0 and high.X <= viewport.X and high.Y <= viewport.Y, name .. " off screen")
++			t.ok(
++				low.Y >= view.AbsolutePosition.Y - 1
++					and high.Y <= view.AbsolutePosition.Y + view.AbsoluteSize.Y + 1,
++				name .. " outside the game area"
++			)
++			for j = i + 1, #names do
++				local b = s.find(names[j])
++				local from, to = b.AbsolutePosition, b.AbsolutePosition + b.AbsoluteSize
++				t.ok(
++					high.X <= from.X + 0.5
++						or to.X <= low.X + 0.5
++						or high.Y <= from.Y + 0.5
++						or to.Y <= low.Y + 0.5,
++					name .. " overlaps " .. names[j]
++				)
++			end
++		end
++		local note = s.find("Note")
++		t.ok(note.TextBounds.X <= note.AbsoluteSize.X + 0.5, "note is cut off")
++		print(
++			`{viewport.X}: 9x{rows} view {view.AbsoluteSize.X}x{view.AbsoluteSize.Y}, square {s.find("Cell1").AbsoluteSize.X + 2}`
++		)
++	end
++
++	for _, screen in SIZES do
++		local name, viewport, theme = screen[1], screen[2], screen[3]
++		for _, rows in { 9, 12, 15 } do
++			t.test(`9x{rows} ({name})`, function()
++				local s = boot(viewport, theme)
++				s.open(rows)
++				laidOut(s, rows, viewport)
++				s.c:shot(`mines_{name}_{rows}_start`)
++
++				-- a flag guards its square, both ways of placing one
++				local bomb = s.hidden(true)
++				s.tap("Flag")
++				s.tap("Cell" .. bomb)
++				t.ok(s.find("Cell" .. bomb):FindFirstChild("Flag").Visible, "no flag")
++				s.tap("Open")
++				s.tap("Cell" .. bomb)
++				t.eq(s.state.hits[1], 0, "a flagged square was opened")
++				s.c:run(function() end)
++				local at = s.find("Cell" .. bomb).AbsolutePosition + s.find("Cell" .. bomb).AbsoluteSize / 2
++				s.c:drag({ at, at }, 0.8) -- hold: takes the flag off, and opens nothing
++				s.world:advance(0.2)
++				t.ok(not s.find("Cell" .. bomb):FindFirstChild("Flag"), "hold did not unflag")
++				t.eq(s.state.hits[1], 0, "a hold opened the square")
++
++				for _ = 1, 4 do
++					local i = s.hidden(false)
++					if i then
++						s.tap("Cell" .. i)
++					end
++				end
++				s.tap("Cell" .. bomb)
++				t.eq(s.state.hits[1], 1)
++				s.world:advance(0.5)
++				t.ok(s.find("Frozen"), "no word of the wait")
++				local safe = s.hidden(false)
++				s.tap("Cell" .. safe)
++				t.eq(s.state.seen[1][safe], -1, "opened while frozen")
++				s.c:shot(`mines_{name}_{rows}_mine`)
++				s.world:advance(10)
++				t.ok(not s.find("Frozen"), "the wait never ended")
++
++				while not s.c:findText("You won!") do
++					local i = s.hidden(false)
++					if not i then
++						break
++					end
++					s.tap("Cell" .. i)
++					t.ok(s.state.seen[1][i] ~= -1, "a tap did nothing")
++				end
++				s.world:advance(3)
++				t.ok(s.c:findText("You won!"), "no win\n" .. s.c:tree())
++				t.ok(s.c:findText("Cleared the field first"))
++				s.c:shot(`mines_{name}_{rows}_won`)
++			end)
++		end
++	end
++end
+diff --git a/tests/sim/Online.spec.luau b/tests/sim/Online.spec.luau
+index 82ff4cc..5e68743 100644
+--- a/tests/sim/Online.spec.luau
++++ b/tests/sim/Online.spec.luau
+@@ -39,7 +39,7 @@ return function(t)
+ 		-- group WordBits
+ 		-- group WordCross
+ 		-- group WordRescue
+-		-- group Minesweeper
++		{ "Minesweeper" },
+ 		-- group Knockout
+ 		-- group AirHockey
+ 		-- group ReactionDuel
+diff --git a/tests/unit/Minesweeper.spec.luau b/tests/unit/Minesweeper.spec.luau
+new file mode 100644
+index 0000000..665c616
+--- /dev/null
++++ b/tests/unit/Minesweeper.spec.luau
+@@ -0,0 +1,212 @@
++local Board = require("../../src/shared/Games/Minesweeper/Board")
++local Cpu = require("../../src/shared/Games/Minesweeper/Cpu")
++local Rng = require("../../src/shared/Rng")
++local Rules = require("../../src/shared/Games/Minesweeper/Rules")
++local t = require("./t")
++
++local SIZES = { 9, 12, 15 }
++
++local function hidden(seen: { number }): number
++	local n = 0
++	for _, value in seen do
++		n += if value == Board.HIDDEN then 1 else 0
++	end
++	return n
++end
++
++t.test("every field comes from the seed, opens the same and needs no guess", function()
++	for _, rows in SIZES do
++		local started, thrown, least, most = os.clock(), 0, math.huge, 0
++		for seed = 1, 60 do
++			local mines, seen, lost = Board.generate(seed, rows)
++			thrown += lost
++			local count = 0
++			for i = 1, Board.COLS * rows do
++				count += if mines[i] then 1 else 0
++				if seen[i] ~= Board.HIDDEN then
++					t.ok(not mines[i], "a mine lies open")
++					local near = 0
++					for _, j in Board.near(rows)[i] do
++						near += if mines[j] then 1 else 0
++					end
++					t.eq(seen[i], near)
++				end
++			end
++			t.eq(count, Board.MINES[rows])
++			local open = Board.COLS * rows - hidden(seen)
++			least, most = math.min(least, open), math.max(most, open)
++			t.ok(open >= 9, "a small opening")
++			t.ok(Board.solvable(mines, rows, seen), "needs a guess")
++		end
++		print(
++			`9x{rows}: {(os.clock() - started) * 1000 / 60} ms, {thrown / 60} thrown, open {least} to {most}`
++		)
++		local mines, seen = Board.generate(5, rows)
++		local again, same = Board.generate(5, rows)
++		t.eq(mines, again)
++		t.eq(seen, same)
++	end
++end)
++
++t.test("the solver is never wrong", function()
++	for _, rows in SIZES do
++		for seed = 100, 130 do
++			local mines, seen = Board.generate(seed, rows)
++			local marked = {}
++			while true do
++				local safe, mined = Board.deduce(seen, rows, marked)
++				if #safe == 0 and #mined == 0 then
++					break
++				end
++				for _, i in mined do
++					t.ok(mines[i], "called a safe square a mine")
++					marked[i] = true
++				end
++				for _, i in safe do
++					t.ok(not mines[i], "called a mine safe")
++					Board.open(mines, rows, seen, i)
++				end
++			end
++			t.eq(hidden(seen), Board.MINES[rows])
++		end
++	end
++end)
++
++local function find(state: Rules.State, mined: boolean): number
++	for i, value in state.seen[1] do
++		if value == Board.HIDDEN and (state.mines[i] == true) == mined then
++			return i
++		end
++	end
++	error("none")
++end
++
++t.test("moves: hostile, a mine freezes, the same square twice", function()
++	local state = Rules.new(3, 1)
++	t.rejectsHostile(Rules, state, 1)
++	for _, bad in { { open = 0 }, { open = 82 }, { open = 2.5 }, { open = 0 / 0 } } :: { any } do
++		t.ok(not Rules.validate(state, 1, bad, 1))
++	end
++	local mine = find(state, true)
++	t.ok(Rules.validate(state, 1, { open = mine }, 1))
++	t.eq(Rules.apply(state, 1, { open = mine }, 1)[1].kind, "boom")
++	local next_ = find(state, false)
++	t.ok(not Rules.validate(state, 1, { open = next_ }, 10.9), "moved while frozen")
++	t.ok(Rules.validate(state, 2, { open = next_ }, 2), "the other is not frozen")
++	t.ok(Rules.validate(state, 1, { open = next_ }, 11))
++	t.ok(not Rules.validate(state, 1, { open = mine }, 20), "a shown mine again")
++	Rules.apply(state, 1, { open = next_ }, 11)
++	t.ok(not Rules.validate(state, 1, { open = next_ }, 12), "open already")
++	t.ok(not Rules.validate(state, 1, { open = find(state, false) }, 241), "after time")
++end)
++
++t.test("the view holds no mines and nothing of the other's field", function()
++	local state = Rules.new(7, 1, { rounds = 12 })
++	Rules.apply(state, 2, { open = find(state, false) }, 1)
++	Rules.apply(state, 2, { open = find(state, true) }, 1)
++	local view = Rules.view(state, 1)
++	t.serialisable(view)
++	t.eq(view.rows, 12)
++	t.eq(view.mines, 18)
++	t.eq(view.cells, state.seen[1])
++	t.eq(view.seed, nil)
++	t.ok(type(view.mines) == "number")
++	t.eq(view.score[1], 0)
++	t.ok(view.score[2] > 0)
++end)
++
++t.test("clearing wins, else the most at time, and level is a draw", function()
++	local state = Rules.new(1, 1)
++	for i = 1, 81 do
++		if Rules.validate(state, 2, { open = i }, 3) and not state.mines[i] then
++			Rules.apply(state, 2, { open = i }, 3)
++		end
++	end
++	t.eq(Rules.result(state), { winner = 2, reason = "field cleared", score = { 0, 100 } })
++
++	state = Rules.new(2, 1)
++	Rules.finish(state, 240)
++	t.eq(Rules.result(state), { winner = 0, reason = "most cleared", score = { 0, 0 } })
++	state = Rules.new(2, 1)
++	Rules.apply(state, 1, { open = find(state, false) }, 2)
++	Rules.finish(state, 240)
++	t.eq((Rules.result(state) :: any).winner, 1)
++end)
++
++-- A sensible person: a few seconds a square, quicker some days than others,
++-- and now and then a slip onto a mine.
++local function person(state: Rules.State, seat: number, rng: any, mood: number, now: number): (number, any?)
++	if now < state.frozen[seat] then
++		return state.frozen[seat] - now + 0.5, nil
++	end
++	local _, action = Cpu.next(state, seat, "medium", Rng.new(rng:int(1, 1000000)), now)
++	if rng:chance(0.015) then
++		for i, value in state.seen[seat] do
++			if value == Board.HIDDEN and state.mines[i] then
++				action = { open = i }
++				break
++			end
++		end
++	end
++	return 2.75 * mood * rng:range(0.5, 1.5), action
++end
++
++local function match(level: string, rows: number, seed: number): (number, number, number)
++	local rng = Rng.new(seed * 31 + 5)
++	local state = Rules.new(seed, 1, { rounds = rows })
++	local mood = rng:range(0.6, 1.4)
++	local wake, queued = { 0, 0 }, {} :: { any }
++	local now = 0
++	while not Rules.result(state) do
++		for seat = 1, 2 do
++			if now >= wake[seat] and not Rules.result(state) then
++				if queued[seat] and Rules.validate(state, seat, queued[seat], now) then
++					Rules.apply(state, seat, queued[seat], now)
++				end
++				queued[seat] = nil
++				if not Rules.result(state) then
++					local wait, action
++					if seat == 1 then
++						wait, action = Cpu.next(state, seat, level :: any, rng, now)
++					else
++						wait, action = person(state, seat, rng, mood, now)
++					end
++					wake[seat], queued[seat] = now + wait, action
++				end
++			end
++		end
++		now = math.min(wake[1], wake[2])
++		if now >= Rules.duration and not Rules.result(state) then
++			now = Rules.duration
++			Rules.finish(state, now)
++		end
++	end
++	local result = Rules.result(state) :: any
++	local points = if result.winner == 1 then 1 elseif result.winner == 0 then 0.5 else 0
++	return points, now, if result.reason == "field cleared" then 1 else 0
++end
++
++t.test("the levels against a sensible person", function()
++	local matches = tonumber((os.getenv and os.getenv("MATCHES")) or "") or 200
++	for _, level in { "easy", "medium", "hard" } do
++		local line = level .. ":"
++		for _, rows in SIZES do
++			local won, seconds, cleared = 0, 0, 0
++			for seed = 1, matches do
++				local points, took, all = match(level, rows, seed)
++				won += points
++				seconds += took
++				cleared += all
++			end
++			local rate = won * 100 / matches
++			line ..= `  9x{rows} {math.floor(rate)}% ({math.floor(seconds / matches)}s, {math.floor(
++				cleared * 100 / matches
++			)}% cleared)`
++			local target = if level == "easy" then 25 elseif level == "medium" then 50 else 75
++			t.ok(math.abs(rate - target) <= 20, `{level} {rows}: {rate}`)
++		end
++		print(line)
++	end
++end)
++
++t.done()
+diff --git a/tests/unit/Rounds.spec.luau b/tests/unit/Rounds.spec.luau
+index c201405..5e50b66 100644
+--- a/tests/unit/Rounds.spec.luau
++++ b/tests/unit/Rounds.spec.luau
+@@ -117,7 +117,6 @@ local GAMES = {
+ 	-- choices WordBits
+ 	-- choices WordCross
+ 	-- choices WordRescue
+-	-- choices Minesweeper
+ 	-- choices Knockout
+ 	-- choices AirHockey
+ 	-- choices ReactionDuel
+@@ -145,7 +144,6 @@ local COUNTED = {
+ 	-- counted WordBits
+ 	-- counted WordCross
+ 	-- counted WordRescue
+-	-- counted Minesweeper
+ 	-- counted Knockout
+ 	-- counted AirHockey
+ 	-- counted ReactionDuel

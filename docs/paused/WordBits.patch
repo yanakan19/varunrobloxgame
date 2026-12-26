@@ -1,0 +1,1309 @@
+diff --git a/docs/art/store-art.js b/docs/art/store-art.js
+index 5075642..ea70205 100644
+--- a/docs/art/store-art.js
++++ b/docs/art/store-art.js
+@@ -48,7 +48,8 @@ const games = {
+   // tile archery: Archery
+   // tile emoji: EmojiRiddles
+   // tile animal: MysteryAnimal
+-  // tile bits: WordBits
++  // two letter pieces sliding together
++  bits: ['#e07a3a', () => G('translate(78 66) rotate(-8)', tilec(-31, 0, 62, 'C', '#fff') + tilec(31, 0, 62, 'A', '#fff')) + G('translate(134 134) rotate(7)', tilec(0, -31, 62, 'T', '#ffd84d') + tilec(0, 31, 62, 'O', '#ffd84d')) + `<path d="M36 128 H82 M68 112 L86 128 L68 144" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>`],
+   // tile wordcross: WordCross
+   // tile rescue: WordRescue
+   // tile mines: Minesweeper
+diff --git a/src/client/Games/WordBitsView.luau b/src/client/Games/WordBitsView.luau
+new file mode 100644
+index 0000000..c51bfa3
+--- /dev/null
++++ b/src/client/Games/WordBitsView.luau
+@@ -0,0 +1,415 @@
++--!strict
++-- Word Bits: a grid of letter pieces to drag about. A drop lands at once and is
++-- scored here with the same Rules the server uses, so nothing waits for the server.
++local ReplicatedStorage = game:GetService("ReplicatedStorage")
++local UserInputService = game:GetService("UserInputService")
++
++local Kit = require(script.Parent.Parent.Ui.Kit)
++local Maid = require(script.Parent.Parent.Ui.Maid)
++local Motion = require(script.Parent.Parent.Ui.Motion)
++local Sound = require(script.Parent.Parent.Ui.Sound)
++local Theme = require(script.Parent.Parent.Ui.Theme)
++local Types = require(ReplicatedStorage.Shared.Types)
++local Board = require(ReplicatedStorage.Shared.Games.WordBits.Board)
++
++local View = {}
++
++local COLS, ROWS = Board.COLS, Board.ROWS
++local HEAD = 58 -- score and the words made
++local GAP = 6
++local SLOP = 8 -- a press that moves less than this is not a drag
++
++local HINT = "Drag pieces together to spell words"
++
++function View.mount(ctx: Types.ViewContext): Types.GameView
++	local maid = Maid.new()
++	local state: any = ctx.state
++	local pieces: { Board.Piece } = state.pieces
++	local at: { Board.Spot } = {}
++	local mine = false
++	local cell = 40
++	local shown = 0
++
++	local root = maid:add(Kit.group({ Name = "WordBits", Parent = ctx.parent }))
++	local score = Kit.text("", 24, {
++		Name = "Score",
++		AnchorPoint = Vector2.new(0.5, 0),
++		TextXAlignment = Enum.TextXAlignment.Center,
++		Parent = root,
++	})
++	local made = Kit.text(HINT, 14, {
++		Name = "Words",
++		AnchorPoint = Vector2.new(0.5, 0),
++		TextXAlignment = Enum.TextXAlignment.Center,
++		TextWrapped = true,
++		Theme = { TextColor3 = "quiet" },
++		Parent = root,
++	})
++	local board = Kit.new("Frame", {
++		Name = "Grid",
++		AnchorPoint = Vector2.new(0.5, 0),
++		Corner = 10,
++		Theme = { BackgroundColor3 = "well" },
++		Parent = root,
++	})
++	local squares: { Frame } = {}
++	for i = 1, COLS * ROWS do
++		squares[i] = Kit.new("Frame", {
++			Name = "Square",
++			Corner = 6,
++			BackgroundTransparency = 0.6,
++			Theme = { BackgroundColor3 = "line" },
++			Parent = board,
++		})
++	end
++	-- Where the piece in hand would land.
++	local ghost = Kit.new("Frame", {
++		Name = "Ghost",
++		Corner = 8,
++		BackgroundTransparency = 0.6,
++		Visible = false,
++		ZIndex = 2,
++		Theme = { BackgroundColor3 = "you" },
++		Parent = board,
++	})
++
++	local frames: { Frame } = {}
++	local letters: { { TextLabel } } = {}
++	local marks: { { Frame } } = {} -- a bar under a letter in a line that is no word
++	for p, piece in pieces do
++		local frame = Kit.new("Frame", {
++			Name = "Piece" .. p,
++			Corner = 8,
++			ZIndex = 3,
++			Theme = { BackgroundColor3 = "card" },
++			Parent = board,
++		})
++		local stroke = Kit.outline(frame)
++		stroke.Thickness = 2
++		frames[p], letters[p], marks[p] = frame, {}, {}
++		for i = 1, #piece.text do
++			local letter = Kit.new("TextLabel", {
++				Name = "Letter" .. i,
++				Text = string.upper(string.sub(piece.text, i, i)),
++				FontFace = Theme.Title,
++				BackgroundTransparency = 1,
++				Corner = 6,
++				ZIndex = 4,
++				Theme = { TextColor3 = "text", BackgroundColor3 = "you" },
++				Parent = frame,
++			})
++			letters[p][i] = letter
++			marks[p][i] = Kit.new("Frame", {
++				Name = "Mark",
++				AnchorPoint = Vector2.new(0.5, 1),
++				Position = UDim2.new(0.5, 0, 1, -2),
++				Size = UDim2.new(0.6, 0, 0, 3),
++				Visible = false,
++				ZIndex = 5,
++				Theme = { BackgroundColor3 = "onColor" },
++				Parent = letter,
++			})
++		end
++	end
++
++	-- Catches every press on the grid, so the piece is picked by where it was.
++	local zone = Kit.new("TextButton", {
++		Name = "Zone",
++		Text = "",
++		AutoButtonColor = false,
++		BackgroundTransparency = 1,
++		Size = UDim2.fromScale(1, 1),
++		ZIndex = 10,
++		Parent = board,
++	})
++
++	local function spotPosition(col: number, row: number): UDim2
++		return UDim2.fromOffset((col - 1) * cell + 1, (row - 1) * cell + 1)
++	end
++
++	local function sizeOf(piece: Board.Piece): UDim2
++		local length = #piece.text * cell - 2
++		return if piece.down then UDim2.fromOffset(cell - 2, length) else UDim2.fromOffset(length, cell - 2)
++	end
++
++	-- Colours, score and the list of words, from where the pieces are now.
++	local function paint()
++		local total, words, good, wrong = Board.score(pieces, at)
++		for p, piece in pieces do
++			for i = 1, #piece.text do
++				local index = Board.cell(piece, at[p], i)
++				local letter = letters[p][i]
++				local right, bad = good[index] == true, wrong[index] == true
++				letter.BackgroundTransparency = if right or bad then 0 else 1
++				Theme.bind(letter, {
++					BackgroundColor3 = if bad then "near" else "you",
++					TextColor3 = if right or bad then "onColor" else "text",
++				})
++				marks[p][i].Visible = bad
++			end
++		end
++		score.Text = "Score " .. total
++		local parts = {}
++		for i, word in words do
++			parts[i] = `{string.upper(word.word)} {word.points}`
++		end
++		made.Text = if #parts > 0
++			then table.concat(parts, "   ")
++			elseif next(wrong) then "Marked letters are not a word yet"
++			else HINT
++		if total > shown then
++			Sound.play("good")
++			Motion.pulse(score, 1, 1.12)
++		end
++		shown = total
++	end
++
++	local function place(p: number, seconds: number?)
++		local position = spotPosition(at[p][1], at[p][2])
++		if seconds then
++			Motion.to(frames[p], seconds, { Position = position }, Enum.EasingStyle.Quad)
++		else
++			frames[p].Position = position
++		end
++	end
++
++	-- Dragging ----------------------------------------------------------------
++	type Held = {
++		input: InputObject,
++		piece: number,
++		grab: Vector2, -- finger minus the piece's corner
++		start: Vector2,
++		moved: boolean,
++		col: number,
++		row: number,
++	}
++	local held: Held? = nil
++
++	local function pointOf(input: InputObject): Vector2
++		return Vector2.new(input.Position.X, input.Position.Y) - board.AbsolutePosition
++	end
++
++	-- The piece under the finger, or the nearest within most of a square.
++	local function pieceAt(point: Vector2): number?
++		local best: number? = nil
++		local near = cell * 0.7
++		for p, piece in pieces do
++			local low = Vector2.new((at[p][1] - 1) * cell, (at[p][2] - 1) * cell)
++			local long = #piece.text * cell
++			local high = low + if piece.down then Vector2.new(cell, long) else Vector2.new(long, cell)
++			local off = Vector2.new(
++				math.max(low.X - point.X, 0, point.X - high.X),
++				math.max(low.Y - point.Y, 0, point.Y - high.Y)
++			).Magnitude
++			if off < near then
++				best, near = p, off
++			end
++		end
++		return best
++	end
++
++	-- The free square closest to where the piece is held, no more than one away.
++	local function landing(p: number, corner: Vector2): (number?, number?)
++		local x, y = corner.X / cell + 1, corner.Y / cell + 1
++		local long = #pieces[p].text - 1
++		local col = math.clamp(math.floor(x + 0.5), 1, COLS - (if pieces[p].down then 0 else long))
++		local row = math.clamp(math.floor(y + 0.5), 1, ROWS - (if pieces[p].down then long else 0))
++		local bestCol: number?, bestRow: number? = nil, nil
++		local near = math.huge
++		for dy = -1, 1 do
++			for dx = -1, 1 do
++				local c, r = col + dx, row + dy
++				local off = (c - x) ^ 2 + (r - y) ^ 2
++				if off < near and Board.fits(pieces, at, p, c, r) then
++					bestCol, bestRow, near = c, r, off
++				end
++			end
++		end
++		return bestCol, bestRow
++	end
++
++	local function lift(p: number, up: boolean)
++		local frame = frames[p]
++		frame.ZIndex = if up then 7 else 3
++		for i, letter in letters[p] do
++			letter.ZIndex = if up then 8 else 4
++			marks[p][i].ZIndex = if up then 9 else 5
++		end
++	end
++
++	local function drop()
++		local current = held
++		if not current then
++			return
++		end
++		held = nil
++		ghost.Visible = false
++		local p = current.piece
++		lift(p, false)
++		local changed = current.moved and (current.col ~= at[p][1] or current.row ~= at[p][2])
++		if changed then
++			at[p] = { current.col, current.row }
++		end
++		place(p, 0.1)
++		if changed then
++			Sound.play("tap")
++			paint()
++			ctx.act({ piece = p, col = current.col, row = current.row })
++		end
++	end
++
++	local function move(input: InputObject)
++		local current = held
++		if not current then
++			return
++		end
++		local point = pointOf(input)
++		if not current.moved and (point - current.start).Magnitude < SLOP then
++			return
++		end
++		current.moved = true
++		local p = current.piece
++		local corner = point - current.grab
++		-- A finger hides what it holds, so the piece rides just above it.
++		if current.input.UserInputType == Enum.UserInputType.Touch then
++			corner -= Vector2.new(0, cell * 0.8)
++		end
++		frames[p].Position = UDim2.fromOffset(corner.X, corner.Y)
++		local col, row = landing(p, corner)
++		if col and row then
++			current.col, current.row = col, row
++		else
++			current.col, current.row = at[p][1], at[p][2]
++		end
++		ghost.Position = spotPosition(current.col, current.row)
++		ghost.Size = sizeOf(pieces[p])
++		ghost.Visible = true
++	end
++
++	local function follows(input: InputObject): boolean
++		local current = held
++		if not current then
++			return false
++		elseif current.input.UserInputType == Enum.UserInputType.Touch then
++			return input == current.input
++		end
++		return input.UserInputType == Enum.UserInputType.MouseMovement
++			or input.UserInputType == Enum.UserInputType.MouseButton1
++	end
++
++	maid:add(zone.InputBegan:Connect(function(input: InputObject)
++		local kind = input.UserInputType
++		if
++			held
++			or not mine
++			or state.done
++			or (kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch)
++		then
++			return
++		end
++		local point = pointOf(input)
++		local p = pieceAt(point)
++		if not p then
++			return
++		end
++		local corner = Vector2.new((at[p][1] - 1) * cell + 1, (at[p][2] - 1) * cell + 1)
++		held = {
++			input = input,
++			piece = p,
++			grab = point - corner,
++			start = point,
++			moved = false,
++			col = at[p][1],
++			row = at[p][2],
++		}
++		lift(p, true)
++	end))
++	maid:add(UserInputService.InputChanged:Connect(function(input: InputObject)
++		if follows(input) then
++			move(input)
++		end
++	end))
++	maid:add(UserInputService.InputEnded:Connect(function(input: InputObject)
++		if follows(input) then
++			move(input)
++			drop()
++		end
++	end))
++
++	-- State and layout --------------------------------------------------------
++	local function adopt()
++		held = nil
++		ghost.Visible = false
++		for p, spot in state.at do
++			at[p] = { spot[1], spot[2] }
++			lift(p, false)
++			place(p)
++		end
++		paint()
++	end
++
++	local function fit()
++		local width, height = ctx.parent.AbsoluteSize.X, ctx.parent.AbsoluteSize.Y
++		if width < 1 or height < 1 then
++			return
++		end
++		cell = math.floor(math.min(width / COLS, (height - HEAD - GAP) / ROWS, 64))
++		local y = math.max(0, (height - HEAD - GAP - cell * ROWS) // 2)
++		local wide = math.min(width, math.max(cell * COLS, 340))
++		score.Position = UDim2.new(0.5, 0, 0, y)
++		score.Size = UDim2.fromOffset(wide, 30)
++		made.Position = UDim2.new(0.5, 0, 0, y + 30)
++		made.Size = UDim2.fromOffset(wide, HEAD - 30)
++		board.Position = UDim2.new(0.5, 0, 0, y + HEAD + GAP)
++		board.Size = UDim2.fromOffset(cell * COLS, cell * ROWS)
++		for i, square in squares do
++			square.Position = UDim2.fromOffset((i - 1) % COLS * cell + 2, (i - 1) // COLS * cell + 2)
++			square.Size = UDim2.fromOffset(cell - 4, cell - 4)
++		end
++		for p, piece in pieces do
++			frames[p].Size = sizeOf(piece)
++			place(p)
++			for i, letter in letters[p] do
++				local x = if piece.down then 0 else (i - 1) * cell
++				local down = if piece.down then (i - 1) * cell else 0
++				letter.Position = UDim2.fromOffset(x + 2, down + 2)
++				letter.Size = UDim2.fromOffset(cell - 6, cell - 6)
++				letter.TextSize = math.floor(cell * 0.58)
++			end
++		end
++	end
++
++	maid:add(ctx.parent:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit))
++	for p, spot in state.at do
++		at[p] = { spot[1], spot[2] }
++	end
++	fit()
++	shown = math.huge -- no cheer for what was already there
++	paint()
++
++	return {
++		update = function(value: any, events: { Types.Event })
++			state = value
++			local resync = false
++			for _, event in events do
++				resync = resync or event.kind == "resync"
++			end
++			-- Ours may be a move ahead of the server's; at the end only its layout counts.
++			if resync or state.done then
++				adopt()
++			end
++		end,
++		setTurn = function(value: boolean)
++			mine = value
++			if not value then
++				drop()
++			end
++		end,
++		destroy = function()
++			held = nil
++			maid:clean()
++		end,
++	}
++end
++
++return require(script.Parent.RoundRestart)(View)
+diff --git a/src/client/Screens/Icons.luau b/src/client/Screens/Icons.luau
+index 5e7f3e5..8db8b15 100644
+--- a/src/client/Screens/Icons.luau
++++ b/src/client/Screens/Icons.luau
+@@ -534,7 +534,13 @@ end
+ 
+ -- icon MysteryAnimal
+ 
+--- icon WordBits
++function drawings.WordBits(root, s)
++	-- a piece lying across and a piece standing up
++	letter(root, 22, 30, 32, "you", "onColor", "C", s)
++	letter(root, 55, 30, 32, "you", "onColor", "A", s)
++	letter(root, 74, 62, 32, "opp", "onColor", "T", s)
++	letter(root, 74, 95 - 16, 32, "opp", "onColor", "O", s)
++end
+ 
+ -- icon WordCross
+ 
+diff --git a/src/shared/Catalog.luau b/src/shared/Catalog.luau
+index a41b09f..d5a7a1b 100644
+--- a/src/shared/Catalog.luau
++++ b/src/shared/Catalog.luau
+@@ -455,7 +455,7 @@ local games: { Types.GameInfo } = {
+ 		howTo = {
+ 			"Drag the pieces together to spell words, across or down.",
+ 			"Pieces stay the way they are: they do not turn.",
+-			"Longer words score far more.",
++			"A word needs two or more pieces. Longer words score far more.",
+ 		},
+ 	},
+ 	{
+diff --git a/src/shared/Games/WordBits/Board.luau b/src/shared/Games/WordBits/Board.luau
+new file mode 100644
+index 0000000..86e40b1
+--- /dev/null
++++ b/src/shared/Games/WordBits/Board.luau
+@@ -0,0 +1,355 @@
++--!strict
++-- The grid, the pieces and what a layout on it is worth. Pieces are cut from a small
++-- crossword of everyday words, so a high-scoring layout always exists.
++local Rng = require("../../Rng")
++local Dictionary = require("../../Words/Dictionary")
++local Unspellable = require("../../Words/Unspellable")
++local Common = require("../Anagrams/Common")
++
++export type Piece = { text: string, down: boolean } -- 2 or 3 letters, never turned
++export type Spot = { number } -- { column, row } of the first letter, from 1
++export type Word = { word: string, points: number }
++export type Deal = { pieces: { Piece }, start: { Spot }, solution: { Spot } }
++
++local Board = {}
++
++Board.COLS = 8
++Board.ROWS = 8
++local COLS, ROWS = Board.COLS, Board.ROWS
++
++local POINTS = { [3] = 300, [4] = 600, [5] = 1200, [6] = 2000, [7] = 3200, [8] = 5000 }
++-- Two letters only ever come from one piece: they score nothing but spoil nothing.
++local TWO: { [string]: boolean } = {}
++for word in
++	string.gmatch(
++		"am an as at be by do go ha he hi if in is it me my no of oh on or ox so to up us we",
++		"%a+"
++	)
++do
++	TWO[word :: string] = true
++end
++
++local function rude(word: string): boolean
++	local code = 0
++	for i = 1, #word do
++		code = code * 27 + string.byte(word, i) - 96
++	end
++	return Unspellable[code] == true
++end
++
++function Board.isWord(word: string): boolean
++	if #word == 2 then
++		return TWO[word] == true
++	end
++	return not rude(word) and Dictionary.has(word)
++end
++
++function Board.points(word: string): number
++	return POINTS[#word] or 0
++end
++
++-- The cell of a piece's i-th letter, counted row by row from 1.
++function Board.cell(piece: Piece, spot: Spot, i: number): number
++	local col = spot[1] + (if piece.down then 0 else i - 1)
++	local row = spot[2] + (if piece.down then i - 1 else 0)
++	return (row - 1) * COLS + col
++end
++
++-- Which piece is on each cell, leaving out piece `without`.
++function Board.owners(pieces: { Piece }, at: { Spot }, without: number?): { [number]: number }
++	local owner: { [number]: number } = {}
++	for p, piece in pieces do
++		if p ~= without then
++			for i = 1, #piece.text do
++				owner[Board.cell(piece, at[p], i)] = p
++			end
++		end
++	end
++	return owner
++end
++
++-- Is this on the grid and clear of every other piece?
++function Board.fits(pieces: { Piece }, at: { Spot }, p: number, col: number, row: number): boolean
++	local piece = pieces[p]
++	local length = #piece.text
++	local wide = if piece.down then 1 else length
++	local tall = if piece.down then length else 1
++	if col < 1 or row < 1 or col + wide - 1 > COLS or row + tall - 1 > ROWS then
++		return false
++	end
++	local owner = Board.owners(pieces, at, p)
++	for i = 1, length do
++		if owner[Board.cell(piece, { col, row }, i)] then
++			return false
++		end
++	end
++	return true
++end
++
++-- What a layout is worth. A line of letters scores when it is a word, joins two or
++-- more pieces, and no line crossing it is a non-word. `good` and `wrong` are cells.
++function Board.score(
++	pieces: { Piece },
++	at: { Spot }
++): (number, { Word }, { [number]: boolean }, { [number]: boolean })
++	local owner = Board.owners(pieces, at)
++	local letter: { [number]: string } = {}
++	for p, piece in pieces do
++		for i = 1, #piece.text do
++			letter[Board.cell(piece, at[p], i)] = string.sub(piece.text, i, i)
++		end
++	end
++
++	type Line = { word: string, cells: { number }, joined: boolean, ok: boolean }
++	local lines: { Line } = {}
++	local function scan(count: number, length: number, step: number, first: (number) -> number)
++		for n = 1, count do
++			local cells: { number } = {}
++			for k = 0, length do
++				local cell = first(n) + k * step
++				if k < length and letter[cell] then
++					table.insert(cells, cell)
++				else
++					if #cells >= 2 then
++						local word, joined = "", false
++						for _, each in cells do
++							word ..= letter[each]
++							joined = joined or owner[each] ~= owner[cells[1]]
++						end
++						table.insert(
++							lines,
++							{ word = word, cells = cells, joined = joined, ok = Board.isWord(word) }
++						)
++					end
++					cells = {}
++				end
++			end
++		end
++	end
++	scan(ROWS, COLS, 1, function(row)
++		return (row - 1) * COLS + 1
++	end)
++	scan(COLS, ROWS, COLS, function(col)
++		return col
++	end)
++
++	local broken: { [number]: boolean } = {}
++	local joined: { [number]: boolean } = {}
++	for _, line in lines do
++		for _, cell in line.cells do
++			broken[cell] = broken[cell] or not line.ok
++			joined[cell] = joined[cell] or line.joined
++		end
++	end
++
++	local total = 0
++	local words: { Word } = {}
++	local good: { [number]: boolean } = {}
++	local wrong: { [number]: boolean } = {}
++	for _, line in lines do
++		if not line.ok then
++			-- A lone unused piece is not a mistake; one in another word's way is.
++			local matters = line.joined
++			for _, cell in line.cells do
++				matters = matters or joined[cell]
++			end
++			if matters then
++				for _, cell in line.cells do
++					wrong[cell] = true
++				end
++			end
++		elseif line.joined then
++			local clean = true
++			for _, cell in line.cells do
++				clean = clean and not broken[cell]
++			end
++			if clean then
++				local points = Board.points(line.word)
++				total += points
++				table.insert(words, { word = line.word, points = points })
++				for _, cell in line.cells do
++					good[cell] = true
++				end
++			end
++		end
++	end
++	return total, words, good, wrong
++end
++
++-- Dealing -------------------------------------------------------------------
++
++local function usable(text: string): boolean
++	return not rude(text)
++end
++
++local sources: { string } = {}
++for word in string.gmatch(Common, "%a+") do
++	local text = word :: string
++	if #text >= 4 and #text <= 6 and Board.isWord(text) then
++		table.insert(sources, text)
++	end
++end
++
++local longer: { string } = {}
++for _, word in sources do
++	if #word >= 5 then
++		table.insert(longer, word)
++	end
++end
++
++-- Letter positions where `across` and `down` share a letter, `down` at a row in `rows`.
++local function crossings(across: string, down: string, rows: (number) -> boolean): { { number } }
++	local out: { { number } } = {}
++	for k = 1, #down do
++		if rows(k) then
++			for i = 1, #across do
++				if string.byte(across, i) == string.byte(down, k) then
++					table.insert(out, { i, k })
++				end
++			end
++		end
++	end
++	return out
++end
++
++-- A stretch of 2 to 6 letters as pieces of 2 or 3.
++local function cut(length: number, rng: Rng.Rng): { number }
++	if length == 4 then
++		return { 2, 2 }
++	elseif length == 5 then
++		return if rng:chance(0.5) then { 2, 3 } else { 3, 2 }
++	elseif length == 6 then
++		return { 3, 3 }
++	end
++	return { length }
++end
++
++local function cross(rng: Rng.Rng): ({ Piece }?, { Spot }, { string })
++	local down = rng:pick(longer)
++	local top, bottom, extra = rng:pick(sources), rng:pick(sources), rng:pick(sources)
++	local used = { down, top, bottom, extra }
++	for i = 1, #used do
++		if table.find(used, used[i]) ~= i then
++			return nil, {}, {}
++		end
++	end
++	-- The top word sits on the down word's first letter or leaves two or more above it.
++	local first = crossings(top, down, function(k)
++		return k == 1 or (k >= 3 and k <= #down - 3)
++	end)
++	if #first == 0 then
++		return nil, {}, {}
++	end
++	local one = rng:pick(first)
++	local second = crossings(bottom, down, function(k)
++		return k - one[2] >= 3 and #down - k ~= 1
++	end)
++	if #second == 0 then
++		return nil, {}, {}
++	end
++	local two = rng:pick(second)
++
++	local low = math.min(1 - one[1], 1 - two[1])
++	local high = math.max(#top - one[1], #bottom - two[1])
++	if high - low + 1 > COLS then
++		return nil, {}, {}
++	end
++	local column = rng:int(1 - low, COLS - high)
++
++	local pieces: { Piece } = {}
++	local spots: { Spot } = {}
++	local fine = true
++	local function add(word: string, from: number, length: number, isDown: boolean, col: number, row: number)
++		local text = string.sub(word, from, from + length - 1)
++		fine = fine and usable(text)
++		table.insert(pieces, { text = text, down = isDown })
++		table.insert(spots, { col, row })
++	end
++	local function lay(word: string, col: number, row: number)
++		local from = 0
++		for _, length in cut(#word, rng) do
++			add(word, from + 1, length, false, col + from, row)
++			from += length
++		end
++	end
++	lay(top, column + 1 - one[1], one[2])
++	lay(bottom, column + 1 - two[1], two[2])
++	-- What is left of the down word above, between and below the two crossings.
++	for _, stretch in { { 1, one[2] - 1 }, { one[2] + 1, two[2] - 1 }, { two[2] + 1, #down } } do
++		local from = stretch[1]
++		if stretch[2] >= from then
++			for _, length in cut(stretch[2] - from + 1, rng) do
++				add(down, from, length, true, column, from)
++				from += length
++			end
++		end
++	end
++	lay(extra, rng:int(1, COLS - #extra + 1), ROWS)
++	return if fine then pieces else nil, spots, used
++end
++
++-- Scattered so that no two pieces touch side by side.
++local function scatter(pieces: { Piece }, rng: Rng.Rng): { Spot }?
++	local taken: { [number]: boolean } = {}
++	local at: { Spot } = {}
++	for p, piece in pieces do
++		local length = #piece.text
++		local placed = false
++		for _ = 1, 60 do
++			local col = rng:int(1, COLS - (if piece.down then 0 else length - 1))
++			local row = rng:int(1, ROWS - (if piece.down then length - 1 else 0))
++			local clear = true
++			for i = 1, length do
++				clear = clear and not taken[Board.cell(piece, { col, row }, i)]
++			end
++			if clear then
++				at[p] = { col, row }
++				for i = 1, length do
++					local cell = Board.cell(piece, at[p], i)
++					local x = (cell - 1) % COLS
++					taken[cell] = true
++					taken[cell - COLS] = true
++					taken[cell + COLS] = true
++					if x > 0 then
++						taken[cell - 1] = true
++					end
++					if x < COLS - 1 then
++						taken[cell + 1] = true
++					end
++				end
++				placed = true
++				break
++			end
++		end
++		if not placed then
++			return nil
++		end
++	end
++	return at
++end
++
++function Board.generate(rng: Rng.Rng): Deal
++	while true do
++		local pieces, solution = cross(rng)
++		if pieces then
++			-- Mixed up, so the order of the list says nothing about the answer.
++			local order: { number } = {}
++			for i = 1, #pieces do
++				order[i] = i
++			end
++			rng:shuffle(order)
++			local mixed, spots = {}, {}
++			for i, from in order do
++				mixed[i], spots[i] = pieces[from], solution[from]
++			end
++			for _ = 1, 20 do
++				local start = scatter(mixed, rng)
++				if start then
++					return { pieces = mixed, start = start, solution = spots }
++				end
++			end
++		end
++	end
++end
++
++return Board
+diff --git a/src/shared/Games/WordBits/Cpu.luau b/src/shared/Games/WordBits/Cpu.luau
+new file mode 100644
+index 0000000..abd3ca6
+--- /dev/null
++++ b/src/shared/Games/WordBits/Cpu.luau
+@@ -0,0 +1,211 @@
++--!strict
++-- Joins pieces that are still unused into a word and slides them to a clear row or
++-- column, one piece at a time. It works from the pieces on the grid only, never from
++-- the crossword they were cut from. Stronger levels are quicker and use more pieces.
++local Breathe = require("../../Breathe")
++local Rounds = require("../../Rounds")
++local Types = require("../../Types")
++local Board = require("./Board")
++local Rules = require("./Rules")
++
++local Cpu = {}
++
++-- pace: seconds of thought per word. most: pieces in one word.
++local LEVELS: { [string]: { pace: number, most: number } } = {
++	easy = { pace = 22, most = 2 },
++	medium = { pace = 14, most = 3 },
++	hard = { pace = 7, most = 3 },
++}
++
++type Move = { piece: number, col: number, row: number }
++-- What it is in the middle of doing, per game and seat.
++local plans: { [any]: { [number]: { Move } } } = setmetatable({}, { __mode = "k" }) :: any
++
++local COLS, ROWS = Board.COLS, Board.ROWS
++
++type Set = { [number]: boolean }
++
++-- The cells of a stretch and every cell beside it.
++local function around(piece: Board.Piece, spot: Board.Spot, length: number, out: Set)
++	for i = 0, length - 1 do
++		local col = spot[1] + (if piece.down then 0 else i)
++		local row = spot[2] + (if piece.down then i else 0)
++		for _, step in { { 0, 0 }, { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } } do
++			local x, y = col + step[1], row + step[2]
++			if x >= 1 and x <= COLS and y >= 1 and y <= ROWS then
++				out[(y - 1) * COLS + x] = true
++			end
++		end
++	end
++end
++
++-- Somewhere to put a piece that is in the way: off `keep`, touching nothing if it can.
++local function park(pieces: { Board.Piece }, at: { Board.Spot }, p: number, keep: Set): Board.Spot?
++	local piece = pieces[p]
++	local owner = Board.owners(pieces, at, p)
++	for _, apart in { true, false } do
++		for row = ROWS, 1, -1 do
++			for col = 1, COLS do
++				if Board.fits(pieces, at, p, col, row) then
++					local near: Set = {}
++					around(piece, { col, row }, #piece.text, near)
++					local clear = true
++					for i = 1, #piece.text do
++						clear = clear and not keep[Board.cell(piece, { col, row }, i)]
++					end
++					if apart then
++						for cell in near do
++							clear = clear and owner[cell] == nil
++						end
++					end
++					if clear then
++						return { col, row }
++					end
++				end
++			end
++		end
++	end
++	return nil
++end
++
++-- The moves that spell `chosen` in a row (or column) clear of the finished words.
++local function lay(
++	state: Rules.State,
++	seat: number,
++	chosen: { number },
++	length: number,
++	fixed: Set
++): { Move }?
++	local pieces = state.pieces
++	local first = pieces[chosen[1]]
++	local down = first.down
++	for row = 1, ROWS - (if down then length - 1 else 0) do
++		for col = 1, COLS - (if down then 0 else length - 1) do
++			local keep: Set = {}
++			around(first, { col, row }, length, keep)
++			local owner = Board.owners(pieces, state.at[seat])
++			local clear = true
++			for cell in keep do
++				clear = clear and not (owner[cell] and fixed[owner[cell]])
++			end
++			if clear then
++				local at = table.clone(state.at[seat])
++				local moves: { Move } = {}
++				local function move(p: number, spot: Board.Spot)
++					at[p] = spot
++					table.insert(moves, { piece = p, col = spot[1], row = spot[2] })
++				end
++				for p, piece in pieces do
++					local inWay = false
++					for i = 1, #piece.text do
++						inWay = inWay or keep[Board.cell(piece, at[p], i)] == true
++					end
++					if inWay then
++						local spot = park(pieces, at, p, keep)
++						if not spot then
++							return nil
++						end
++						move(p, spot)
++					end
++				end
++				local along = 0
++				for _, p in chosen do
++					move(p, { col + (if down then 0 else along), row + (if down then along else 0) })
++					along += #pieces[p].text
++				end
++				return moves
++			end
++		end
++	end
++	return nil
++end
++
++local function plan(state: Rules.State, seat: number, most: number, rng: any): { Move }
++	local at = state.at[seat]
++	local _, _, good = Board.score(state.pieces, at)
++	local fixed: Set = {} -- pieces already in a word
++	local idle: { number } = {}
++	for p, piece in state.pieces do
++		if good[Board.cell(piece, at[p], 1)] then
++			fixed[p] = true
++		else
++			table.insert(idle, p)
++		end
++	end
++
++	local found: { { pieces: { number }, length: number, worth: number } } = {}
++	local chosen: { number } = {}
++	local function grow(text: string, down: boolean)
++		if #chosen >= 2 and Board.isWord(text) then
++			-- Longer words are picked far more often.
++			table.insert(
++				found,
++				{ pieces = table.clone(chosen), length = #text, worth = Board.points(text) ^ 2 }
++			)
++		end
++		if #chosen == most then
++			return
++		end
++		for _, p in idle do
++			local piece = state.pieces[p]
++			local longest = if piece.down then ROWS else COLS
++			if piece.down == down and not table.find(chosen, p) and #text + #piece.text <= longest then
++				table.insert(chosen, p)
++				grow(text .. piece.text, down)
++				table.remove(chosen)
++			end
++		end
++	end
++	grow("", false)
++	Breathe()
++	grow("", true)
++
++	while #found > 0 do
++		local total = 0
++		for _, each in found do
++			total += each.worth
++		end
++		local roll, pick = rng:float() * total, #found
++		for i, each in found do
++			roll -= each.worth
++			if roll < 0 then
++				pick = i
++				break
++			end
++		end
++		local word = table.remove(found, pick) :: any
++		local moves = lay(state, seat, word.pieces, word.length, fixed)
++		if moves then
++			return moves
++		end
++		Breathe()
++	end
++	return {}
++end
++
++function Cpu.next(
++	state: Rules.State,
++	seat: number,
++	level: Types.Level,
++	rng: any,
++	_now: number
++): (number, any?)
++	local skill = LEVELS[level]
++	local mine = plans[state.pieces]
++	if not mine then
++		mine = {}
++		plans[state.pieces] = mine
++	end
++	local queue = mine[seat]
++	if queue and queue[1] then
++		local move = table.remove(queue, 1) :: Move
++		if Board.fits(state.pieces, state.at[seat], move.piece, move.col, move.row) then
++			return 1.2, move
++		end
++	end
++	mine[seat] = plan(state, seat, skill.most, rng)
++	-- Thinking time is for a new word; the pieces then follow one a second.
++	return skill.pace * rng:range(0.6, 1.4), table.remove(mine[seat], 1)
++end
++
++return Rounds.cpu(Cpu)
+diff --git a/src/shared/Games/WordBits/Rules.luau b/src/shared/Games/WordBits/Rules.luau
+new file mode 100644
+index 0000000..31d244a
+--- /dev/null
++++ b/src/shared/Games/WordBits/Rules.luau
+@@ -0,0 +1,96 @@
++--!strict
++-- Word Bits: the same letter pieces for both, 90 seconds to slide them into words.
++-- Action: { piece = 3, col = 2, row = 5 }, where that piece's first letter goes.
++-- The score is what the layout on the grid is worth now. Solo: seat 1 alone.
++local Rounds = require("../../Rounds")
++local Rng = require("../../Rng")
++local Types = require("../../Types")
++local Board = require("./Board")
++
++export type State = {
++	pieces: { Board.Piece },
++	at: { { Board.Spot } }, -- per seat
++	score: { number },
++	done: boolean,
++	solo: boolean,
++}
++
++local Rules = { duration = 90 }
++
++local function copy(spots: { Board.Spot }): { Board.Spot }
++	local out = {}
++	for i, spot in spots do
++		out[i] = { spot[1], spot[2] }
++	end
++	return out
++end
++
++function Rules.new(seed: number, _first: number, options: Types.Options?): State
++	local deal = Board.generate(Rng.new(seed))
++	return {
++		pieces = deal.pieces,
++		at = { copy(deal.start), copy(deal.start) },
++		score = { 0, 0 },
++		done = false,
++		solo = options ~= nil and options.solo == true,
++	}
++end
++
++function Rules.turn(_state: State): number
++	return 0
++end
++
++local function whole(value: unknown, most: number): boolean
++	return type(value) == "number" and value >= 1 and value <= most and value % 1 == 0
++end
++
++function Rules.validate(state: State, seat: number, action: unknown, now: number): boolean
++	if state.done or (seat ~= 1 and (seat ~= 2 or state.solo)) or now > Rules.duration then
++		return false
++	end
++	if type(action) ~= "table" then
++		return false
++	end
++	local move = action :: any
++	return whole(move.piece, #state.pieces)
++		and whole(move.col, Board.COLS)
++		and whole(move.row, Board.ROWS)
++		and Board.fits(state.pieces, state.at[seat], move.piece, move.col, move.row)
++end
++
++function Rules.apply(state: State, seat: number, action: any, _now: number): { Types.Event }
++	state.at[seat][action.piece] = { action.col, action.row }
++	state.score[seat] = Board.score(state.pieces, state.at[seat])
++	return {}
++end
++
++function Rules.finish(state: State, _now: number): { Types.Event }
++	state.done = true
++	return {}
++end
++
++function Rules.result(state: State): Types.Result?
++	if not state.done then
++		return nil
++	end
++	local a, b = state.score[1], state.score[2]
++	local winner = if state.solo then 1 elseif a == b then 0 elseif a > b then 1 else 2
++	return { winner = winner, reason = "points", score = { a, b } }
++end
++
++function Rules.best(state: State, seat: number): number?
++	return if state.score[seat] > 0 then state.score[seat] else nil
++end
++
++-- The other player's layout is never sent.
++function Rules.view(state: State, seat: number): any
++	return {
++		pieces = state.pieces,
++		at = state.at[seat],
++		score = state.score,
++		done = state.done,
++		solo = if state.solo then true else nil,
++	}
++end
++
++return Rounds.wrap(Rules, { choices = { 1, 3 }, usual = 1 })
+diff --git a/src/shared/Settings.luau b/src/shared/Settings.luau
+index b116464..881e950 100644
+--- a/src/shared/Settings.luau
++++ b/src/shared/Settings.luau
+@@ -132,7 +132,6 @@ rounds(6, { 4, 6, 9 }, { "Sudoku" }) -- the grid's size: easy, medium, hard
+ -- rounds Archery
+ -- rounds EmojiRiddles
+ -- rounds MysteryAnimal
+--- rounds WordBits
+ -- rounds WordCross
+ -- rounds WordRescue
+ -- rounds Minesweeper
+diff --git a/tests/sim/Online.spec.luau b/tests/sim/Online.spec.luau
+index 82ff4cc..5410404 100644
+--- a/tests/sim/Online.spec.luau
++++ b/tests/sim/Online.spec.luau
+@@ -36,7 +36,7 @@ return function(t)
+ 		-- group Archery
+ 		-- group EmojiRiddles
+ 		-- group MysteryAnimal
+-		-- group WordBits
++		{ "WordBits" },
+ 		-- group WordCross
+ 		-- group WordRescue
+ 		-- group Minesweeper
+diff --git a/tests/unit/Rounds.spec.luau b/tests/unit/Rounds.spec.luau
+index c201405..abfcc6e 100644
+--- a/tests/unit/Rounds.spec.luau
++++ b/tests/unit/Rounds.spec.luau
+@@ -114,7 +114,7 @@ local GAMES = {
+ 	-- choices Archery
+ 	-- choices EmojiRiddles
+ 	-- choices MysteryAnimal
+-	-- choices WordBits
++	WordBits = { 1, 3 },
+ 	-- choices WordCross
+ 	-- choices WordRescue
+ 	-- choices Minesweeper
+@@ -142,7 +142,6 @@ local COUNTED = {
+ 	-- counted Archery
+ 	-- counted EmojiRiddles
+ 	-- counted MysteryAnimal
+-	-- counted WordBits
+ 	-- counted WordCross
+ 	-- counted WordRescue
+ 	-- counted Minesweeper
+diff --git a/tests/unit/WordBits.spec.luau b/tests/unit/WordBits.spec.luau
+new file mode 100644
+index 0000000..f14d1a4
+--- /dev/null
++++ b/tests/unit/WordBits.spec.luau
+@@ -0,0 +1,110 @@
++local Board = require("../../src/shared/Games/WordBits/Board")
++local Cpu = require("../../src/shared/Games/WordBits/Cpu")
++local Rules = require("../../src/shared/Games/WordBits/Rules")
++local Rng = require("../../src/shared/Rng")
++local t = require("./t")
++
++local function piece(text, down)
++	return { text = text, down = down == true }
++end
++
++t.test("dealt pieces: 2 or 3 letters, apart at the start, a rich answer exists", function()
++	local low, high, fewest, most = 1e9, 0, 99, 0
++	local started = os.clock()
++	for seed = 1, 400 do
++		local deal = Board.generate(Rng.new(seed))
++		for i, p in deal.pieces do
++			t.ok(#p.text == 2 or #p.text == 3, p.text)
++			t.ok(
++				Board.fits(deal.pieces, deal.start, i, deal.start[i][1], deal.start[i][2]),
++				"overlap at start"
++			)
++			t.ok(
++				Board.fits(deal.pieces, deal.solution, i, deal.solution[i][1], deal.solution[i][2]),
++				"solution"
++			)
++		end
++		local first = Board.score(deal.pieces, deal.start)
++		t.eq(first, 0, "points for nothing, seed " .. seed)
++		local total, words, _, wrong = Board.score(deal.pieces, deal.solution)
++		t.eq(#words, 4, "seed " .. seed)
++		t.eq(next(wrong), nil)
++		low, high = math.min(low, total), math.max(high, total)
++		fewest, most = math.min(fewest, #deal.pieces), math.max(most, #deal.pieces)
++	end
++	print(
++		`answers {low} to {high}, {fewest} to {most} pieces, {math.floor((os.clock() - started) * 2.5)} ms a deal`
++	)
++	t.ok(low >= 3000)
++end)
++
++t.test("scoring: joined words only, a crossing non-word spoils, rude words never", function()
++	local pieces = { piece("ca"), piece("ts"), piece("xq", true), piece("cat"), piece("cl"), piece("it") }
++	local at = { { 1, 1 }, { 3, 1 }, { 8, 1 }, { 1, 4 }, { 1, 7 }, { 4, 7 } }
++	local total, words, good, wrong = Board.score(pieces, at)
++	t.eq(words, { { word = "cats", points = 600 } })
++	t.eq(total, 600, "a single piece that is a word scores nothing")
++	t.ok(good[1] and good[4] and next(wrong) == nil)
++	at[3] = { 1, 2 } -- "cxq" down through the c
++	total, _, good, wrong = Board.score(pieces, at)
++	t.eq(total, 0)
++	t.ok(wrong[1] and wrong[9] and not wrong[2])
++	at[3] = { 8, 1 }
++	at[6] = { 3, 7 } -- cl + it
++	t.eq(select(2, Board.score(pieces, at)), { { word = "cats", points = 600 } })
++	t.ok(not Board.isWord("clit"))
++end)
++
++t.test("moves: hostile input, overlap, edges, turn of time", function()
++	local s = Rules.new(5, 1)
++	t.rejectsHostile(Rules, s, 1)
++	local free
++	for col = 1, 8 do
++		for row = 1, 8 do
++			if Board.fits(s.pieces, s.at[1], 1, col, row) then
++				free = { piece = 1, col = col, row = row }
++			end
++		end
++	end
++	t.ok(Rules.validate(s, 1, free, 1))
++	t.ok(not Rules.validate(s, 1, free, 91), "after time")
++	t.ok(not Rules.validate(s, 3, free, 1))
++	for _, bad in
++		{ { piece = 99 }, { piece = 1.5 }, { col = 0 }, { col = 9 }, { row = 0 / 0 }, { row = "1" } }
++	do
++		local move = table.clone(free)
++		for k, v in bad do
++			move[k] = v
++		end
++		t.ok(not Rules.validate(s, 1, move, 1))
++	end
++	local other = s.at[1][2]
++	t.ok(not Rules.validate(s, 1, { piece = 1, col = other[1], row = other[2] }, 1), "on top of another")
++	t.ok(not Rules.validate(Rules.new(5, 1, { solo = true }), 2, free, 1))
++	Rules.apply(s, 1, free, 1)
++	t.eq(s.at[1][1], { free.col, free.row })
++	t.ok(s.at[2][1] ~= s.at[1][1])
++	local view = Rules.view(s, 2)
++	t.eq(view.at, s.at[2], "only your own layout")
++	t.eq(view.solution, nil)
++	t.serialisable(view)
++end)
++
++t.test("the computer scores, legally, and better by level", function()
++	local mean = {}
++	for _, level in { "easy", "medium", "hard" } do
++		local total = 0
++		for seed = 1, 40 do
++			t.playout(Rules, Cpu, { level, level }, seed, nil, { solo = true }, function(state, now)
++				if now > 89.85 and now < 89.95 then
++					total += state.score[1]
++				end
++			end)
++		end
++		mean[level] = total // 40
++	end
++	print(`computer mean: easy {mean.easy}, medium {mean.medium}, hard {mean.hard}`)
++	t.ok(mean.easy > 200 and mean.medium > mean.easy and mean.hard > mean.medium)
++end)
++
++t.done()
