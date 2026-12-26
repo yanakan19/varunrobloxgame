@@ -33,7 +33,7 @@ local View = {}
 
 local function mix(token: Theme.Token, amount: number): Shade
 	return function()
-		local dark = Theme.color(if Theme.name == "dark" then "bg" else "text")
+		local dark = Theme.color(if Theme.isDark() then "bg" else "text")
 		return Theme.color(token):Lerp(dark, amount)
 	end
 end
@@ -41,12 +41,12 @@ end
 -- White in both themes: the lines, the net, the ball and the gloves.
 local function grass(amount: number): Shade
 	return function()
-		return mix("good", amount + if Theme.name == "dark" then 0.25 else 0)()
+		return mix("good", amount + if Theme.isDark() then 0.25 else 0)()
 	end
 end
 
 local function white(): Color3
-	return Theme.color(if Theme.name == "dark" then "text" else "card")
+	return Theme.color(if Theme.isDark() then "text" else "card")
 end
 
 function View.mount(ctx: Types.ViewContext): Types.GameView

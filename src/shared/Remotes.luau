@@ -32,7 +32,10 @@ export type Op =
 	| "LobbySkip" -- {on: boolean} -> nil. Both ask: the game is dropped, nothing recorded
 	| "QueueJoin" -- {gameIds: {string}} -> nil
 	| "QueueLeave" -- {} -> nil
-	| "React" -- {emoji: number 1..6} -> nil
+	| "React" -- {emoji: number 1..12} -> nil. 7 up need the message pack
+	| "ShopUse" -- {item, on} -> ShopState plus theme. Themes and styles that are owned
+	| "ShopRefresh" -- {} -> ShopState
+	| "UndoReset" -- {} -> ShopState
 	| "CpuResult" -- {gameId, level, outcome, seconds, score?, value: number?, rounds?} -> {xp: XpGain, best: Best?}
 	| "PracticeResult" -- {gameId, seconds, value: number?, rounds?} -> {xp: XpGain, best: Best?}
 
@@ -47,6 +50,7 @@ export type PushKind =
 	| "counts" -- Counts
 	| "react" -- {userId, emoji}
 	| "opponentAway" -- {away: boolean, until: number?}  dropped; seat held until then
+	| "shop" -- ShopState, with progress = true after a reset or its undo
 	| "toast" -- {text: string}
 
 return { Folder = "Remotes", Call = "Call", Act = "Act", Push = "Push" }

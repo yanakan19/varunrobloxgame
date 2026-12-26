@@ -75,6 +75,37 @@ local palettes: { [string]: { [Token]: Color3 } } = {
 	},
 }
 
+-- The Shop's themes: the dark or light palette with its own surfaces. The colours
+-- that mean something (you, opp, good, near, bad) stay as they are.
+local function variant(base: string, surfaces: { [string]: string }): { [Token]: Color3 }
+	local out = table.clone(palettes[base])
+	for token, hex in surfaces do
+		out[token :: Token] = Color3.fromHex(hex)
+	end
+	return out
+end
+
+-- stylua: ignore
+do
+	palettes.midnight = variant("dark", {
+		bg = "0B1026", card = "1A2346", well = "060A18", line = "34447E", quiet = "AFC0EE",
+		youSoft = "1C3470", oppSoft = "4E2340", brand = "3F62D9", edge = "03050F",
+	})
+	palettes.ocean = variant("dark", {
+		bg = "04262C", card = "0A3840", well = "02171B", line = "1B6670", quiet = "A5D8DA",
+		youSoft = "123A66", oppSoft = "542B38", brand = "0B7A75", edge = "010F12",
+	})
+	palettes.candy = variant("light", {
+		bg = "FFE9F5", card = "FFFFFF", well = "FFD6EC", line = "F5AFD3", quiet = "7D3F66",
+		brand = "B5246F", edge = "3A1630", ink = "3A1630", text = "3A1630", onAccent = "3A1630",
+	})
+	palettes.forest = variant("dark", {
+		bg = "0F2115", card = "1B3524", well = "08150D", line = "3D6B48", quiet = "B9D8B4",
+		youSoft = "183A62", oppSoft = "56303A", brand = "35783F", edge = "050D07",
+	})
+end
+local DARK = { dark = true, midnight = true, ocean = true, forest = true }
+
 local TITLE = "rbxasset://fonts/families/FredokaOne.json"
 local READ = "rbxasset://fonts/families/Nunito.json"
 
@@ -118,6 +149,16 @@ function Theme.watch(instance: Instance, fn: () -> ())
 	instance.Destroying:Once(function()
 		watchers[instance] = nil
 	end)
+end
+
+-- Whether the theme in use is a dark one.
+function Theme.isDark(): boolean
+	return DARK[Theme.name] == true
+end
+
+-- A colour from a theme that may not be the one in use, to show a sample of it.
+function Theme.peek(name: string, token: Token): Color3
+	return (palettes[name] or palettes.light)[token]
 end
 
 function Theme.color(token: Token): Color3

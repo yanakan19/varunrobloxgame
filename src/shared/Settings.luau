@@ -25,7 +25,7 @@ end
 local SWITCHES =
 	{ "sound", "music", "haptics", "lessMovement", "colourBlind", "leaderboards", "quickMessages" }
 local CHOICES: { [string]: { string } } = {
-	theme = { "light", "dark", "device" },
+	theme = { "light", "dark", "device", "midnight", "ocean", "candy", "forest" },
 	invites = { "everyone", "friends", "nobody" },
 }
 

@@ -237,7 +237,10 @@ export type Cup = {
 
 -- A cup whose foot sits at the root's anchor point, so moving the root moves it.
 -- `banded` cups carry a stripe: the two racks differ by more than colour.
-function Art.cup(rx: number, tall: number, token: Theme.Token, banded: boolean): Cup
+-- `trimmed` cups are the Shop's set: gold round the foot and the lip. Their own
+-- colour stays, so whose they are never changes.
+function Art.cup(rx: number, tall: number, token: Theme.Token, banded: boolean, trimmed: boolean?): Cup
+	local gold = Color3.fromHex("FFD24A")
 	rx = px(rx)
 	tall = px(tall)
 	if Pictures.has("play-cup") then
@@ -251,6 +254,20 @@ function Art.cup(rx: number, tall: number, token: Theme.Token, banded: boolean):
 			Parent = root,
 		})
 		Pictures.new(if token == "you" then "cupYou" else "cupOpp", { ZIndex = 2, Parent = root })
+		if trimmed then
+			for _, at in { { 0.63, 0.68 }, { 0.71, 0.64 } } do
+				Kit.new("Frame", {
+					Name = "Trim",
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.fromScale(0.5, at[1]),
+					Size = UDim2.fromScale(at[2], 0.04),
+					BackgroundColor3 = gold,
+					Corner = 1,
+					ZIndex = 3,
+					Parent = root,
+				})
+			end
+		end
 		return { root = root, tall = tall, rx = rx }
 	end
 	local ry = rx * Art.TILT
@@ -288,8 +305,15 @@ function Art.cup(rx: number, tall: number, token: Theme.Token, banded: boolean):
 		box(root, cx, rimY + y, px(half) * 2, math.max(2, px(rx * 0.12)), colour:Lerp(WHITE, 0.55), 5)
 	end
 
+	if trimmed then
+		for _, down in { 0.8, 0.94 } do
+			local half = waist + (foot - waist) * down
+			box(root, cx, rimY + tall * down, px(half) * 2, math.max(2, px(rx * 0.11)), gold, 5)
+		end
+	end
+
 	-- a thin white rim round a deep white inside, shaded down one side
-	oval(root, cx, rimY, rx, ry, WHITE, 6)
+	oval(root, cx, rimY, rx, ry, if trimmed then gold else WHITE, 6)
 	for _, piece in { oval(root, cx, rimY, rx * 0.87, ry * 0.85, WHITE, 7) } do
 		shaded(piece, INSIDE.lit, INSIDE.lit:Lerp(INSIDE.dim, 0.45), INSIDE.dim)
 	end

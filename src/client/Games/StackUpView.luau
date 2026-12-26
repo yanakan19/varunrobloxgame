@@ -144,7 +144,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local looking, span = 0, SPAN -- what the camera shows now
 
 	local function colour(index: number): Color3
-		return Blocks.hue(index - 1, start, Theme.name == "dark")
+		return Blocks.hue(index - 1, start, Theme.isDark())
 	end
 
 	local function size(block: Rules.Block, tall: number): Vector3
@@ -205,7 +205,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	local function paintSky()
 		local bg = Theme.color("bg")
-		local tint = Blocks.hue(tower.count + 8, start, Theme.name == "dark")
+		local tint = Blocks.hue(tower.count + 8, start, Theme.isDark())
 		sky.Color = ColorSequence.new(bg:Lerp(tint, 0.34), bg)
 	end
 

@@ -14,13 +14,14 @@ local Games = require(script.Parent.Parent.Core.Games)
 local Layout = require(script.Parent.Parent.Core.Layout)
 local Listing = require(script.Parent.Parent.Core.Listing)
 local Router = require(script.Parent.Parent.Core.Router)
+local Store = require(script.Parent.Parent.Core.Store)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
 local Theme = require(script.Parent.Parent.Ui.Theme)
+local Shop = require(game:GetService("ReplicatedStorage").Shared.Shop)
 local Types = require(game:GetService("ReplicatedStorage").Shared.Types)
 
-local EMOJI = { "👍", "😂", "😮", "😅", "🔥", "👏" }
 local LEAST, MOST = 2, 10
 
 local Lobby = {}
@@ -330,15 +331,27 @@ function Lobby.open(app: any, first: Types.Room): LobbyScreen
 						Kit.stack("x", 4, Enum.HorizontalAlignment.Center),
 					}))
 					local last = 0
-					for i, emoji in EMOJI do
+					local shop: Types.ShopState? = Store.get("shop")
+					local words: Frame? = nil
+					if shop and shop.owned.messages then
+						words =
+							place(Kit.group({ Name = "Messages", Size = UDim2.new(1, 0, 0, 96) })) :: Frame
+					end
+					for i = 1, #Shop.MESSAGES + (if words then #Shop.PACK else 0) do
+						local extra = i - #Shop.MESSAGES - 1
 						local tap = Kit.new("TextButton", {
 							Name = "Emoji" .. i,
 							LayoutOrder = i,
-							Size = UDim2.fromOffset(48, 48),
+							Position = if extra < 0
+								then nil
+								else UDim2.new(extra % 3 / 3, 0, 0, extra // 3 * 48),
+							Size = if extra < 0 then UDim2.fromOffset(48, 48) else UDim2.new(1 / 3, 0, 0, 48),
 							BackgroundTransparency = 1,
-							Text = emoji,
-							TextSize = 28,
-							Parent = bar,
+							Text = Shop.message(i),
+							TextSize = if i <= #Shop.MESSAGES then Theme.Size.Title else Theme.Size.Label,
+							FontFace = Theme.Title,
+							Theme = { TextColor3 = "text" },
+							Parent = if extra < 0 then bar else words :: Frame,
 						})
 						Common.tappable(tap, function()
 							if os.clock() - last >= 1 then
@@ -749,11 +762,12 @@ function Lobby.open(app: any, first: Types.Room): LobbyScreen
 			if not card then
 				return
 			end
-			local label = Common.centered(EMOJI[emoji] or "", 40, nil, {
+			local words = emoji > #Shop.MESSAGES
+			local label = Common.centered(Shop.message(emoji), if words then 20 else 40, nil, {
 				Name = "Reaction",
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.fromScale(0.5, 0.3),
-				Size = UDim2.fromOffset(60, 60),
+				Size = UDim2.fromOffset(if words then 140 else 60, 60),
 				AutomaticSize = Enum.AutomaticSize.None,
 				ZIndex = 5,
 				Parent = card,

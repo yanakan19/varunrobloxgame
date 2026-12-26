@@ -14,10 +14,12 @@ local Popularity = require(script.Parent.Popularity)
 local Profiles = require(script.Parent.Profiles)
 local Records = require(script.Parent.Records)
 local Rooms = require(script.Parent.Rooms)
+local Shop = require(script.Parent.Shop)
 local Travel = require(script.Parent.Travel)
 local Catalog = require(ReplicatedStorage.Shared.Catalog)
 local Check = require(ReplicatedStorage.Shared.Check)
 local Flairs = require(ReplicatedStorage.Shared.Flairs)
+local ShopList = require(ReplicatedStorage.Shared.Shop)
 local Settings = require(ReplicatedStorage.Shared.Settings)
 local Types = require(ReplicatedStorage.Shared.Types)
 
@@ -52,6 +54,7 @@ local function added(player: Player)
 	local visit: Visit = { arrived = false, joinedAt = os.clock(), ready = false }
 	visits[player] = visit
 	Profiles.add(player)
+	Shop.join(player.UserId)
 	Rooms.reconnect(player.UserId)
 	task.spawn(function()
 		local notice = Travel.arrive(player)
@@ -76,6 +79,7 @@ local function removing(player: Player)
 		boardChanged[userId] = nil
 	end
 	Rooms.disconnect(userId)
+	Shop.forget(userId)
 	Profiles.release(userId)
 end
 
@@ -102,6 +106,7 @@ local function bootstrap(player: Player): (any, string?)
 		settings = table.clone(data.settings),
 		room = if room then Rooms.snapshot(room) else nil,
 		counts = Counts.get(),
+		shop = Shop.view(userId),
 		popular = Popularity.order(),
 		notice = visit.notice,
 	}
@@ -260,6 +265,10 @@ function Session.init()
 		if not data then
 			return nil, "Still joining. Try again."
 		end
+		local theme: any = change.theme
+		if ShopList.isTheme(theme) and theme ~= data.settings.theme and not Shop.owns(userId, theme) then
+			return nil, "That theme is in the Shop"
+		end
 		local shown = data.settings.leaderboards
 		Profiles.changeSettings(userId, change)
 		if Profiles.loaded(userId) and data.settings.leaderboards ~= shown then
@@ -307,6 +316,7 @@ function Session.init()
 	end)
 
 	Profiles.onLoaded(function(userId, data)
+		Shop.loaded(userId, data)
 		Records.earn(data)
 		if data.published then
 			Leaderboards.summary(userId, data)

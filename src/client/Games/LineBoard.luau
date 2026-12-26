@@ -46,7 +46,10 @@ function LineBoard.slab(parent: Instance): Frame
 end
 
 -- Yours carries a ring, theirs a diamond, so colour is never the only clue.
-function LineBoard.disc(mine: boolean, size: UDim2, parent: Instance, name: string): Frame
+-- `trimmed` discs are the Shop's set: eight gold studs round the edge (not a ring,
+-- which marks the last move). Their own colour and mark stay, so whose they are
+-- never changes.
+function LineBoard.disc(mine: boolean, size: UDim2, parent: Instance, name: string, trimmed: boolean?): Frame
 	local token: Theme.Token = if mine then "you" else "opp"
 	local disc = circle(parent, size, { Name = name, Theme = { BackgroundColor3 = token } })
 	Kit.new("UIGradient", {
@@ -54,8 +57,23 @@ function LineBoard.disc(mine: boolean, size: UDim2, parent: Instance, name: stri
 		Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(170, 170, 185)),
 		Parent = disc,
 	})
+	if trimmed then
+		for i = 0, 7 do
+			local angle = i * math.pi / 4
+			circle(disc, UDim2.fromScale(0.13, 0.13), {
+				Name = "Trim",
+				Position = UDim2.fromScale(0.5 + 0.39 * math.cos(angle), 0.5 + 0.39 * math.sin(angle)),
+				BackgroundColor3 = LAST,
+				ZIndex = 2,
+			})
+		end
+	end
 	if mine then
-		local ring = circle(disc, UDim2.fromScale(0.52, 0.52), { Theme = { BackgroundColor3 = "onColor" } })
+		local ring = circle(
+			disc,
+			UDim2.fromScale(0.52, 0.52),
+			{ ZIndex = 2, Theme = { BackgroundColor3 = "onColor" } }
+		)
 		circle(ring, UDim2.fromScale(0.62, 0.62), { Theme = { BackgroundColor3 = token } })
 	else
 		Kit.new("Frame", {
@@ -63,6 +81,7 @@ function LineBoard.disc(mine: boolean, size: UDim2, parent: Instance, name: stri
 			Position = UDim2.fromScale(0.5, 0.5),
 			Size = UDim2.fromScale(0.36, 0.36),
 			Rotation = 45,
+			ZIndex = 2,
 			Theme = { BackgroundColor3 = "onColor" },
 			Parent = disc,
 		})

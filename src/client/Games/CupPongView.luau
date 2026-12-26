@@ -158,7 +158,13 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 	local function makeCup(owner: number, index: number)
 		local sx, ground, rx = cupPlace(owner, racks[owner][index])
 		local tall = Physics.CUP_HEIGHT * rx * LIFT / Physics.CUP_RADIUS
-		local art = Art.cup(rx, tall, colour(owner), owner ~= seat)
+		local art = Art.cup(
+			rx,
+			tall,
+			colour(owner),
+			owner ~= seat,
+			ctx.styles ~= nil and ctx.styles[owner] ~= nil and ctx.styles[owner].cups == true
+		)
 		art.root.Name = `Cup{owner}_{index}`
 		art.root.Position = UDim2.fromOffset(sx, ground)
 		art.root.ZIndex = ground * 2 -- nearer cups cover the ones behind

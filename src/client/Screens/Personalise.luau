@@ -4,6 +4,7 @@ local Players = game:GetService("Players")
 
 local Common = require(script.Parent.Common)
 local Icons = require(script.Parent.Icons)
+local ShopScreen = require(script.Parent.Shop)
 local Games = require(script.Parent.Parent.Core.Games)
 local Layout = require(script.Parent.Parent.Core.Layout)
 local Net = require(script.Parent.Parent.Core.Net)
@@ -13,6 +14,7 @@ local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 local Flairs = require(game:GetService("ReplicatedStorage").Shared.Flairs)
+local Shop = require(game:GetService("ReplicatedStorage").Shared.Shop)
 local Types = require(game:GetService("ReplicatedStorage").Shared.Types)
 
 local PLACES = { "1st", "2nd", "3rd" }
@@ -247,7 +249,11 @@ local function build(app: any, screen: Router.Screen, column: Frame)
 		local owned: { Flairs.Flair }, locked: { Flairs.Flair } = {}, {}
 		for _, flair in Flairs.list do
 			local state = known[flair.id]
-			if state and (not flair.gameId or listed[flair.gameId]) then
+			-- With no Supporter pass on sale its flair is not mentioned.
+			local offered = flair.id ~= "supporter"
+				or (state ~= nil and state.unlocked)
+				or (Shop.item("supporter") :: Shop.Item).id > 0
+			if state and offered and (not flair.gameId or listed[flair.gameId]) then
 				table.insert(if state.unlocked then owned else locked, flair)
 			end
 		end
@@ -396,6 +402,23 @@ function Personalise.open(app: any)
 		local column, scroll = Common.page(screen.frame, if wide then WIDTH else 560, 12)
 		Common.titleBar(column, "Personalise", screen.close, 1)
 		build(app, screen, column)
+		if Shop.open() then
+			-- Pinned under the page, as drawn.
+			scroll.Size = UDim2.new(1, 0, 1, -76)
+			Common.button("More in the Shop", "brand", function()
+				ShopScreen.open(app)
+			end, {
+				Name = "Shop",
+				AnchorPoint = Vector2.new(0.5, 1),
+				Position = UDim2.new(0.5, 0, 1, -12),
+				Size = UDim2.new(1, -32, 0, 52),
+				Parent = screen.frame,
+			})
+			Kit.new("UISizeConstraint", {
+				MaxSize = Vector2.new(360, math.huge),
+				Parent = screen.frame:FindFirstChild("Shop"),
+			})
+		end
 		Common.centreColumn(column, scroll, screen.maid)
 	end)
 end

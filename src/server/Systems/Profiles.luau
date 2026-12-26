@@ -53,6 +53,8 @@ export type Data = {
 	generation: number, -- which set of head-to-head records counts
 	resets: number,
 	backup: { expires: number, saved: any }?, -- from a reset; never sent to anyone
+	styles: { [string]: boolean }, -- bought game styles that are switched on
+	purchases: { [string]: number }, -- developer product receipts done, with when
 }
 
 type Entry = {
@@ -90,6 +92,8 @@ local TEMPLATE: Data = {
 	published = false,
 	generation = 0,
 	resets = 0,
+	styles = {},
+	purchases = {},
 }
 local LOOKUP_CACHE = 60
 local LOOKUP_TIMEOUT = 8
@@ -278,6 +282,32 @@ function Profiles.wait(userId: number, seconds: number)
 	end
 end
 
+-- Saves now and waits for up to `seconds` for a save that `has` accepts. false: what
+-- it looks for is not known to be stored.
+function Profiles.saved(userId: number, has: (any) -> boolean, seconds: number): boolean
+	local entry = entries[userId]
+	local session = entry and entry.session
+	if not session or not session:IsActive() then
+		return false
+	end
+	local deadline = os.clock() + seconds
+	local again = 0
+	while os.clock() < deadline do
+		if session.LastSavedData and has(session.LastSavedData) then
+			return true
+		end
+		if not session:IsActive() then
+			break
+		end
+		if os.clock() >= again then
+			again = os.clock() + 10
+			session:Save()
+		end
+		task.wait(0.1)
+	end
+	return session.LastSavedData ~= nil and has(session.LastSavedData)
+end
+
 function Profiles.onLoaded(listener: (number, Data) -> ())
 	loadedListener = listener
 end
@@ -317,6 +347,17 @@ function Profiles.level(userId: number): number
 	return if data then (Xp.progress(data.xp)) else 1
 end
 
+function Profiles.styles(data: Data): { string }
+	local out = {}
+	for key, on in data.styles do
+		if on then
+			table.insert(out, key)
+		end
+	end
+	table.sort(out)
+	return out
+end
+
 function Profiles.info(player: Player): Types.PlayerInfo
 	local data = Profiles.data(player.UserId)
 	return {
@@ -324,6 +365,7 @@ function Profiles.info(player: Player): Types.PlayerInfo
 		name = player.DisplayName,
 		level = Profiles.level(player.UserId),
 		flairs = if data then table.clone(data.flairs) else {},
+		styles = if data then Profiles.styles(data) else {},
 	}
 end
 

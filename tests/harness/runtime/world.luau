@@ -97,6 +97,16 @@ function World:expectErrors()
 	self.expected = true
 end
 
+-- Roblox's purchase box closing, as the server hears it. It does not change what
+-- the player owns: set `world.passes` for that.
+function World:passPromptFinished(server, userId, passId, wasPurchased)
+	server:run(function()
+		local service = server.game:GetService("MarketplaceService")
+		local player = server.game:GetService("Players"):GetPlayerByUserId(userId)
+		I.fire(service, "PromptGamePassPurchaseFinished", player, passId, wasPurchased)
+	end)
+end
+
 function World:setFriends(a, b, value)
 	if value == nil then
 		value = true

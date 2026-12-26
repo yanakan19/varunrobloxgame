@@ -175,6 +175,9 @@ function Art.stroke(
 	bar.Visible = true
 end
 
+Art.PLUM = Color3.fromHex("4E2266")
+Art.GOLD = Color3.fromHex("FFD24A")
+
 -- A soft shadow round the table, whichever way it lies and however it is drawn.
 function Art.shadow(board: Frame)
 	for i = 1, 3 do
@@ -193,8 +196,16 @@ function Art.shadow(board: Frame)
 end
 
 -- Builds the table into `board`. Returns a function that lays it on its side or
--- back again.
-function Art.table(board: Frame): (boolean) -> ()
+-- back again. `purple`: the Shop's table, plum cloth and cushions. Only the cloth's
+-- colours differ; the holes and everything play depends on are the same.
+function Art.table(board: Frame, purple: boolean?): (boolean) -> ()
+	local baize, cushion, nose, marks = TABLE.cloth, TABLE.cushion, TABLE.nose, TABLE.line
+	if purple then
+		baize = Art.PLUM
+		cushion = Art.PLUM:Lerp(Color3.new(0, 0, 0), 0.3)
+		nose = Art.PLUM:Lerp(Color3.new(1, 1, 1), 0.22)
+		marks = Art.PLUM:Lerp(Color3.new(1, 1, 1), 0.5)
+	end
 	local parts: { { object: GuiObject, x: number, y: number, w: number, h: number } } = {}
 	-- Round and square things are placed by their middle.
 	local rounds: { { object: GuiObject, x: number, y: number, w: number } } = {}
@@ -240,18 +251,18 @@ function Art.table(board: Frame): (boolean) -> ()
 	round(14, block("Rail", -RAIL, -RAIL, BOARD_W, BOARD_H, 1, TABLE.wood))
 	local cloth = block("Cloth", -4, -4, W + 8, L + 8, 2, Color3.new(1, 1, 1))
 	-- shaded towards the ends, as under a lamp over the middle
-	local edge = TABLE.cloth:Lerp(Color3.new(0, 0, 0), 0.16)
+	local edge = baize:Lerp(Color3.new(0, 0, 0), 0.16)
 	local lamp: UIGradient = Kit.new("UIGradient", {
 		Rotation = 90,
 		Color = ColorSequence.new({
 			ColorSequenceKeypoint.new(0, edge),
-			ColorSequenceKeypoint.new(0.5, TABLE.cloth),
+			ColorSequenceKeypoint.new(0.5, baize),
 			ColorSequenceKeypoint.new(1, edge),
 		}),
 		Parent = cloth,
 	})
-	block("HeadString", 0, 149.6, W, 0.8, 3, TABLE.line).BackgroundTransparency = 0.5
-	local mark = spot("FootSpot", 50, 55, 2, 3, TABLE.line)
+	block("HeadString", 0, 149.6, W, 0.8, 3, marks).BackgroundTransparency = 0.5
+	local mark = spot("FootSpot", 50, 55, 2, 3, marks)
 	Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = mark })
 
 	-- Cushions: the nose is where Physics bounces, and each end is cut back at an
@@ -270,17 +281,17 @@ function Art.table(board: Frame): (boolean) -> ()
 			{ x = W, y = L / 2 + side, w = 4, h = long, nx = W, ny = 0 },
 		}
 	do
-		block("Cushion", c.x, c.y, c.w, c.h, 3, TABLE.cushion)
+		block("Cushion", c.x, c.y, c.w, c.h, 3, cushion)
 		local across = c.h == 4
 		for _, way in { 0, 1 } do
 			local x = if across then c.x + way * c.w else c.x + (if c.x < 0 then 0 else 4)
 			local y = if across then c.y + (if c.y < 0 then 0 else 4) else c.y + way * c.h
-			spot("CushionEnd", x, y, slope, 3, TABLE.cushion).Rotation = 45
+			spot("CushionEnd", x, y, slope, 3, cushion).Rotation = 45
 		end
 		if across then
-			block("Nose", c.x, c.ny, c.w, 0.8, 4, TABLE.nose)
+			block("Nose", c.x, c.ny, c.w, 0.8, 4, nose)
 		else
-			block("Nose", c.nx, c.y, 0.8, c.h, 4, TABLE.nose)
+			block("Nose", c.nx, c.y, 0.8, c.h, 4, nose)
 		end
 	end
 

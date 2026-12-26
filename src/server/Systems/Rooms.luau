@@ -483,6 +483,11 @@ function Rooms.leave(userId: number)
 end
 
 -- Their flairs changed.
+-- Whether someone may send quick message `index`. The Shop answers for its pack.
+function Rooms.mayReact(_userId: number, index: number): boolean
+	return index <= 6
+end
+
 function Rooms.refresh(userId: number)
 	local room = byUser[userId]
 	local data = Profiles.data(userId)
@@ -492,6 +497,8 @@ function Rooms.refresh(userId: number)
 	for _, member in room.members do
 		if member.userId == userId then
 			member.flairs = table.clone(data.flairs)
+			member.styles = Profiles.styles(data)
+			member.level = Profiles.level(userId)
 		end
 	end
 	Rooms.push(room)
@@ -725,8 +732,11 @@ function Rooms.init()
 		if not room then
 			return nil, err
 		end
-		if not Check.int(payload.emoji, 1, 6) then
+		if not Check.int(payload.emoji, 1, 12) then
 			return nil, "Bad request"
+		end
+		if not Rooms.mayReact(player.UserId, payload.emoji) then
+			return nil, "That message is in the Shop"
 		end
 		for _, member in room.members do
 			local data = Profiles.data(member.userId)

@@ -70,7 +70,7 @@ type Tokens = { fill: Theme.Token, edge: Theme.Token, mark: Theme.Token }
 
 -- White must look white and black look black in both themes.
 local function tokens(white: boolean): Tokens
-	if Theme.name == "dark" then
+	if Theme.isDark() then
 		return if white
 			then { fill = "text", edge = "onInk", mark = "onInk" }
 			else { fill = "onInk", edge = "quiet", mark = "quiet" }
@@ -88,7 +88,8 @@ export type Piece = {
 }
 
 -- kind 1..6. `owner` colours the band on the base: whose piece it is.
-function Pieces.new(kind: number, white: boolean, owner: Theme.Token?, parent: Instance): Piece
+-- `set`: the Shop's wooden set, ivory against walnut in every theme.
+function Pieces.new(kind: number, white: boolean, owner: Theme.Token?, parent: Instance, set: boolean?): Piece
 	local frame = Kit.group({ Name = "Piece", Parent = parent })
 	local scale = Kit.new("UIScale", { Parent = frame })
 	local edges: { Frame } = {}
@@ -131,6 +132,23 @@ function Pieces.new(kind: number, white: boolean, owner: Theme.Token?, parent: I
 	end
 
 	local function paint()
+		if set then
+			local ivory, walnut = Color3.fromHex("F7E3AE"), Color3.fromHex("6A3717")
+			local fill, line = ivory, walnut
+			if not white then
+				fill, line = walnut, ivory
+			end
+			local around = if white then walnut else Color3.fromHex("241005")
+			for i, edge in edges do
+				edge.BackgroundColor3 = around
+				strokes[i].Color = around
+				fills[i].BackgroundColor3 = fill
+			end
+			for _, mark in marks do
+				mark.BackgroundColor3 = line
+			end
+			return
+		end
 		local use = tokens(white)
 		for i, edge in edges do
 			Theme.bind(edge, { BackgroundColor3 = use.edge })

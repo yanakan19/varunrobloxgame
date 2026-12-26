@@ -61,7 +61,7 @@ function Course.painter(parent: Instance): Painter
 	local painted: { [Instance]: { [string]: string } } = {}
 	local shade = ""
 	local function set(instance: any, property: string, key: string)
-		instance[property] = PALETTE[Theme.name][key]
+		instance[property] = PALETTE[if Theme.isDark() then "dark" else "light"][key]
 	end
 	-- Theme has no change signal, but anything bound to it changes colour.
 	local probe = Kit.new("Frame", { Visible = false, Theme = { BackgroundColor3 = "bg" }, Parent = parent })

@@ -23,9 +23,9 @@ local Sound = require(script.Parent.Parent.Ui.Sound)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 local Shared = game:GetService("ReplicatedStorage").Shared
 local TwentyOne = require(Shared.Games.TwentyOne.Rules)
+local Shop = require(game:GetService("ReplicatedStorage").Shared.Shop)
 local Types = require(Shared.Types)
 
-local EMOJI = { "👍", "😂", "😮", "😅", "🔥", "👏" }
 local ROUND_CARD = 1.5 -- seconds
 -- What the line under a name says, for games whose score is not rounds.
 local PENALTY_DECIDE = 10 -- Penalty Shootout's time to choose
@@ -146,6 +146,20 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 	local refreshResult: ((Types.Room?) -> ())? = nil
 	local controller = {} :: Controller
 	local solo: boolean = session.solo
+	-- The Shop's game styles, by seat: both players see both.
+	local styles: { [number]: { [string]: boolean } } = {}
+	if session.online then
+		for i, player in session.players :: { Types.PlayerInfo } do
+			local on: { [string]: boolean } = {}
+			for _, key in player.styles or {} do
+				on[key] = true
+			end
+			styles[i] = on
+		end
+	else
+		local shop: Types.ShopState? = Store.get("shop")
+		styles[seat] = if shop then shop.styles else {}
+	end
 	local view: Types.GameView? = nil
 
 	local joined: Types.Room? = if session.online then Store.get("room") else nil
@@ -353,11 +367,12 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				return
 			end
 			local bar = if mine then myBar else oppBar :: MatchBars.Bar
-			local label = Common.centered(EMOJI[index] or "", 40, nil, {
+			local words = index > #Shop.MESSAGES
+			local label = Common.centered(Shop.message(index), if words then 20 else 40, nil, {
 				Name = "Reaction",
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.new(0.62, 0, 0.5, 0),
-				Size = UDim2.fromOffset(60, 60),
+				Size = UDim2.fromOffset(if words then 140 else 60, 60),
 				AutomaticSize = Enum.AutomaticSize.None,
 				ZIndex = 5,
 				Parent = bar.frame,
@@ -418,24 +433,32 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 					closeTray()
 					return
 				end
+				local shop: Types.ShopState? = Store.get("shop")
+				local pack = shop ~= nil and shop.owned.messages == true
 				local panel = Kit.new("Frame", {
 					Name = "Tray",
 					AnchorPoint = Vector2.new(1, 1),
 					Position = UDim2.new(1, 0, 0, -8),
-					Size = UDim2.fromOffset(6 * 48 + 12, 60),
-					Corner = 1,
+					Size = UDim2.fromOffset(6 * 48 + 12, if pack then 156 else 60),
+					Corner = if pack then 24 else 1,
 					ZIndex = 6,
 					Theme = { BackgroundColor3 = "card" },
 					Parent = myBar.frame,
 				}, { Kit.new("UIStroke", { Thickness = 1.5, Theme = { Color = "line" } }) })
 				myBar.frame.ZIndex = 4
-				for i, emoji in EMOJI do
+				for i = 1, #Shop.MESSAGES + (if pack then #Shop.PACK else 0) do
+					local extra = i - #Shop.MESSAGES - 1
 					local button = Kit.new("TextButton", {
-						Position = UDim2.fromOffset(6 + (i - 1) * 48, 6),
-						Size = UDim2.fromOffset(48, 48),
+						Name = "Message" .. i,
+						Position = if extra < 0
+							then UDim2.fromOffset(6 + (i - 1) * 48, 6)
+							else UDim2.fromOffset(6 + extra % 3 * 96, 56 + extra // 3 * 48),
+						Size = UDim2.fromOffset(if extra < 0 then 48 else 96, 48),
 						BackgroundTransparency = 1,
-						Text = emoji,
-						TextSize = 28,
+						Text = Shop.message(i),
+						TextSize = if i <= #Shop.MESSAGES then Theme.Size.Title else Theme.Size.Label,
+						FontFace = Theme.Title,
+						Theme = { TextColor3 = "text" },
 						Parent = panel,
 					})
 					Common.tappable(button, function()
@@ -656,6 +679,7 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			act = session.act,
 			now = session.now,
 			colourBlind = settings ~= nil and settings.colourBlind == true,
+			styles = styles,
 			cpu = not session.online,
 			opponent = oppName,
 		} :: any)
@@ -881,7 +905,12 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 					Haptics.buzz()
 					-- Practice has nobody to beat, only your best.
 					if value.outcome == "win" or (solo and fresh) then
-						Confetti.burst(app.overlay)
+						local shop: Types.ShopState? = Store.get("shop")
+						if shop and shop.styles.stars then
+							Confetti.stars(app.overlay)
+						else
+							Confetti.burst(app.overlay)
+						end
 					end
 					if not party then
 						refreshResult = Result.show(resultContext)

@@ -35,4 +35,35 @@ function Confetti.burst(layer: Instance)
 	task.delay(2.4, root.Destroy, root)
 end
 
+-- The Shop's win effect: a few amber stars drifting up and fading. Calm, short and
+-- only on the winner's own screen.
+function Confetti.stars(layer: Instance)
+	if Motion.reduced() then
+		return
+	end
+	local root = Kit.group({ Name = "Stars", ZIndex = 5, Parent = layer })
+	local random = Random.new()
+	for i = 1, 14 do
+		-- spread evenly across, so they never bunch over one spot
+		local x = (i - 0.5) / 14 + random:NextNumber(-0.02, 0.02)
+		local y = random:NextNumber(0.62, 0.95)
+		local size = random:NextInteger(20, 34)
+		local star = Kit.text("★", size, {
+			Name = "Star",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(x, y),
+			Size = UDim2.fromOffset(size + 8, size + 8),
+			TextXAlignment = Enum.TextXAlignment.Center,
+			TextTruncate = Enum.TextTruncate.None,
+			Theme = { TextColor3 = "near" },
+			Parent = root,
+		})
+		Motion.to(star, random:NextNumber(1.3, 1.7), {
+			Position = UDim2.fromScale(x, y - random:NextNumber(0.25, 0.5)),
+			TextTransparency = 1,
+		}, Enum.EasingStyle.Sine, Enum.EasingDirection.In, random:NextNumber(0, 0.3))
+	end
+	task.delay(2.1, root.Destroy, root)
+end
+
 return Confetti

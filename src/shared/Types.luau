@@ -64,7 +64,14 @@ export type GameInfo = {
 
 -- People --------------------------------------------------------------------
 
-export type PlayerInfo = { userId: number, name: string, level: number, cpu: Level?, flairs: { string }? }
+export type PlayerInfo = {
+	userId: number,
+	name: string,
+	level: number,
+	cpu: Level?,
+	flairs: { string }?,
+	styles: { string }?,
+}
 export type Tally = { w: number, l: number, d: number }
 export type GameRecord =
 	{ w: number, l: number, d: number, streak: number, bestStreak: number, best: number? }
@@ -87,7 +94,7 @@ export type Best = {
 	fresh: ("today" | "all")?,
 }
 export type Settings = {
-	theme: "light" | "dark" | "device",
+	theme: string, -- "light", "dark", "device" or a Shop theme
 	sound: boolean,
 	music: boolean,
 	haptics: boolean, -- vibration
@@ -203,7 +210,14 @@ export type MatchEnd = {
 	best: Best?,
 }
 export type Invite = { id: string, from: PlayerInfo, gameId: string, code: string, lobby: boolean? }
+-- What the player may use from the Shop, and what is switched on.
+export type ShopState = {
+	owned: { [string]: boolean },
+	styles: { [string]: boolean },
+	undoUntil: number?, -- os.time() until which the last reset can be undone
+}
 export type Bootstrap = {
+	shop: ShopState,
 	profile: Profile,
 	settings: Settings,
 	room: Room?,
@@ -241,6 +255,7 @@ export type ViewContext = {
 	act: (action: any) -> (), -- send a move
 	now: () -> number, -- match seconds
 	colourBlind: boolean?, -- the "Colour-blind symbols" setting
+	styles: { [number]: { [string]: boolean } }?, -- Shop styles by seat
 }
 export type GameView = {
 	-- May yield to animate. Keep it under 2.5 s, or under 8 s for a shot whose event

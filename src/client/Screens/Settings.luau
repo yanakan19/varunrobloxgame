@@ -2,6 +2,8 @@
 -- The Settings tab. Every change works at once and is saved.
 local Common = require(script.Parent.Common)
 local Leaderboard = require(script.Parent.Leaderboard)
+local Prices = require(script.Parent.Prices)
+local Reset = require(script.Parent.Reset)
 local WhatsNew = require(script.Parent.WhatsNew)
 local Layout = require(script.Parent.Parent.Core.Layout)
 local Net = require(script.Parent.Parent.Core.Net)
@@ -9,6 +11,7 @@ local Store = require(script.Parent.Parent.Core.Store)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Theme = require(script.Parent.Parent.Ui.Theme)
+local Shop = require(game:GetService("ReplicatedStorage").Shared.Shop)
 local Types = require(game:GetService("ReplicatedStorage").Shared.Types)
 
 local THEMES = { "dark", "light" }
@@ -129,20 +132,33 @@ local function draw(parent: Frame, app: any, maid: Maid.Maid)
 		Parent = news,
 	})
 
+	Reset.rows(right, app, 4)
+
 	Common.centreColumn(column, scroll, maid)
 end
 
 function Screen.build(parent: Frame, app: any, maid: Maid.Maid)
 	local page = maid:add(Maid.new())
 	local drawn: boolean? = nil
-	maid:add(Layout.watch(function()
-		if drawn == Layout.wide() then
-			return
-		end
+	local function redraw()
 		drawn = Layout.wide()
 		page:clean()
 		draw(page:add(Kit.group({ Parent = parent })), app, page)
+	end
+	maid:add(Layout.watch(function()
+		if drawn ~= Layout.wide() then
+			redraw()
+		end
 	end))
+	-- The reset rows follow what the server says.
+	local shown = Store.get("shop")
+	maid:add(Store.watch("shop", function(shop)
+		if shop ~= shown then
+			shown = shop
+			redraw()
+		end
+	end))
+	maid:add(Prices.watch({ Shop.item("reset") :: Shop.Item }, redraw))
 end
 
 return Screen

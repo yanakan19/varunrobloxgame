@@ -24,7 +24,7 @@ local BACK_LINE = Color3.fromHex("CDBBFF")
 
 local View = {}
 
-type Card = { holder: Frame, face: Frame, value: number }
+type Card = { holder: Frame, face: Frame, value: number, gold: boolean }
 type Side = {
 	mine: boolean,
 	head: Frame,
@@ -33,6 +33,75 @@ type Side = {
 	row: Frame,
 	cards: { Card },
 }
+
+-- Cards. The shapes are smooth: a round frame, a rounded square, a triangle
+-- from the font, and three turned bars that make a hexagon.
+local function mark(kind: string, size: number, at: Vector2, turn: number, parent: Instance)
+	local colour = Color3.fromHex(FILL[kind])
+	local props: Kit.Props = {
+		Name = "Shape",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(at.X, at.Y),
+		Size = UDim2.fromOffset(size, size),
+		BackgroundColor3 = colour,
+		ZIndex = 2,
+		Parent = parent,
+	}
+	if kind == "circle" then
+		props.Corner = 1
+		Kit.new("Frame", props)
+	elseif kind == "square" then
+		props.Corner = math.max(1, math.floor(size * 0.18))
+		props.Size = UDim2.fromOffset(size * 0.9, size * 0.9)
+		Kit.new("Frame", props)
+	elseif kind == "triangle" then
+		props.BackgroundColor3 = nil
+		props.Size = UDim2.fromOffset(size * 1.4, size * 1.4)
+		props.Text = "▲"
+		props.TextSize = math.floor(size * 1.25)
+		props.TextColor3 = colour
+		props.Rotation = turn
+		Kit.new("TextLabel", props)
+	else
+		for _, angle in { 0, 60, 120 } do
+			local bar = table.clone(props)
+			bar.Size = UDim2.fromOffset(math.round(size * 0.55), math.round(size * 0.95))
+			bar.Rotation = angle
+			Kit.new("Frame", bar)
+		end
+	end
+end
+
+-- The back of a card, on an empty face `cardW` wide. `gold`: the Shop's design.
+function View.back(face: Frame, cardW: number, gold: boolean?)
+	face.BackgroundColor3 = if gold then Color3.fromHex("14285E") else BACK
+	local line = if gold then Color3.fromHex("FFD24A") else BACK_LINE
+	local inset = Kit.group({
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.new(1, -cardW // 4, 1, -cardW // 4),
+		Parent = face,
+	}, { Kit.new("UICorner", { CornerRadius = UDim.new(0, cardW // 12) }) })
+	Kit.new("UIStroke", { Thickness = 2, Color = line, Parent = inset })
+	if gold then
+		for _, size in { 0.42, 0.22 } do
+			local diamond = Kit.new("Frame", {
+				Name = "Diamond",
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromScale(0.5, 0.5),
+				Size = UDim2.fromOffset(cardW * size, cardW * size),
+				Rotation = 45,
+				BackgroundColor3 = if size > 0.3 then line else face.BackgroundColor3,
+				ZIndex = 2,
+				Parent = face,
+			})
+			diamond.BorderSizePixel = 0
+		end
+		return
+	end
+	mark("circle", cardW // 4, Vector2.new(0.36, 0.5), 0, face)
+	mark("triangle", cardW // 4, Vector2.new(0.66, 0.5), 0, face)
+end
 
 function View.mount(ctx: Types.ViewContext): Types.GameView
 	local maid = Maid.new()
@@ -139,44 +208,6 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		send("stop")
 	end
 
-	-- Cards. The shapes are smooth: a round frame, a rounded square, a triangle
-	-- from the font, and three turned bars that make a hexagon.
-	local function mark(kind: string, size: number, at: Vector2, turn: number, parent: Instance)
-		local colour = Color3.fromHex(FILL[kind])
-		local props: Kit.Props = {
-			Name = "Shape",
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(at.X, at.Y),
-			Size = UDim2.fromOffset(size, size),
-			BackgroundColor3 = colour,
-			ZIndex = 2,
-			Parent = parent,
-		}
-		if kind == "circle" then
-			props.Corner = 1
-			Kit.new("Frame", props)
-		elseif kind == "square" then
-			props.Corner = math.max(1, math.floor(size * 0.18))
-			props.Size = UDim2.fromOffset(size * 0.9, size * 0.9)
-			Kit.new("Frame", props)
-		elseif kind == "triangle" then
-			props.BackgroundColor3 = nil
-			props.Size = UDim2.fromOffset(size * 1.4, size * 1.4)
-			props.Text = "▲"
-			props.TextSize = math.floor(size * 1.25)
-			props.TextColor3 = colour
-			props.Rotation = turn
-			Kit.new("TextLabel", props)
-		else
-			for _, angle in { 0, 60, 120 } do
-				local bar = table.clone(props)
-				bar.Size = UDim2.fromOffset(math.round(size * 0.55), math.round(size * 0.95))
-				bar.Rotation = angle
-				Kit.new("Frame", bar)
-			end
-		end
-	end
-
 	local function crown(parent: Instance)
 		local box = Kit.group({
 			Name = "Crown",
@@ -218,16 +249,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		Kit.new("UICorner", { CornerRadius = UDim.new(0, math.max(6, cardW // 7)), Parent = face })
 		Kit.new("UIStroke", { Thickness = 2, Theme = { Color = "edge" }, Parent = face })
 		if value == 0 then
-			face.BackgroundColor3 = BACK
-			local inset = Kit.group({
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.fromScale(0.5, 0.5),
-				Size = UDim2.new(1, -cardW // 4, 1, -cardW // 4),
-				Parent = face,
-			}, { Kit.new("UICorner", { CornerRadius = UDim.new(0, cardW // 12) }) })
-			Kit.new("UIStroke", { Thickness = 2, Color = BACK_LINE, Parent = inset })
-			mark("circle", cardW // 4, Vector2.new(0.36, 0.5), 0, face)
-			mark("triangle", cardW // 4, Vector2.new(0.66, 0.5), 0, face)
+			View.back(face, cardW, card.gold)
 			return
 		end
 		face.BackgroundColor3 = PAPER
@@ -316,7 +338,15 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				Size = UDim2.fromScale(1, 1),
 				Parent = holder,
 			})
-			local card = { holder = holder, face = face, value = values[i] }
+			local owner = if who.mine then me else 3 - me
+			local all = ctx.styles
+			local style = if all then all[owner] else nil
+			local card = {
+				holder = holder,
+				face = face,
+				value = values[i],
+				gold = style ~= nil and style.cards == true,
+			}
 			paintFace(card, values[i])
 			who.cards[i] = card
 			table.insert(added, card)

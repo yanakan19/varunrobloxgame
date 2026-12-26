@@ -66,7 +66,7 @@ function Art.sea(board: GuiObject)
 	})
 	local gradient = Kit.new("UIGradient", { Rotation = 70, Parent = water }) :: UIGradient
 	local function paint()
-		local dark = Theme.name == "dark"
+		local dark = Theme.isDark()
 		gradient.Color = ColorSequence.new(
 			if dark then Color3.fromRGB(27, 98, 144) else Color3.fromRGB(79, 180, 224),
 			if dark then Color3.fromRGB(15, 63, 102) else Color3.fromRGB(42, 134, 190)

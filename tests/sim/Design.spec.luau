@@ -139,7 +139,7 @@ return function(t)
 		t.eq(#problems("x", bad), 4)
 	end)
 
-	t.test("text can be read on its surface in both themes", function()
+	t.test("text can be read on its surface in every theme", function()
 		local world = t.World.new()
 		local server = world:startServer()
 		local c = server:join({ UserId = 1, Name = "Robin" })
@@ -148,7 +148,7 @@ return function(t)
 		c:run(function()
 			local found = game:GetService("Players").LocalPlayer.PlayerScripts:FindFirstChild("Theme", true)
 			local Theme = require(found)
-			for _, name in { "dark", "light" } do
+			for _, name in { "dark", "light", "midnight", "ocean", "candy", "forest" } do
 				Theme.name = name
 				for ink, surfaces in PAIRS do
 					for _, surface in surfaces do

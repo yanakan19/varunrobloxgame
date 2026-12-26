@@ -30,6 +30,11 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local seat = ctx.seat
 	local current: any = ctx.state
 	local white: boolean = current.white == seat
+	local styles = ctx.styles or {}
+	-- Each side's pieces are drawn in the set its player has switched on.
+	local function set(owner: number): boolean
+		return styles[owner] ~= nil and styles[owner].chess == true
+	end
 	local myTurn = false -- the frame says this side may move
 	local predicted: Move? = nil -- our move, drawn and waiting for the server
 	local selected: number? = nil
@@ -97,7 +102,13 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	end
 
 	local function newPiece(piece: number, parent: Instance): ChessPieces.Piece
-		local made = ChessPieces.new(math.abs(piece), piece > 0, if mine(piece) then "you" else "opp", parent)
+		local made = ChessPieces.new(
+			math.abs(piece),
+			piece > 0,
+			if mine(piece) then "you" else "opp",
+			parent,
+			set(if mine(piece) then seat else 3 - seat)
+		)
 		made.resize(squarePixels)
 		return made
 	end
@@ -147,7 +158,13 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				previous = kind
 				-- They are the other side's pieces.
 				local isWhite = (owner == seat) ~= white
-				local made = ChessPieces.new(kind, isWhite, nil, strips[owner])
+				local made = ChessPieces.new(
+					kind,
+					isWhite,
+					nil,
+					strips[owner],
+					set(if isWhite == white then seat else 3 - seat)
+				)
 				made.frame.Size = UDim2.fromOffset(STRIP, STRIP)
 				made.frame.Position = UDim2.fromOffset(x, 0)
 				made.resize(STRIP)
@@ -456,7 +473,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				Parent = card,
 			})
 			Motion.press(button)
-			local made = ChessPieces.new(promo[2] :: number, white, "you", button)
+			local made = ChessPieces.new(promo[2] :: number, white, "you", button, set(seat))
 			made.resize(side)
 			button.Activated:Connect(function()
 				closePicker()

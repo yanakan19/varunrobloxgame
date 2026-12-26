@@ -844,6 +844,17 @@ local function applySettings(settings: Types.Settings)
 	Store.set("settings", settings)
 end
 
+-- The server's answer to switching a theme or style on: show it.
+function app.applyShop(reply: any)
+	Store.set("shop", reply)
+	local settings: Types.Settings? = Store.get("settings")
+	if settings and reply.theme then
+		local updated = table.clone(settings)
+		updated.theme = reply.theme
+		applySettings(updated)
+	end
+end
+
 function app.saveSettings(settings: Types.Settings)
 	applySettings(settings)
 	task.spawn(call, "Settings", settings)
@@ -864,6 +875,18 @@ local function listen()
 	end)
 	Net.on("inviteClosed", function(data)
 		inviteClosed(data.id)
+	end)
+	Net.on("shop", function(data)
+		Store.set("shop", data)
+		if data.progress then
+			-- A reset or its undo: everything about progress is new.
+			task.spawn(function()
+				local reply = Net.call("Profile", { userId = Players.LocalPlayer.UserId })
+				if reply.ok and reply.data then
+					Store.set("profile", reply.data)
+				end
+			end)
+		end
 	end)
 	Net.on("toast", function(data)
 		app.toast(data.text)
@@ -913,6 +936,7 @@ function App.start(root: Frame, overlay: Frame)
 		local data: Types.Bootstrap = reply.data
 		applySettings(data.settings)
 		Store.set("profile", data.profile)
+		Store.set("shop", data.shop)
 		Store.set("counts", data.counts)
 		Store.set("popular", data.popular)
 		local tabs = Kit.group({ Name = "Tabs", Parent = root })

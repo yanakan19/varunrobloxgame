@@ -72,11 +72,16 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	-- With the picture sheet the table is one image. On a wide screen the table,
 	-- pictured or drawn, is turned on its side.
 	local pictures = Pictures.has("play-pool")
+	-- The Shop's table and cue, if either player has them on. It is drawn, not pictured.
+	local plum = false
+	for _, style in ctx.styles or {} do
+		plum = plum or style.cloth == true
+	end
 	local turned = false
 	local cloth: ImageLabel? = nil
 	local turnTable: (boolean) -> () = function() end
 	Art.shadow(board)
-	if pictures then
+	if pictures and not plum then
 		cloth = Pictures.new("poolTable", {
 			Name = "Table",
 			AnchorPoint = Vector2.new(0.5, 0.5),
@@ -85,7 +90,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Parent = board,
 		})
 	else
-		turnTable = Art.table(board)
+		turnTable = Art.table(board, plum)
 	end
 
 	local function at(x: number, y: number): UDim2
@@ -155,6 +160,12 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	shaft.BackgroundColor3 = Color3.fromHex("D9AE72")
 	butt.BackgroundColor3 = Color3.fromHex("3A1E12")
+	if plum then
+		shaft.BackgroundColor3 = Art.GOLD
+		if shaft:IsA("ImageLabel") then
+			shaft.ImageColor3 = Art.GOLD
+		end
+	end
 
 	-- Side columns ------------------------------------------------------------
 

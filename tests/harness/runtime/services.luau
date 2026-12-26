@@ -880,6 +880,41 @@ function So.PromptGameInvite(self, player, options)
 	})
 end
 
+-- Passes and purchases. `world.passes[userId][passId]` is what Roblox says they own,
+-- `world.prices[id]` a price, `world.purchasePrompts` what clients asked to buy, and
+-- `world.marketplaceFailure(op, id, userId)` returns a message to fail a call.
+local Market = methods("MarketplaceService")
+local function market(self, op, id, userId)
+	local ctx = ctxOf(self)
+	yieldFor(ctx, 0.1)
+	local fail = ctx.world.marketplaceFailure
+	local message = fail and fail(op, id, userId)
+	if message then
+		error(message, 0)
+	end
+	return ctx.world
+end
+function Market.UserOwnsGamePassAsync(self, userId, passId)
+	local world = market(self, "UserOwnsGamePassAsync", passId, userId)
+	local mine = world.passes and world.passes[userId]
+	return mine ~= nil and mine[passId] == true
+end
+function Market.GetProductInfoAsync(self, id)
+	local world = market(self, "GetProductInfoAsync", id)
+	return { PriceInRobux = world.prices and world.prices[id] }
+end
+local function prompted(self, kind, player, id)
+	local ctx = ctxOf(self)
+	ctx.world.purchasePrompts = ctx.world.purchasePrompts or {}
+	table.insert(ctx.world.purchasePrompts, { kind = kind, userId = player.UserId, id = id })
+end
+function Market.PromptGamePassPurchase(self, player, passId)
+	prompted(self, "pass", player, passId)
+end
+function Market.PromptProductPurchase(self, player, productId)
+	prompted(self, "product", player, productId)
+end
+
 local Loc = methods("LocalizationService")
 I.Defaults.LocalizationService = { RobloxLocaleId = "en-us", SystemLocaleId = "en-us" }
 function Loc.GetCountryRegionForPlayerAsync(self)
