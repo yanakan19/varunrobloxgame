@@ -1,0 +1,1642 @@
+diff --git a/docs/art/store-art.js b/docs/art/store-art.js
+index 5075642..4fe6544 100644
+--- a/docs/art/store-art.js
++++ b/docs/art/store-art.js
+@@ -50,7 +50,7 @@ const games = {
+   // tile animal: MysteryAnimal
+   // tile bits: WordBits
+   // tile wordcross: WordCross
+-  // tile rescue: WordRescue
++  rescue: ['#ff7d70', () => [[62, 66, '#5aa5ff', 58, 132], [140, 58, '#ffd84d', 134, 128]].map(([x, y, f, ex, ey]) => `<path d="M${x} ${y + 44} Q${x - 12} ${y + 62} ${ex} ${ey}" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/>` + `<ellipse cx="${x}" cy="${y}" rx="34" ry="42" fill="${f}" ${o(7)}/>` + P(`M${x} ${y + 40} L${x - 9} ${y + 52} H${x + 9} Z`, f, 5) + shine(x, y - 4, 36)).join('') + tilec(48, 154, 52, 'C', '#fff') + tilec(102, 154, 52, 'A', '#fff') + tilec(156, 154, 52, '?', '#ffd84d')],
+   // tile mines: Minesweeper
+   // tile knockout: Knockout
+   // tile airhockey: AirHockey
+diff --git a/src/client/Games/WordRescueView.luau b/src/client/Games/WordRescueView.luau
+new file mode 100644
+index 0000000..7d066ff
+--- /dev/null
++++ b/src/client/Games/WordRescueView.luau
+@@ -0,0 +1,500 @@
++--!strict
++-- Word Rescue: a hint, six balloons, the word's letters and a keyboard. The other
++-- player shows as six small diamonds: the balloons they have left on their word.
++local ReplicatedStorage = game:GetService("ReplicatedStorage")
++
++local Keys = require(script.Parent.Parent.Ui.Keys)
++local Kit = require(script.Parent.Parent.Ui.Kit)
++local Maid = require(script.Parent.Parent.Ui.Maid)
++local Motion = require(script.Parent.Parent.Ui.Motion)
++local Sound = require(script.Parent.Parent.Ui.Sound)
++local Theme = require(script.Parent.Parent.Ui.Theme)
++local Types = require(ReplicatedStorage.Shared.Types)
++
++local View = {}
++
++local KEY_ROWS = { "qwertyuiop", "asdfghjkl", "zxcvbnm" }
++local BALLOONS = 6
++local LONGEST = 9 -- letters in the longest word
++
++type Balloon = {
++	holder: Frame,
++	body: Frame,
++	scale: UIScale,
++	stroke: UIStroke,
++	shine: Frame,
++	knot: Frame,
++	string: Frame,
++}
++type Slot = { face: Frame, letter: TextLabel, line: Frame }
++type Key = { button: TextButton, bar: Frame }
++
++local function middle(props: { [string]: any }): { [string]: any }
++	props.AnchorPoint = Vector2.new(0.5, 0.5)
++	return props
++end
++
++local function makeBalloon(parent: Instance, i: number): Balloon
++	local holder = Kit.group({ Name = "Balloon" .. i, Parent = parent })
++	local thread = Kit.new("Frame", {
++		AnchorPoint = Vector2.new(0.5, 0),
++		Position = UDim2.fromScale(0.5, 0.7),
++		Size = UDim2.new(0, 2, 0.3, 0),
++		Theme = { BackgroundColor3 = "quiet" },
++		Parent = holder,
++	})
++	local knot = Kit.new(
++		"Frame",
++		middle({
++			Position = UDim2.fromScale(0.5, 0.7),
++			Size = UDim2.fromOffset(8, 8),
++			Rotation = 45,
++			Theme = { BackgroundColor3 = "you" },
++			Parent = holder,
++		})
++	)
++	local body = Kit.new(
++		"Frame",
++		middle({
++			Name = "Body",
++			Position = UDim2.fromScale(0.5, 0.35),
++			Size = UDim2.fromScale(1, 0.7),
++			Corner = 1,
++			Theme = { BackgroundColor3 = "you" },
++			Parent = holder,
++		})
++	)
++	local stroke = Kit.new("UIStroke", { Thickness = 2, Theme = { Color = "you" }, Parent = body })
++	local shine = Kit.new("Frame", {
++		Position = UDim2.fromScale(0.2, 0.16),
++		Size = UDim2.fromScale(0.18, 0.22),
++		BackgroundTransparency = 0.45,
++		Corner = 1,
++		Theme = { BackgroundColor3 = "onBrand" }, -- white in both themes
++		Parent = body,
++	})
++	local scale = Kit.new("UIScale", { Parent = body })
++	return {
++		holder = holder,
++		body = body,
++		scale = scale,
++		stroke = stroke,
++		shine = shine,
++		knot = knot,
++		string = thread,
++	}
++end
++
++-- A popped balloon leaves its outline, so the count of lost ones is plain.
++local function setBalloon(balloon: Balloon, up: boolean)
++	balloon.scale.Scale = 1
++	balloon.body.BackgroundTransparency = if up then 0 else 1
++	Theme.bind(balloon.stroke, { Color = if up then "you" else "line" })
++	balloon.shine.Visible = up
++	balloon.knot.Visible = up
++	balloon.string.Visible = up
++end
++
++function View.mount(ctx: Types.ViewContext): Types.GameView
++	local maid = Maid.new()
++	local alive = true
++	local mine = false
++	local busy = false -- a finished word is being shown
++	local state: any = ctx.state
++	local solo: boolean = state.solo == true
++	-- what is on the screen
++	local number: number = state.number
++	local tried: { [string]: boolean } = {}
++	local sent: { [string]: boolean } = {}
++
++	local root = maid:add(Kit.group({ Name = "WordRescue", Parent = ctx.parent }))
++	local hint = Kit.text("", Theme.Size.Heading, {
++		Name = "Hint",
++		TextXAlignment = Enum.TextXAlignment.Center,
++		Parent = root,
++	})
++	local them = Kit.group({ Name = "Them", Visible = not solo, Parent = root })
++	Kit.text("Them", Theme.Size.Label, {
++		Size = UDim2.fromOffset(40, 16),
++		Theme = { TextColor3 = "opp" },
++		Parent = them,
++	})
++	local theirDots: { Frame } = {}
++	for i = 1, BALLOONS do
++		theirDots[i] = Kit.new(
++			"Frame",
++			middle({
++				Name = "Theirs" .. i,
++				Position = UDim2.fromOffset(46 + (i - 1) * 14, 8),
++				Size = UDim2.fromOffset(8, 8),
++				Rotation = 45,
++				Theme = { BackgroundColor3 = "opp" },
++				Parent = them,
++			})
++		)
++	end
++
++	local sky = Kit.group({ Name = "Balloons", Parent = root })
++	local balloons: { Balloon } = {}
++	for i = 1, BALLOONS do
++		balloons[i] = makeBalloon(sky, i)
++	end
++
++	local word = Kit.group({ Name = "Word", Parent = root })
++	local slots: { Slot } = {}
++	for i = 1, LONGEST do
++		local face = Kit.new("Frame", {
++			Name = "Slot" .. i,
++			Corner = 8,
++			Theme = { BackgroundColor3 = "card" },
++			Parent = word,
++		})
++		local letter = Kit.text("", 24, {
++			Name = "Letter",
++			Size = UDim2.fromScale(1, 1),
++			TextXAlignment = Enum.TextXAlignment.Center,
++			TextTruncate = Enum.TextTruncate.None,
++			FontFace = Theme.Title,
++			Parent = face,
++		})
++		local line = Kit.new("Frame", {
++			AnchorPoint = Vector2.new(0.5, 1),
++			Position = UDim2.new(0.5, 0, 1, -4),
++			Size = UDim2.new(0.7, 0, 0, 3),
++			Corner = 1,
++			Theme = { BackgroundColor3 = "quiet" },
++			Parent = face,
++		})
++		slots[i] = { face = face, letter = letter, line = line }
++	end
++
++	local note = Kit.text("", Theme.Size.Body, {
++		Name = "Note",
++		TextXAlignment = Enum.TextXAlignment.Center,
++		Theme = { TextColor3 = "quiet" },
++		Parent = root,
++	})
++	local keyboard = Kit.group({ Name = "Keyboard", Parent = root })
++	local keys: { [string]: Key } = {}
++
++	local missed = Kit.group({ Name = "Missed", Visible = false, Parent = root })
++	Kit.text("Words you did not solve", Theme.Size.Body, {
++		TextXAlignment = Enum.TextXAlignment.Center,
++		Theme = { TextColor3 = "quiet" },
++		Parent = missed,
++	})
++	local missedList = Kit.text("", Theme.Size.Heading, {
++		Name = "List",
++		Position = UDim2.fromOffset(0, 28),
++		Size = UDim2.new(1, 0, 1, -28),
++		TextXAlignment = Enum.TextXAlignment.Center,
++		TextYAlignment = Enum.TextYAlignment.Top,
++		TextWrapped = true,
++		Parent = missed,
++	})
++
++	-- Drawing -------------------------------------------------------------
++	local function paintKey(letter: string, result: boolean?)
++		local key = keys[letter]
++		local background: Theme.Token = "card"
++		local ink: Theme.Token = "text"
++		if result == true then
++			background, ink = "good", "onColor"
++		elseif result == false then
++			background, ink = "well", "quiet"
++		elseif sent[letter] then
++			background = "line"
++		end
++		Theme.bind(key.button, { BackgroundColor3 = background, TextColor3 = ink })
++		key.bar.Visible = result == true -- a second clue besides colour
++	end
++
++	local wordWidth, wordHeight = 0, 0
++	local length = 0
++	local function placeSlots()
++		local count = math.max(length, 1)
++		local gap = 4
++		local wide = math.min(44, (wordWidth - gap * (count - 1)) // count)
++		local left = (wordWidth - wide * count - gap * (count - 1)) // 2
++		for i, slot in slots do
++			slot.face.Visible = i <= length
++			slot.face.Position = UDim2.fromOffset(left + (i - 1) * (wide + gap), 0)
++			slot.face.Size = UDim2.fromOffset(wide, wordHeight)
++			slot.letter.TextSize = math.floor(math.min(wide * 0.85, wordHeight * 0.65))
++		end
++	end
++
++	-- `shown` has "_" for a hidden letter; `full` fills those in as missed ones.
++	local function paintWord(shown: string, full: string?, solved: boolean?)
++		if #shown ~= length then
++			length = #shown
++			placeSlots()
++		end
++		for i = 1, length do
++			local slot = slots[i]
++			local letter = string.sub(shown, i, i)
++			local lost = letter == "_" and full ~= nil
++			if lost then
++				letter = string.sub(full :: string, i, i)
++			elseif letter == "_" then
++				letter = ""
++			end
++			slot.letter.Text = string.upper(letter)
++			slot.line.Visible = letter == ""
++			local background: Theme.Token = if solved
++				then "good"
++				elseif lost then "oppSoft"
++				elseif letter == "" then "well"
++				else "card"
++			Theme.bind(slot.face, { BackgroundColor3 = background })
++			Theme.bind(slot.letter, { TextColor3 = if solved then "onColor" else "text" })
++		end
++	end
++
++	local function paintTheirs(left: number)
++		for i, dot in theirDots do
++			Theme.bind(dot, { BackgroundColor3 = if i <= left then "opp" else "line" })
++		end
++	end
++
++	local function redraw()
++		number = state.number
++		hint.Text = "Hint: " .. state.hint
++		table.clear(tried)
++		for letter, key in keys do
++			local result: boolean? = nil
++			if string.find(state.hit, letter, 1, true) then
++				result = true
++			elseif string.find(state.wrong, letter, 1, true) then
++				result = false
++			end
++			tried[letter] = result ~= nil
++			if result ~= nil then
++				sent[letter] = nil
++			end
++			key.button.Active = result == nil
++			paintKey(letter, result)
++		end
++		for i, balloon in balloons do
++			setBalloon(balloon, i <= state.left)
++		end
++		paintWord(state.pattern)
++		if not solo then
++			paintTheirs(state.theirLeft)
++		end
++		local over = state.done == true and state.missed ~= nil
++		keyboard.Visible = not over
++		missed.Visible = over
++		if over then
++			local list: { string } = state.missed
++			local last: { string } = {}
++			for i = math.max(1, #list - 5), #list do
++				table.insert(last, string.upper(list[i]))
++			end
++			missedList.Text = table.concat(last, ", ")
++		end
++		if state.done then
++			note.Text = "Time's up"
++		end
++	end
++
++	-- Input ---------------------------------------------------------------
++	local function press(letter: string)
++		if not mine or busy or state.done or tried[letter] or sent[letter] then
++			return
++		end
++		sent[letter] = true
++		paintKey(letter, nil)
++		Sound.play("tap")
++		ctx.act({ letter = letter, word = number })
++	end
++
++	for _, row in KEY_ROWS do
++		for letter in string.gmatch(row, ".") do
++			local button = Kit.new("TextButton", {
++				Name = "Key" .. string.upper(letter),
++				Text = string.upper(letter),
++				TextSize = 20,
++				FontFace = Theme.Title,
++				Corner = Theme.Corner.key,
++				Theme = { BackgroundColor3 = "card", TextColor3 = "text" },
++				Parent = keyboard,
++			})
++			Kit.key(button)
++			Motion.press(button)
++			local bar = Kit.new("Frame", {
++				Name = "Bar",
++				AnchorPoint = Vector2.new(0.5, 1),
++				Position = UDim2.new(0.5, 0, 1, -7),
++				Size = UDim2.new(0.5, 0, 0, 3),
++				Corner = 1,
++				Visible = false,
++				Theme = { BackgroundColor3 = "onColor" },
++				Parent = button,
++			})
++			keys[letter] = { button = button, bar = bar }
++			maid:add(button.Activated:Connect(function()
++				press(letter)
++			end))
++		end
++	end
++
++	Keys.bind(maid, Keys.letters(), function(code)
++		press(string.lower(code.Name))
++	end)
++
++	-- Layout --------------------------------------------------------------
++	local function layout()
++		local width, height = ctx.parent.AbsoluteSize.X, ctx.parent.AbsoluteSize.Y
++		if width < 1 or height < 1 then
++			return
++		end
++		local keyHeight = math.clamp(math.floor(height * 0.11), 44, 60)
++		local rowGap = if height < 360 then 4 else 8
++		local keyboardHeight = keyHeight * 3 + rowGap * 2
++		local top = if solo then 28 else 48
++		wordHeight = math.clamp(math.floor(height * 0.1), 36, 56)
++		wordWidth = math.min(width, 520)
++		local noteHeight = 20
++		local spare = height - top - wordHeight - noteHeight - keyboardHeight - 16
++		local skyHeight = math.clamp(spare, 40, 150)
++		-- spare room is shared above and below
++		local y = math.max(0, (spare - skyHeight) // 2)
++
++		hint.Position = UDim2.fromOffset(0, y)
++		hint.Size = UDim2.new(1, 0, 0, 26)
++		them.Position = UDim2.fromOffset((width - 122) // 2, y + 28)
++		them.Size = UDim2.fromOffset(122, 16)
++		y += top + 4
++
++		local gap = 8
++		local wide = math.floor(math.min((math.min(width, 440) - gap * 5) / 6, skyHeight * 0.58))
++		local tall = math.floor(math.min(skyHeight, wide * 1.75))
++		sky.Position = UDim2.fromOffset((width - (wide * 6 + gap * 5)) // 2, y)
++		sky.Size = UDim2.fromOffset(wide * 6 + gap * 5, skyHeight)
++		for i, balloon in balloons do
++			balloon.holder.Position = UDim2.fromOffset((i - 1) * (wide + gap), (skyHeight - tall) // 2)
++			balloon.holder.Size = UDim2.fromOffset(wide, tall)
++		end
++		y += skyHeight + 4
++
++		word.Position = UDim2.fromOffset((width - wordWidth) // 2, y)
++		word.Size = UDim2.fromOffset(wordWidth, wordHeight)
++		placeSlots()
++		y += wordHeight + 4
++		note.Position = UDim2.fromOffset(0, y)
++		note.Size = UDim2.new(1, 0, 0, noteHeight)
++		y += noteHeight + 4
++
++		local keysWidth = math.min(width, 560)
++		local unit = (keysWidth - 4 * 9) / 10
++		keyboard.Position = UDim2.fromOffset((width - keysWidth) // 2, y)
++		keyboard.Size = UDim2.fromOffset(keysWidth, keyboardHeight)
++		missed.Position = keyboard.Position
++		missed.Size = keyboard.Size
++		for i, row in KEY_ROWS do
++			local x = (keysWidth - unit * #row - 4 * (#row - 1)) / 2
++			for letter in string.gmatch(row, ".") do
++				local button = keys[letter].button
++				button.Position = UDim2.fromOffset(math.round(x), (i - 1) * (keyHeight + rowGap))
++				button.Size = UDim2.fromOffset(math.floor(unit), keyHeight)
++				x += unit + 4
++			end
++		end
++	end
++	maid:add(ctx.parent:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout))
++	layout()
++	redraw()
++
++	-- Updates -------------------------------------------------------------
++	local function pop(balloon: Balloon)
++		Sound.play("bad")
++		if Motion.reduced() then
++			setBalloon(balloon, false)
++			return
++		end
++		Motion.to(balloon.scale, 0.14, { Scale = 1.35 })
++		Motion.to(balloon.body, 0.14, { BackgroundTransparency = 1 })
++		task.delay(0.15, function()
++			if alive then
++				setBalloon(balloon, false)
++			end
++		end)
++	end
++
++	local function update(newState: any, events: { Types.Event })
++		state = newState
++		for _, event in events do
++			if event.kind == "resync" then
++				table.clear(sent)
++			elseif event.kind == "letter" then
++				local letter: string = event.letter
++				sent[letter] = nil
++				tried[letter] = true
++				paintKey(letter, event.hit)
++				local before = {}
++				for i = 1, length do
++					before[i] = slots[i].letter.Text
++				end
++				paintWord(event.pattern)
++				if event.hit then
++					for i = 1, length do
++						if slots[i].letter.Text ~= before[i] then
++							Motion.pop(slots[i].face, 0.6, 0.2)
++						end
++					end
++					Sound.play("place")
++				else
++					pop(balloons[event.left + 1])
++				end
++			elseif event.kind == "solved" then
++				busy = true
++				paintWord(event.word, nil, true)
++				note.Text = "Solved!"
++				Sound.play("good")
++				Motion.wait(0.9)
++			elseif event.kind == "lost" then
++				busy = true
++				note.Text = "Out of balloons! Next word"
++				if event.word then
++					local shown = {}
++					for i = 1, length do
++						local text = string.lower(slots[i].letter.Text)
++						shown[i] = if text == "" then "_" else text
++					end
++					paintWord(table.concat(shown), event.word)
++					Motion.wait(1.6)
++				else
++					Motion.wait(0.9)
++				end
++			elseif event.kind == "progress" then
++				paintTheirs(event.left)
++			end
++			if not alive then
++				return
++			end
++		end
++		if state.number ~= number then
++			table.clear(sent)
++			note.Text = ""
++		end
++		busy = false
++		redraw()
++		if state.done and missed.Visible then
++			Motion.wait(1.6) -- time to read before the result covers it
++		end
++	end
++
++	return {
++		update = update,
++		setTurn = function(value: boolean)
++			mine = value
++		end,
++		destroy = function()
++			alive = false
++			maid:clean()
++		end,
++	}
++end
++
++return require(script.Parent.RoundRestart)(View)
+diff --git a/src/client/Screens/Icons.luau b/src/client/Screens/Icons.luau
+index 5e7f3e5..4082a5b 100644
+--- a/src/client/Screens/Icons.luau
++++ b/src/client/Screens/Icons.luau
+@@ -538,7 +538,18 @@ end
+ 
+ -- icon WordCross
+ 
+--- icon WordRescue
++function drawings.WordRescue(root, s)
++	-- two balloons on strings over three letter tiles, one still hidden
++	for i, at in { { 32, 30, "you" }, { 68, 24, "opp" } } do
++		local x, y = at[1] :: number, at[2] :: number
++		box(root, x, y + 30, 3, 22, "quiet", nil, if i == 1 then -12 else 12)
++		box(root, x, y, 30, 38, at[3] :: Theme.Token, 0.5)
++		dot(root, x - 6, y - 9, 7, "onColor")
++	end
++	letter(root, 19, 80, 28, "card", "text", "C", s)
++	letter(root, 50, 80, 28, "card", "text", "A", s)
++	letter(root, 81, 80, 28, "well", "quiet", "?", s)
++end
+ 
+ -- icon Minesweeper
+ 
+diff --git a/src/client/Screens/MatchText.luau b/src/client/Screens/MatchText.luau
+index 05fae5b..ae4c4cb 100644
+--- a/src/client/Screens/MatchText.luau
++++ b/src/client/Screens/MatchText.luau
+@@ -47,7 +47,8 @@ local PLAIN = {
+ 	-- reason MysteryAnimal
+ 	-- reason WordBits
+ 	-- reason WordCross
+-	-- reason WordRescue
++	["most words"] = "Most words solved",
++	["fewest wrong"] = "Level on words: fewer wrong letters wins",
+ 	-- reason Minesweeper
+ 	-- reason Knockout
+ 	-- reason AirHockey
+diff --git a/src/shared/Catalog.luau b/src/shared/Catalog.luau
+index a41b09f..680c561 100644
+--- a/src/shared/Catalog.luau
++++ b/src/shared/Catalog.luau
+@@ -479,11 +479,11 @@ local games: { Types.GameInfo } = {
+ 		blurb = "Guess it letter by letter",
+ 		solo = true,
+ 		best = "high",
+-		unit = "points",
++		unit = "solved",
+ 		howTo = {
+ 			"Guess the hidden word one letter at a time.",
+ 			"Every wrong letter pops a balloon.",
+-			"Solve words before the balloons run out.",
++			"Solve the most words in two minutes.",
+ 		},
+ 	},
+ 	{
+diff --git a/src/shared/Games/WordRescue/Cpu.luau b/src/shared/Games/WordRescue/Cpu.luau
+new file mode 100644
+index 0000000..95e4740
+--- /dev/null
++++ b/src/shared/Games/WordRescue/Cpu.luau
+@@ -0,0 +1,90 @@
++--!strict
++-- Sees only what a player sees (its own view) and the public word list.
++-- Sometimes it thinks of the words that would fit and picks the likeliest letter;
++-- otherwise it goes by the common letters of English. Levels differ in how often
++-- it does which, and in how fast it taps.
++local Rounds = require("../../Rounds")
++local Types = require("../../Types")
++local Rules = require("./Rules")
++local Words = require("./Words")
++
++local Cpu = {}
++
++local COMMON = "eaiortnslcudpmhgbfywkvxzjq"
++
++type Level = {
++	tap: number, -- seconds a letter
++	read: number, -- and more on a new word
++	wit: number, -- how often it thinks of fitting words
++}
++
++local LEVELS: { [string]: Level } = {
++	easy = { tap = 1.52, read = 1.5, wit = 0.29 },
++	medium = { tap = 1.57, read = 1.55, wit = 0.377 },
++	hard = { tap = 1.38, read = 1.3, wit = 0.445 },
++}
++
++-- The letter found in most of the words that still fit, or nil if none fit.
++local function likeliest(view: any): string?
++	local tried = view.hit .. view.wrong
++	local shape = "^"
++		.. string.gsub(view.pattern, "_", if tried == "" then "%%a" else "[^" .. tried .. "]")
++		.. "$"
++	local counts: { [string]: number } = {}
++	for _, entry in Words do
++		local word = entry.word
++		if entry.hint == view.hint and string.find(word, shape) then
++			if view.wrong == "" or not string.find(word, "[" .. view.wrong .. "]") then
++				for letter in string.gmatch(COMMON, ".") do
++					if string.find(word, letter, 1, true) then
++						counts[letter] = (counts[letter] or 0) + 1
++					end
++				end
++			end
++		end
++	end
++	local best, most = nil :: string?, 0
++	for letter in string.gmatch(COMMON, ".") do
++		local count = counts[letter] or 0
++		if count > most and not string.find(tried, letter, 1, true) then
++			best, most = letter, count
++		end
++	end
++	return best
++end
++
++local function usual(view: any, rng: any): string
++	local tried = view.hit .. view.wrong
++	local next: { string } = {}
++	for letter in string.gmatch(COMMON, ".") do
++		if not string.find(tried, letter, 1, true) then
++			table.insert(next, letter)
++			if #next == 3 then
++				break
++			end
++		end
++	end
++	return rng:pick(next)
++end
++
++function Cpu.next(
++	state: Rules.State,
++	seat: number,
++	level: Types.Level,
++	rng: any,
++	_now: number
++): (number, any?)
++	if state.done then
++		return 1, nil
++	end
++	local view = Rules.view(state, seat)
++	local how = LEVELS[level]
++	local letter = if rng:chance(how.wit) then likeliest(view) else nil
++	local wait = how.tap * rng:range(0.7, 1.3)
++	if view.hit == "" and view.wrong == "" then
++		wait += how.read
++	end
++	return wait, { letter = letter or usual(view, rng), word = view.number }
++end
++
++return Rounds.cpu(Cpu)
+diff --git a/src/shared/Games/WordRescue/Rules.luau b/src/shared/Games/WordRescue/Rules.luau
+new file mode 100644
+index 0000000..13a4d15
+--- /dev/null
++++ b/src/shared/Games/WordRescue/Rules.luau
+@@ -0,0 +1,186 @@
++--!strict
++-- Word Rescue: both players work through the same hidden words, one letter at a
++-- time. A wrong letter pops one of six balloons; solved or out of balloons, the
++-- next word comes up.
++-- Action: { letter = "a", word = n }. `word` is the number of the word on screen,
++-- so a late tap never lands on the next one.
++--
++-- When the two minutes are up: most words solved, then fewest wrong letters.
++-- Practice keeps the number of words solved.
++local Rounds = require("../../Rounds")
++local Rng = require("../../Rng")
++local Types = require("../../Types")
++local Words = require("./Words")
++
++export type Seat = {
++	at: number, -- which word of the series
++	hit: string, -- letters tried that are in it
++	wrong: string, -- letters tried that are not
++	solved: number,
++	slips: number, -- wrong letters over all words
++	missed: { string },
++}
++
++export type State = {
++	order: { number }, -- places in Words, the same for both
++	seats: { Seat },
++	done: boolean,
++	solo: boolean,
++}
++
++local BALLOONS = 6
++
++local Rules = { duration = 120, BALLOONS = BALLOONS }
++
++local function seatOf(): Seat
++	return { at = 1, hit = "", wrong = "", solved = 0, slips = 0, missed = {} }
++end
++
++function Rules.new(seed: number, _first: number, options: Types.Options?): State
++	local order = {}
++	for i = 1, #Words do
++		order[i] = i
++	end
++	return {
++		order = Rng.new(seed):shuffle(order),
++		seats = { seatOf(), seatOf() },
++		done = false,
++		solo = options ~= nil and options.solo == true,
++	}
++end
++
++function Rules.turn(_state: State): number
++	return 0
++end
++
++local function entry(state: State, seat: number): Words.Entry
++	return Words[state.order[(state.seats[seat].at - 1) % #state.order + 1]]
++end
++
++-- The word with "_" for every letter not yet found.
++local function pattern(word: string, hit: string): string
++	return (
++		string.gsub(word, "%a", function(letter: string): string
++			return if string.find(hit, letter, 1, true) then letter else "_"
++		end)
++	)
++end
++
++function Rules.validate(state: State, seat: number, action: unknown, _now: number): boolean
++	if state.done or (seat ~= 1 and seat ~= 2) or (state.solo and seat ~= 1) or type(action) ~= "table" then
++		return false
++	end
++	local sent = action :: any
++	local letter, mine = sent.letter, state.seats[seat]
++	if sent.word ~= mine.at or type(letter) ~= "string" or string.find(letter, "^[A-Za-z]$") == nil then
++		return false
++	end
++	letter = string.lower(letter)
++	return string.find(mine.hit .. mine.wrong, letter, 1, true) == nil
++end
++
++function Rules.apply(state: State, seat: number, action: any, _now: number): { Types.Event }
++	local mine = state.seats[seat]
++	local letter = string.lower(action.letter)
++	local word = entry(state, seat).word
++	local n = mine.at
++	local hit = string.find(word, letter, 1, true) ~= nil
++	if hit then
++		mine.hit ..= letter
++	else
++		mine.wrong ..= letter
++		mine.slips += 1
++	end
++	local shown = pattern(word, mine.hit)
++	local left = BALLOONS - #mine.wrong
++	local events: { Types.Event } = {
++		{
++			kind = "letter",
++			seat = seat,
++			only = seat,
++			n = n,
++			letter = letter,
++			hit = hit,
++			pattern = shown,
++			left = left,
++		},
++	}
++	local solved = shown == word
++	if solved then
++		mine.solved += 1
++		table.insert(events, { kind = "solved", seat = seat, only = seat, n = n, word = word })
++	elseif left <= 0 then
++		table.insert(mine.missed, word)
++		-- In a match the other player may still be on it, so it stays hidden.
++		local told = if state.solo then word else nil
++		table.insert(events, { kind = "lost", seat = seat, only = seat, n = n, word = told })
++	end
++	if solved or left <= 0 then
++		mine.at += 1
++		mine.hit, mine.wrong = "", ""
++	end
++	if not state.solo then
++		table.insert(events, {
++			kind = "progress",
++			seat = seat,
++			only = 3 - seat,
++			left = BALLOONS - #mine.wrong,
++			solved = mine.solved,
++		})
++	end
++	return events
++end
++
++function Rules.finish(state: State, _now: number): { Types.Event }
++	state.done = true
++	return { { kind = "time" } }
++end
++
++function Rules.result(state: State): Types.Result?
++	if not state.done then
++		return nil
++	end
++	local a, b = state.seats[1], state.seats[2]
++	local score = { a.solved, b.solved }
++	if state.solo then
++		return { winner = 1, reason = "time", score = { a.solved, 0 } }
++	elseif a.solved ~= b.solved then
++		return { winner = if a.solved > b.solved then 1 else 2, reason = "most words", score = score }
++	elseif a.slips ~= b.slips then
++		return { winner = if a.slips < b.slips then 1 else 2, reason = "fewest wrong", score = score }
++	end
++	return { winner = 0, reason = "dead heat", score = score }
++end
++
++function Rules.best(state: State, seat: number): number?
++	return state.seats[seat].solved
++end
++
++-- The hint, the letters found so far and the wrong ones. Hidden letters leave
++-- the server only when the match is over (or, alone, once a word is lost).
++function Rules.view(state: State, seat: number): any
++	local mine, other = state.seats[seat], state.seats[3 - seat]
++	local now = entry(state, seat)
++	local missed: { string }? = nil
++	if state.done then
++		-- the word in hand was not solved either
++		local all = table.clone(mine.missed)
++		table.insert(all, now.word)
++		missed = all
++	end
++	return {
++		number = mine.at,
++		hint = now.hint,
++		pattern = pattern(now.word, mine.hit),
++		hit = mine.hit,
++		wrong = mine.wrong,
++		left = BALLOONS - #mine.wrong,
++		theirLeft = if state.solo then nil else BALLOONS - #other.wrong,
++		missed = missed,
++		done = state.done,
++		solo = if state.solo then true else nil,
++		score = { state.seats[1].solved, state.seats[2].solved },
++	}
++end
++
++return Rounds.wrap(Rules, { choices = { 1, 3 }, usual = 1 })
+diff --git a/src/shared/Games/WordRescue/Words.luau b/src/shared/Games/WordRescue/Words.luau
+new file mode 100644
+index 0000000..6ca2880
+--- /dev/null
++++ b/src/shared/Games/WordRescue/Words.luau
+@@ -0,0 +1,92 @@
++--!strict
++-- Everyday words for Word Rescue, each under the hint shown above it.
++-- 4 to 9 letters, lower case, and no word twice.
++local GROUPS: { { string } } = {
++	{
++		"Animal",
++		"tiger lion zebra giraffe monkey rabbit donkey horse sheep goat camel otter beaver badger "
++			.. "squirrel hedgehog dolphin whale shark octopus turtle penguin parrot eagle falcon pigeon "
++			.. "peacock flamingo ostrich kangaroo koala panda walrus seal lizard snake frog toad spider "
++			.. "beetle butterfly ladybird snail hamster kitten puppy gorilla cheetah leopard jaguar "
++			.. "elephant hippo crocodile raccoon skunk moose reindeer buffalo weasel ferret lobster salmon "
++			.. "trout jellyfish starfish swan goose turkey rooster chicken robin sparrow ",
++	},
++	{
++		"Food",
++		"bread cheese butter yogurt pancake waffle pizza burger sandwich noodles pasta soup salad "
++			.. "biscuit cookie muffin cupcake doughnut pudding jelly honey cereal porridge sausage "
++			.. "omelette toast crackers popcorn pretzel chocolate toffee caramel custard dumpling pickle "
++			.. "mustard ketchup gravy pastry croissant bagel lasagne meatball nachos curry risotto sorbet "
++			.. "trifle ",
++	},
++	{
++		"Fruit or veg",
++		"apple banana orange lemon grape mango peach pear plum cherry melon papaya apricot coconut "
++			.. "pineapple kiwi avocado raspberry blueberry carrot potato tomato onion garlic pepper "
++			.. "cucumber lettuce spinach cabbage broccoli celery pumpkin radish turnip parsnip mushroom "
++			.. "aubergine courgette leek beetroot olive fennel ",
++	},
++	{
++		"Around the house",
++		"table chair sofa pillow blanket curtain carpet mirror window door ladder bucket broom "
++			.. "kettle toaster fridge freezer oven spoon fork knife plate bowl teapot saucepan wardrobe "
++			.. "drawer shelf lamp clock candle towel soap bathtub shower cushion mattress stairs chimney "
++			.. "vase basket scissors hammer ",
++	},
++	{
++		"Clothing",
++		"shirt trousers jacket sweater jumper scarf glove mitten sock shoe boot sandal slipper "
++			.. "helmet dress skirt shorts pyjamas raincoat cardigan waistcoat hoodie beanie belt button "
++			.. "zipper pocket collar sleeve apron uniform trainers ",
++	},
++	{
++		"Nature",
++		"forest mountain river valley desert island ocean beach volcano glacier canyon meadow "
++			.. "jungle swamp pond lake waterfall pebble boulder flower daisy tulip sunflower acorn blossom "
++			.. "branch leaf bamboo cactus moss fern garden cliff cave hill stream reef ",
++	},
++	{
++		"Weather",
++		"rain snow cloud thunder lightning storm breeze drizzle frost hail sleet blizzard rainbow "
++			.. "sunshine hurricane tornado monsoon drought puddle icicle mist ",
++	},
++	{
++		"Transport",
++		"bicycle scooter tractor lorry train tram subway ferry canoe kayak yacht rocket glider "
++			.. "airplane balloon submarine sledge wagon taxi ambulance caravan motorbike raft rowboat "
++			.. "sailboat trolley ",
++	},
++	{
++		"Music",
++		"guitar piano violin trumpet flute drum cello harp banjo ukulele clarinet trombone triangle "
++			.. "xylophone organ bagpipes recorder whistle melody rhythm chorus ",
++	},
++	{
++		"Sport",
++		"football tennis cricket hockey rugby golf boxing cycling swimming rowing sailing surfing "
++			.. "skiing skating archery karate judo netball baseball badminton climbing running diving "
++			.. "fencing bowling racket goalpost ",
++	},
++	{
++		"Job",
++		"doctor nurse teacher farmer baker butcher chef pilot sailor painter plumber builder "
++			.. "dentist actor singer dancer author artist gardener librarian postman waiter florist tailor "
++			.. "barber mechanic engineer scientist ",
++	},
++	{
++		"School",
++		"pencil crayon ruler eraser notebook backpack library classroom lesson homework desk chalk "
++			.. "marker stapler glue paper folder compass globe atlas alphabet number science history ",
++	},
++}
++
++export type Entry = { word: string, hint: string }
++
++local Words: { Entry } = {}
++for _, group in GROUPS do
++	for word in string.gmatch(group[2], "%a+") do
++		table.insert(Words, { word = word, hint = group[1] })
++	end
++end
++
++return Words
+diff --git a/src/shared/Settings.luau b/src/shared/Settings.luau
+index b116464..af625ca 100644
+--- a/src/shared/Settings.luau
++++ b/src/shared/Settings.luau
+@@ -134,7 +134,7 @@ rounds(6, { 4, 6, 9 }, { "Sudoku" }) -- the grid's size: easy, medium, hard
+ -- rounds MysteryAnimal
+ -- rounds WordBits
+ -- rounds WordCross
+--- rounds WordRescue
++rounds(1, { 1, 3 }, { "WordRescue" })
+ -- rounds Minesweeper
+ -- rounds Knockout
+ -- rounds AirHockey
+diff --git a/tests/sim/Online.spec.luau b/tests/sim/Online.spec.luau
+index 82ff4cc..f88a887 100644
+--- a/tests/sim/Online.spec.luau
++++ b/tests/sim/Online.spec.luau
+@@ -38,7 +38,7 @@ return function(t)
+ 		-- group MysteryAnimal
+ 		-- group WordBits
+ 		-- group WordCross
+-		-- group WordRescue
++		{ "WordRescue" },
+ 		-- group Minesweeper
+ 		-- group Knockout
+ 		-- group AirHockey
+diff --git a/tests/sim/WordRescue.spec.luau b/tests/sim/WordRescue.spec.luau
+new file mode 100644
+index 0000000..5848b69
+--- /dev/null
++++ b/tests/sim/WordRescue.spec.luau
+@@ -0,0 +1,196 @@
++-- Mounts the Word Rescue view on its own and drives it with real Rules.
++
++local CASES = {
++	{ name = "tiny", viewport = Vector2.new(320, 568), area = Vector2.new(288, 340) },
++	{ name = "phone", viewport = Vector2.new(390, 844), area = Vector2.new(358, 430) },
++	{ name = "pc", viewport = Vector2.new(1280, 800), area = Vector2.new(640, 640) },
++}
++
++return function(t)
++	local function stage(case, options)
++		local world = t.World.new()
++		local server = world:startServer()
++		local client = server:join({ UserId = 7, Name = "Tester", viewport = case.viewport })
++		world:advance(1)
++		local globals = client.ctx.globals
++		local shared = globals.game:GetService("ReplicatedStorage").Shared
++		local scripts = client.ctx.playerScripts.Client
++		local Rules = client:require(shared.Games.WordRescue.Rules)
++		local Words = client:require(shared.Games.WordRescue.Words)
++		local View = client:require(scripts.Games.WordRescueView)
++		local Theme = client:require(scripts.Ui.Theme)
++
++		local s = { world = world, client = client, Rules = Rules, sent = {} }
++		s.state = Rules.new(4, 1, options)
++		local queue, busy = {}, false
++		local function pump()
++			if busy then
++				return
++			end
++			busy = true
++			while queue[1] do
++				local item = table.remove(queue, 1)
++				s.view.update(item.state, item.events)
++			end
++			busy = false
++		end
++		function s.push(events)
++			local mine = {}
++			for _, event in events do
++				if event.only == nil or event.only == 1 then
++					table.insert(mine, event)
++				end
++			end
++			table.insert(queue, { state = Rules.view(s.state, 1), events = mine })
++			globals.task.delay(0.1, pump)
++		end
++		function s.act(seat, action)
++			t.ok(Rules.validate(s.state, seat, action, 1), "an illegal move was sent")
++			s.push(Rules.apply(s.state, seat, action, 1))
++		end
++		function s.word(seat)
++			return Words[s.state.order[s.state.seats[seat].at]].word
++		end
++
++		client:run(function()
++			local gui = globals.Instance.new("ScreenGui")
++			gui.Name = "Stage"
++			gui.DisplayOrder = 100
++			local back = globals.Instance.new("TextButton")
++			back.Text = ""
++			back.AutoButtonColor = false
++			back.Size = UDim2.fromScale(1, 1)
++			Theme.bind(back, { BackgroundColor3 = "bg" })
++			back.Parent = gui
++			local area = globals.Instance.new("Frame")
++			area.BackgroundTransparency = 1
++			area.AnchorPoint = Vector2.new(0.5, 0.5)
++			area.Position = UDim2.fromScale(0.5, 0.5)
++			area.Size = UDim2.fromOffset(case.area.X, case.area.Y)
++			area.Parent = back
++			gui.Parent = client.player.PlayerGui
++			s.area = area
++			s.view = View.mount({
++				parent = area,
++				seat = 1,
++				state = Rules.view(s.state, 1),
++				act = function(action)
++					table.insert(s.sent, action)
++					s.act(1, action)
++				end,
++				now = function()
++					return 1
++				end,
++			})
++			s.view.setTurn(true)
++		end)
++		world:advance(0.3)
++
++		function s.find(name)
++			return client:find(function(x)
++				return x.Name == name and x:IsDescendantOf(s.area)
++			end)
++		end
++		function s.theme(name)
++			client:run(function()
++				Theme.set(name)
++			end)
++			world:advance(0.4)
++		end
++		function s.tap(letter)
++			client:tap(s.find("Key" .. string.upper(letter)))
++			world:advance(0.4)
++		end
++		function s.shown()
++			local text = ""
++			for i = 1, 9 do
++				local slot = s.find("Slot" .. i)
++				if slot then
++					local letter = slot:FindFirstChild("Letter").Text
++					text ..= if letter == "" then "_" else string.lower(letter)
++				end
++			end
++			return text
++		end
++		return s
++	end
++
++	local function wrongOnes(word)
++		local out = {}
++		for letter in string.gmatch("qzxjvkwyfbghmp", ".") do
++			if not string.find(word, letter, 1, true) then
++				table.insert(out, letter)
++			end
++		end
++		return out
++	end
++
++	for _, case in CASES do
++		t.test("WordRescue " .. case.name .. ": fits, taps, pops, solves, loses, ends", function()
++			local s = stage(case)
++			local low = s.area.AbsolutePosition
++			local high = low + s.area.AbsoluteSize
++			for letter in string.gmatch("QWERTYUIOPASDFGHJKLZXCVBNM", ".") do
++				local key = s.find("Key" .. letter)
++				local at, size = key.AbsolutePosition, key.AbsoluteSize
++				t.ok(size.X >= 24 and size.Y >= 44, "key too small")
++				t.ok(at.X >= low.X - 0.5 and at.Y + size.Y <= high.Y + 0.5, "key outside")
++			end
++			local first = s.word(1)
++			t.eq(s.shown(), string.rep("_", #first))
++			s.theme("dark")
++			s.client:shot(`wordrescue_{case.name}_start_dark`)
++			s.tap(wrongOnes(first)[1])
++			s.tap(wrongOnes(first)[2])
++			s.tap(string.sub(first, 1, 1))
++			t.eq(string.sub(s.shown(), 1, 1), string.sub(first, 1, 1))
++			local taps = #s.sent
++			s.client:key(Enum.KeyCode[string.upper(string.sub(first, 1, 1))])
++			t.eq(#s.sent, taps, "a used key does nothing")
++			s.client:shot(`wordrescue_{case.name}_mid_dark`)
++			s.theme("light")
++			s.client:shot(`wordrescue_{case.name}_mid_light`)
++			for letter in string.gmatch(first, ".") do
++				if not string.find(s.state.seats[1].hit, letter, 1, true) and s.state.seats[1].at == 1 then
++					s.client:key(Enum.KeyCode[string.upper(letter)])
++					s.world:advance(0.3)
++				end
++			end
++			t.eq(s.state.seats[1].solved, 1)
++			s.client:shot(`wordrescue_{case.name}_solved_light`)
++			s.world:advance(1.5)
++			t.eq(s.shown(), string.rep("_", #s.word(1)))
++			local second = s.word(1)
++			for i = 1, 6 do
++				s.tap(wrongOnes(second)[i])
++			end
++			s.world:advance(1.5)
++			t.eq(s.state.seats[1].at, 3)
++			-- the other player's balloons move
++			local other = s.word(2)
++			s.act(2, { letter = wrongOnes(other)[1], word = 1 })
++			s.world:advance(0.5)
++			s.push(s.Rules.finish(s.state, 120))
++			s.world:advance(0.5)
++			t.ok(s.find("Missed"), "the words are listed")
++			s.client:shot(`wordrescue_{case.name}_end_light`)
++			s.theme("dark")
++			s.client:shot(`wordrescue_{case.name}_end_dark`)
++		end)
++	end
++
++	t.test("WordRescue practice: no opponent, a lost word is shown, rounds remount", function()
++		local s = stage(CASES[1], { solo = true })
++		s.theme("dark")
++		t.ok(not s.find("Them"))
++		local word = s.word(1)
++		for i = 1, 6 do
++			s.tap(wrongOnes(word)[i])
++		end
++		t.eq(s.shown(), word)
++		s.client:shot("wordrescue_solo_lost_dark")
++		s.world:advance(2)
++		t.eq(s.shown(), string.rep("_", #s.word(1)))
++		s.client:shot("wordrescue_solo_dark")
++	end)
++end
+diff --git a/tests/unit/Rounds.spec.luau b/tests/unit/Rounds.spec.luau
+index c201405..f951b9b 100644
+--- a/tests/unit/Rounds.spec.luau
++++ b/tests/unit/Rounds.spec.luau
+@@ -116,7 +116,7 @@ local GAMES = {
+ 	-- choices MysteryAnimal
+ 	-- choices WordBits
+ 	-- choices WordCross
+-	-- choices WordRescue
++	WordRescue = { 1, 3 },
+ 	-- choices Minesweeper
+ 	-- choices Knockout
+ 	-- choices AirHockey
+@@ -144,7 +144,6 @@ local COUNTED = {
+ 	-- counted MysteryAnimal
+ 	-- counted WordBits
+ 	-- counted WordCross
+-	-- counted WordRescue
+ 	-- counted Minesweeper
+ 	-- counted Knockout
+ 	-- counted AirHockey
+diff --git a/tests/unit/WordRescue.spec.luau b/tests/unit/WordRescue.spec.luau
+new file mode 100644
+index 0000000..9940210
+--- /dev/null
++++ b/tests/unit/WordRescue.spec.luau
+@@ -0,0 +1,210 @@
++--!strict
++local t = require("./t")
++local Rng = require("../../src/shared/Rng")
++local Rules = require("../../src/shared/Games/WordRescue/Rules")
++local Cpu = require("../../src/shared/Games/WordRescue/Cpu")
++local Words = require("../../src/shared/Games/WordRescue/Words")
++
++local r: any = Rules
++
++local function current(state: any, seat: number): string
++	return Words[state.order[state.seats[seat].at]].word
++end
++
++local function send(state: any, seat: number, letter: string): { any }
++	local action = { letter = letter, word = state.seats[seat].at }
++	t.ok(r.validate(state, seat, action, 1), "refused " .. letter)
++	return r.apply(state, seat, action, 1)
++end
++
++local function solve(state: any, seat: number): { any }
++	local word, at, events = current(state, seat), state.seats[seat].at, {}
++	for letter in string.gmatch(word, ".") do
++		if state.seats[seat].at == at and not string.find(state.seats[seat].hit, letter, 1, true) then
++			events = send(state, seat, letter)
++		end
++	end
++	return events
++end
++
++local function fail(state: any, seat: number)
++	local word, at = current(state, seat), state.seats[seat].at
++	for letter in string.gmatch("qzxjvkwyfbghmp", ".") do
++		if state.seats[seat].at == at and not string.find(word, letter, 1, true) then
++			send(state, seat, letter)
++		end
++	end
++end
++
++t.test("words: enough, clean, no repeats, a hint each", function()
++	local seen: { [string]: boolean } = {}
++	for _, entry in Words do
++		t.ok(string.find(entry.word, "^%l+$") and #entry.word >= 4 and #entry.word <= 9, entry.word)
++		t.ok(not seen[entry.word], "twice: " .. entry.word)
++		t.ok(#entry.hint > 0)
++		seen[entry.word] = true
++	end
++	t.ok(#Words >= 300, "only " .. #Words)
++end)
++
++t.test("same words for both, others for another seed", function()
++	local a, b = r.new(5, 1), r.new(6, 1)
++	t.eq(current(a, 1), current(a, 2))
++	t.ok(a.order[1] ~= b.order[1] or a.order[2] ~= b.order[2])
++end)
++
++t.test("hostile moves, repeats, stale words and solo seats", function()
++	local state = r.new(1, 1)
++	t.rejectsHostile(r, state, 1)
++	for _, action in
++		{
++			{ letter = "ab", word = 1 },
++			{ letter = "1", word = 1 },
++			{ letter = "a", word = 2 },
++			{ letter = "a", word = 0 / 0 },
++			{ letter = "a" },
++			{ letter = 1, word = 1 },
++		} :: { any }
++	do
++		t.ok(not r.validate(state, 1, action, 1))
++	end
++	send(state, 1, "e")
++	t.ok(not r.validate(state, 1, { letter = "E", word = 1 }, 1), "the same letter twice")
++	t.ok(not r.validate(r.new(1, 1, { solo = true }), 2, { letter = "a", word = 1 }, 1))
++end)
++
++t.test("nothing hidden leaves the rules before the end", function()
++	local state = r.new(3, 1)
++	local word = current(state, 1)
++	local view = r.view(state, 1)
++	t.eq(view.pattern, string.rep("_", #word))
++	t.ok(view.missed == nil)
++	fail(state, 1)
++	t.eq(state.seats[1].at, 2)
++	t.eq(state.seats[1].slips, 6)
++	t.ok(r.view(state, 1).missed == nil and r.view(state, 2).missed == nil)
++	local other = r.new(3, 1)
++	for _, event in send(other, 1, string.sub(current(other, 1), 1, 1)) do
++		t.ok(event.kind ~= "progress" or (event.letter == nil and event.pattern == nil))
++	end
++	r.finish(state, 120)
++	t.eq(r.view(state, 1).missed[1], word)
++	t.serialisable(r.view(state, 1))
++end)
++
++t.test("solving moves on; most words, then fewest wrong, wins", function()
++	local state = r.new(8, 1)
++	local events = solve(state, 1)
++	t.eq(state.seats[1].solved, 1)
++	t.eq(state.seats[1].at, 2)
++	t.eq(r.view(state, 2).score, { 1, 0 })
++	t.serialisable(events)
++	r.finish(state, 120)
++	t.eq(r.result(state).winner, 1)
++	t.eq(r.result(state).reason, "most words")
++	t.eq(r.best(state, 1), 1)
++
++	local tie = r.new(8, 1)
++	fail(tie, 1)
++	r.finish(tie, 120)
++	t.eq(r.result(tie).winner, 2)
++	t.eq(r.result(tie).reason, "fewest wrong")
++
++	local even = r.new(8, 1)
++	r.finish(even, 120)
++	t.eq(r.result(even).winner, 0)
++end)
++
++-- A person: common letters first, about two seconds a tap, a second after each
++-- word, and knows the word once enough of it shows.
++local function person(state: any, seat: number, rng: any, mind: any): (number, any?)
++	local mine = state.seats[seat]
++	local word = current(state, seat)
++	local tried = mine.hit .. mine.wrong
++	local found = 0
++	for letter in string.gmatch(word, ".") do
++		if string.find(mine.hit, letter, 1, true) then
++			found += 1
++		end
++	end
++	if mind.at ~= mine.at then
++		mind.at, mind.knows = mine.at, rng:range(0.3, 0.8)
++	end
++	local letter: string? = nil
++	if found / #word >= mind.knows then
++		for ch in string.gmatch(word, ".") do
++			if not string.find(tried, ch, 1, true) then
++				letter = ch
++				break
++			end
++		end
++	end
++	if not letter then
++		local next = {}
++		for ch in string.gmatch("eaoirtnslcudpmhgbfywkvxzjq", ".") do
++			if #next < 3 and not string.find(tried, ch, 1, true) then
++				table.insert(next, ch)
++			end
++		end
++		letter = rng:pick(next)
++	end
++	local wait = 1.8 * rng:range(0.6, 1.5) + (if tried == "" then 2 else 0)
++	return wait, { letter = letter, word = mine.at }
++end
++
++local function rate(level: string, matches: number): (number, number, number)
++	local wins, mineSum, theirSum = 0, 0, 0
++	for seed = 1, matches do
++		local rng = Rng.new(seed * 31)
++		local state = r.new(seed, 1)
++		local wake, planned, mind = { 0, 0 }, {} :: { any }, {}
++		local now = 0
++		while now < 120 do
++			for seat = 1, 2 do
++				if now >= wake[seat] then
++					if planned[seat] and r.validate(state, seat, planned[seat], now) then
++						r.apply(state, seat, planned[seat], now)
++					end
++					local wait, action
++					if seat == 1 then
++						wait, action = Cpu.next(state, 1, level :: any, rng, now)
++					else
++						wait, action = person(state, 2, rng, mind)
++					end
++					planned[seat], wake[seat] = action, now + wait
++				end
++			end
++			now += 0.1
++		end
++		r.finish(state, now)
++		local result = r.result(state)
++		wins += if result.winner == 1 then 1 elseif result.winner == 0 then 0.5 else 0
++		mineSum += state.seats[1].solved
++		theirSum += state.seats[2].solved
++	end
++	return wins / matches, mineSum / matches, theirSum / matches
++end
++
++local MATCHES = 40
++t.test("CPU strength against a simulated person", function()
++	local last = 0
++	for i, level in { "easy", "medium", "hard" } do
++		local share, mine, theirs = rate(level, MATCHES)
++		print(`{level}: wins {math.floor(share * 100 + 0.5)}%, words {mine} against {theirs}`)
++		local want = ({ 0.25, 0.5, 0.75 })[i]
++		t.ok(math.abs(share - want) < 0.18, level .. " " .. share)
++		t.ok(share > last)
++		last = share
++	end
++end)
++
++t.test("CPU plays whole matches legally", function()
++	for seed = 1, 3 do
++		local result = t.playout(r, Cpu, { "hard", "easy" }, seed, nil, { rounds = 3 })
++		t.ok(result.winner >= 0)
++	end
++	local solo = t.playout(r, Cpu, { "medium", "medium" }, 2, nil, { solo = true })
++	t.eq(solo.winner, 1)
++end)
++
++t.done()
+diff --git a/tests/unit/_cal.luau b/tests/unit/_cal.luau
+new file mode 100644
+index 0000000..c479276
+--- /dev/null
++++ b/tests/unit/_cal.luau
+@@ -0,0 +1,210 @@
++--!strict
++local t = require("./t")
++local Rng = require("../../src/shared/Rng")
++local Rules = require("../../src/shared/Games/WordRescue/Rules")
++local Cpu = require("../../src/shared/Games/WordRescue/Cpu")
++local Words = require("../../src/shared/Games/WordRescue/Words")
++
++local r: any = Rules
++
++local function current(state: any, seat: number): string
++	return Words[state.order[state.seats[seat].at]].word
++end
++
++local function send(state: any, seat: number, letter: string): { any }
++	local action = { letter = letter, word = state.seats[seat].at }
++	t.ok(r.validate(state, seat, action, 1), "refused " .. letter)
++	return r.apply(state, seat, action, 1)
++end
++
++local function solve(state: any, seat: number): { any }
++	local word, at, events = current(state, seat), state.seats[seat].at, {}
++	for letter in string.gmatch(word, ".") do
++		if state.seats[seat].at == at and not string.find(state.seats[seat].hit, letter, 1, true) then
++			events = send(state, seat, letter)
++		end
++	end
++	return events
++end
++
++local function fail(state: any, seat: number)
++	local word, at = current(state, seat), state.seats[seat].at
++	for letter in string.gmatch("qzxjvkwyfbghmp", ".") do
++		if state.seats[seat].at == at and not string.find(word, letter, 1, true) then
++			send(state, seat, letter)
++		end
++	end
++end
++
++t.test("words: enough, clean, no repeats, a hint each", function()
++	local seen: { [string]: boolean } = {}
++	for _, entry in Words do
++		t.ok(string.find(entry.word, "^%l+$") and #entry.word >= 4 and #entry.word <= 9, entry.word)
++		t.ok(not seen[entry.word], "twice: " .. entry.word)
++		t.ok(#entry.hint > 0)
++		seen[entry.word] = true
++	end
++	t.ok(#Words >= 300, "only " .. #Words)
++end)
++
++t.test("same words for both, others for another seed", function()
++	local a, b = r.new(5, 1), r.new(6, 1)
++	t.eq(current(a, 1), current(a, 2))
++	t.ok(a.order[1] ~= b.order[1] or a.order[2] ~= b.order[2])
++end)
++
++t.test("hostile moves, repeats, stale words and solo seats", function()
++	local state = r.new(1, 1)
++	t.rejectsHostile(r, state, 1)
++	for _, action in
++		{
++			{ letter = "ab", word = 1 },
++			{ letter = "1", word = 1 },
++			{ letter = "a", word = 2 },
++			{ letter = "a", word = 0 / 0 },
++			{ letter = "a" },
++			{ letter = 1, word = 1 },
++		} :: { any }
++	do
++		t.ok(not r.validate(state, 1, action, 1))
++	end
++	send(state, 1, "e")
++	t.ok(not r.validate(state, 1, { letter = "E", word = 1 }, 1), "the same letter twice")
++	t.ok(not r.validate(r.new(1, 1, { solo = true }), 2, { letter = "a", word = 1 }, 1))
++end)
++
++t.test("nothing hidden leaves the rules before the end", function()
++	local state = r.new(3, 1)
++	local word = current(state, 1)
++	local view = r.view(state, 1)
++	t.eq(view.pattern, string.rep("_", #word))
++	t.ok(view.missed == nil)
++	fail(state, 1)
++	t.eq(state.seats[1].at, 2)
++	t.eq(state.seats[1].slips, 6)
++	t.ok(r.view(state, 1).missed == nil and r.view(state, 2).missed == nil)
++	local other = r.new(3, 1)
++	for _, event in send(other, 1, string.sub(current(other, 1), 1, 1)) do
++		t.ok(event.kind ~= "progress" or (event.letter == nil and event.pattern == nil))
++	end
++	r.finish(state, 120)
++	t.eq(r.view(state, 1).missed[1], word)
++	t.serialisable(r.view(state, 1))
++end)
++
++t.test("solving moves on; most words, then fewest wrong, wins", function()
++	local state = r.new(8, 1)
++	local events = solve(state, 1)
++	t.eq(state.seats[1].solved, 1)
++	t.eq(state.seats[1].at, 2)
++	t.eq(r.view(state, 2).score, { 1, 0 })
++	t.serialisable(events)
++	r.finish(state, 120)
++	t.eq(r.result(state).winner, 1)
++	t.eq(r.result(state).reason, "most words")
++	t.eq(r.best(state, 1), 1)
++
++	local tie = r.new(8, 1)
++	fail(tie, 1)
++	r.finish(tie, 120)
++	t.eq(r.result(tie).winner, 2)
++	t.eq(r.result(tie).reason, "fewest wrong")
++
++	local even = r.new(8, 1)
++	r.finish(even, 120)
++	t.eq(r.result(even).winner, 0)
++end)
++
++-- A person: common letters first, about two seconds a tap, a second after each
++-- word, and knows the word once enough of it shows.
++local function person(state: any, seat: number, rng: any, mind: any): (number, any?)
++	local mine = state.seats[seat]
++	local word = current(state, seat)
++	local tried = mine.hit .. mine.wrong
++	local found = 0
++	for letter in string.gmatch(word, ".") do
++		if string.find(mine.hit, letter, 1, true) then
++			found += 1
++		end
++	end
++	if mind.at ~= mine.at then
++		mind.at, mind.knows = mine.at, rng:range(0.3, 0.8)
++	end
++	local letter: string? = nil
++	if found / #word >= mind.knows then
++		for ch in string.gmatch(word, ".") do
++			if not string.find(tried, ch, 1, true) then
++				letter = ch
++				break
++			end
++		end
++	end
++	if not letter then
++		local next = {}
++		for ch in string.gmatch("eaoirtnslcudpmhgbfywkvxzjq", ".") do
++			if #next < 3 and not string.find(tried, ch, 1, true) then
++				table.insert(next, ch)
++			end
++		end
++		letter = rng:pick(next)
++	end
++	local wait = 1.8 * rng:range(0.6, 1.5) + (if tried == "" then 2 else 0)
++	return wait, { letter = letter, word = mine.at }
++end
++
++local function rate(level: string, matches: number): (number, number, number)
++	local wins, mineSum, theirSum = 0, 0, 0
++	for seed = 1, matches do
++		local rng = Rng.new(seed * 31)
++		local state = r.new(seed, 1)
++		local wake, planned, mind = { 0, 0 }, {} :: { any }, {}
++		local now = 0
++		while now < 120 do
++			for seat = 1, 2 do
++				if now >= wake[seat] then
++					if planned[seat] and r.validate(state, seat, planned[seat], now) then
++						r.apply(state, seat, planned[seat], now)
++					end
++					local wait, action
++					if seat == 1 then
++						wait, action = Cpu.next(state, 1, level :: any, rng, now)
++					else
++						wait, action = person(state, 2, rng, mind)
++					end
++					planned[seat], wake[seat] = action, now + wait
++				end
++			end
++			now += 0.1
++		end
++		r.finish(state, now)
++		local result = r.result(state)
++		wins += if result.winner == 1 then 1 elseif result.winner == 0 then 0.5 else 0
++		mineSum += state.seats[1].solved
++		theirSum += state.seats[2].solved
++	end
++	return wins / matches, mineSum / matches, theirSum / matches
++end
++
++local MATCHES = 200
++t.test("CPU strength against a simulated person", function()
++	local last = 0
++	for i, level in { "easy", "medium", "hard" } do
++		local share, mine, theirs = rate(level, MATCHES)
++		print(`{level}: wins {math.floor(share * 100 + 0.5)}%, words {mine} against {theirs}`)
++		local want = ({ 0.25, 0.5, 0.75 })[i]
++		t.ok(math.abs(share - want) < 0.18, level .. " " .. share)
++		t.ok(share > last)
++		last = share
++	end
++end)
++
++t.test("CPU plays whole matches legally", function()
++	for seed = 1, 3 do
++		local result = t.playout(r, Cpu, { "hard", "easy" }, seed, nil, { rounds = 3 })
++		t.ok(result.winner >= 0)
++	end
++	local solo = t.playout(r, Cpu, { "medium", "medium" }, 2, nil, { solo = true })
++	t.eq(solo.winner, 1)
++end)
++
++t.done()
