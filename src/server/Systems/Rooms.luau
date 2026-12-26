@@ -297,6 +297,11 @@ local function held(room: Room, except: number): number
 	return count
 end
 
+-- No place for this person: two inside, or on their way.
+function Rooms.full(room: Room, userId: number): boolean
+	return byUser[userId] ~= room and #room.members + held(room, userId) >= 2
+end
+
 -- Keeps a place for someone travelling here. false if there is none.
 function Rooms.hold(room: Room, userId: number, name: string): boolean
 	if byUser[userId] == room then

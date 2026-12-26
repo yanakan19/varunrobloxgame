@@ -106,18 +106,25 @@ local function compare(content: Frame, best: Types.Best?, order: number, sheet: 
 	end
 end
 
--- "Level 12" and "+40 XP · 320 of 400" over a bar that fills once.
+-- "Level 12" and "+40 XP" over a bar that slides from the old amount to the new,
+-- with the total counting up under it. Done in under 1.5 seconds.
 local function experience(content: Frame, xp: Types.XpGain, order: number): (boolean) -> ()
 	local frame =
-		Kit.group({ Name = "Xp", Size = UDim2.new(1, 0, 0, 40), LayoutOrder = order, Parent = content })
-	local level = Kit.text("", 14, { Size = UDim2.new(0.4, 0, 0, 20), Parent = frame })
-	local amount = Kit.text("", 14, {
+		Kit.group({ Name = "Xp", Size = UDim2.new(1, 0, 0, 60), LayoutOrder = order, Parent = content })
+	local level = Kit.text("", 16, {
+		Name = "Level",
+		Size = UDim2.new(0.5, 0, 0, 20),
+		FontFace = Theme.Title,
+		Parent = frame,
+	})
+	local gained = Kit.text(if xp.gained > 0 then `+{xp.gained} XP` else "No XP for this one", 16, {
 		Name = "Gained",
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.fromScale(1, 0),
-		Size = UDim2.new(0.6, 0, 0, 20),
-		TextXAlignment = Enum.TextXAlignment.Right,
-		Theme = { TextColor3 = "quiet" },
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, 0, 0, 10),
+		Size = UDim2.fromOffset(0, 20),
+		AutomaticSize = Enum.AutomaticSize.X,
+		FontFace = Theme.Title,
+		Theme = { TextColor3 = if xp.gained > 0 then "good" else "quiet" },
 		Parent = frame,
 	})
 	local progress = Kit.progress("brand", {
@@ -125,35 +132,64 @@ local function experience(content: Frame, xp: Types.XpGain, order: number): (boo
 		Size = UDim2.new(1, 0, 0, 16),
 		Parent = frame,
 	})
+	local amount = Kit.text("", 12, {
+		Name = "Into",
+		Position = UDim2.fromOffset(0, 44),
+		Size = UDim2.new(0.5, 0, 0, 16),
+		Theme = { TextColor3 = "quiet" },
+		Parent = frame,
+	})
+	local total = Kit.text("", 12, {
+		Name = "TotalXp",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 44),
+		Size = UDim2.new(0.5, 0, 0, 16),
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Theme = { TextColor3 = "quiet" },
+		Parent = frame,
+	})
 	local from = math.max(0, xp.xp - xp.gained)
 	local startLevel, startInto, startNeed = Xp.progress(from)
 	local endLevel, into, need = Xp.progress(xp.xp)
-	amount.Text = if xp.gained > 0 then `+{xp.gained} XP · {into} of {need}` else "No XP for this one"
+	local function written(value: number): string
+		return `Total {Common.number(value)} XP`
+	end
 
 	return function(animate: boolean)
-		if not animate then
+		amount.Text = `{into} of {need}`
+		if not animate or xp.gained <= 0 or Motion.reduced() then
 			level.Text = `Level {endLevel}`
 			progress.set(into / need)
+			total.Text = written(xp.xp)
 			return
 		end
 		level.Text = `Level {startLevel}`
+		amount.Text = `{startInto} of {startNeed}`
 		progress.set(startInto / startNeed)
-		task.delay(0.35, function()
+		total.Text = written(from)
+		gained.Visible = false
+		-- After the sheet has slid up.
+		task.delay(0.25, function()
 			if not frame.Parent then
 				return
 			end
+			gained.Visible = true
+			Motion.pop(gained, 0.2, 0.3)
+			Motion.count(total, from, xp.xp, 1, written)
 			if endLevel > startLevel then
-				progress.set(1, 0.4)
+				progress.set(1, 0.45)
 				task.wait(0.45)
 				if not frame.Parent then
 					return
 				end
 				level.Text = `Level {endLevel} reached`
-				Motion.pulse(level, 1, 1.18)
 				Sound.play("win")
 				progress.set(0)
+				progress.set(into / need, 0.5)
+			else
+				progress.set(into / need, 0.9)
 			end
-			progress.set(into / need, 0.7)
+			amount.Text = `{into} of {need}`
 		end)
 	end
 end
@@ -236,6 +272,7 @@ function Result.show(context: Context): ((Types.Room?) -> ())?
 		context.xpShown = true
 
 		local note: TextLabel? = nil
+		local gone: Frame? = nil
 		if session.online then
 			local versus = ending.versus
 			if versus then
@@ -247,6 +284,24 @@ function Result.show(context: Context): ((Types.Room?) -> ())?
 				})
 			end
 			note = Common.centered("", 16, "quiet", { Name = "Note", LayoutOrder = 8, Parent = content })
+			-- Boxed in red, so nobody waits for a rematch that cannot come.
+			local box = Kit.new("Frame", {
+				Name = "Left",
+				-- The outline is drawn outside it.
+				Size = UDim2.new(1, -6, 0, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				Corner = 16,
+				Visible = false,
+				LayoutOrder = 8,
+				Theme = { BackgroundColor3 = "card" },
+				Parent = content,
+			}, {
+				Kit.new("UIStroke", { Thickness = 3, Theme = { Color = "opp" } }),
+				Kit.pad(12, 8),
+				Kit.stack("y", 0),
+			})
+			Common.centered(themName .. " has left", 20, "opp", { FontFace = Theme.Title, Parent = box })
+			gone = box
 		end
 
 		local function again()
@@ -264,7 +319,7 @@ function Result.show(context: Context): ((Types.Room?) -> ())?
 			LayoutOrder = 9,
 			Parent = content,
 		})
-		Common.button("Change Opponent", "soft", function()
+		local opponentButton = Common.button("Change Opponent", "soft", function()
 			app.changeOpponent(session.gameId)
 		end, { Name = "ChangeOpponent", LayoutOrder = 10, Parent = content })
 		Common.button("Main Menu", "soft", app.mainMenu, {
@@ -291,9 +346,7 @@ function Result.show(context: Context): ((Types.Room?) -> ())?
 				local asked = room ~= nil and table.find(room.rematch, them.userId) ~= nil
 				local mine = room ~= nil and table.find(room.rematch, myId) ~= nil
 				local text, label = "", "Play Again"
-				if not here then
-					text = themName .. " has left"
-				elseif asked then
+				if here and asked then
 					local other = room and room.gameId ~= session.gameId
 					text = if other
 						then `{themName} wants to play {Games.name((room :: Types.Room).gameId)}`
@@ -309,8 +362,20 @@ function Result.show(context: Context): ((Types.Room?) -> ())?
 				againButton.Text = label
 				againButton.Interactable = here and not mine
 				againButton.BackgroundTransparency = if here and not mine then 0 else 0.5
-				change.Interactable = here
-				change.TextTransparency = if here then 0 else 0.5
+				-- With nobody to play again, another opponent is the main thing to do.
+				local box = gone :: Frame
+				box.Visible = not here
+				againButton.Visible = here
+				change.Visible = here
+				Theme.bind(opponentButton, {
+					BackgroundColor3 = if here then "card" else "accent",
+					TextColor3 = if here then "text" else "onAccent",
+				})
+				sheet.primary = if here
+					then again
+					else function()
+						app.changeOpponent(session.gameId)
+					end
 			end
 			refresh(context.room())
 		end

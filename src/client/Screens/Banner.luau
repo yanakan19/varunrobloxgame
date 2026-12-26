@@ -1,5 +1,5 @@
 --!strict
--- "Alex invited you": accept, decline, or it leaves after 30 seconds.
+-- "Alex invited you": accept, decline, or it leaves when the invite runs out.
 local Common = require(script.Parent.Common)
 local Games = require(script.Parent.Parent.Core.Games)
 local Kit = require(script.Parent.Parent.Ui.Kit)
@@ -9,11 +9,17 @@ local Types = require(game:GetService("ReplicatedStorage").Shared.Types)
 
 local Banner = {}
 
-Banner.LIFE = 30
+Banner.LIFE = 120 -- how long an invite lives
+Banner.HEIGHT = 140 -- kept clear at the top while it shows
 
 export type Banner = { id: string, close: () -> () }
 
-function Banner.show(layer: Instance, invite: Types.Invite, onReply: (accept: boolean) -> ()): Banner
+function Banner.show(
+	layer: Instance,
+	invite: Types.Invite,
+	life: number,
+	onReply: (accept: boolean) -> ()
+): Banner
 	local panel = Kit.new("Frame", {
 		Name = "InviteBanner",
 		AnchorPoint = Vector2.new(0.5, 0),
@@ -78,7 +84,7 @@ function Banner.show(layer: Instance, invite: Types.Invite, onReply: (accept: bo
 
 	Motion.to(panel, 0.3, { Position = UDim2.new(0.5, 0, 0, 8) })
 	Sound.play("turn")
-	task.delay(Banner.LIFE, close)
+	task.delay(life, close)
 	return { id = invite.id, close = close }
 end
 

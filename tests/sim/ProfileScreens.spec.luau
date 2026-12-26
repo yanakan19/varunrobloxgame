@@ -60,9 +60,6 @@ return function(t)
 			t.ok(c:findText("People 12 - 7 · CPU 5 - 2"), c:tree())
 			t.ok(c:find({ Name = "PracticeHead" }), c:tree())
 			c:shot("profile-" .. case[1])
-			if case[1] == "phone" then
-				tap(world, c, "Recent")
-			end
 			t.ok(c:findText("Won against Sam"), c:tree())
 
 			tap(world, c, "Levels", 1)
@@ -125,6 +122,61 @@ return function(t)
 			end)
 		end
 	end
+
+	t.test("three most played, then all; head to head only once you have played", function()
+		local world, server, c, out = boot(Vector2.new(320, 568))
+		local other = server:join({ UserId = 7, Name = "Sam", viewport = PHONE })
+		world:advance(3)
+		server:run(function()
+			local data = out.data
+			data.games.Darts = { w = 1, l = 0, d = 0, streak = 0, bestStreak = 1 }
+			data.games.Pool = { w = 40, l = 1, d = 0, streak = 0, bestStreak = 1 }
+			data.games.Filler = { w = 2, l = 0, d = 0, streak = 0, bestStreak = 1 }
+			local day = math.floor(os.time() / 86400)
+			for i, id in { "Game2048", "StackUp", "Sudoku", "Backwords" } do
+				data.marks[id .. "/practice"] = { all = 10, today = 10, day = day, n = i }
+			end
+		end)
+		tap(world, c, "Play", 1)
+		tap(world, c, "Profile", 2)
+		local function rows(name)
+			local list = {}
+			for _, child in c:find({ Name = name }):GetChildren() do
+				if child:IsA("Frame") and child.Visible then
+					local label = child:FindFirstChildOfClass("TextLabel")
+					table.insert(list, label.Text)
+				end
+			end
+			table.sort(list)
+			return list
+		end
+		t.eq(rows("ByGame"), { "8 Ball Pool", "Chess", "Mini Golf" })
+		t.eq(#rows("Practice"), 3)
+		t.eq(c:find({ Name = "ByGameMore" }).Text, "Show all (5)")
+		t.ok(not c:find({ Name = "HeadToHead" }), "not on your own")
+		tap(world, c, "ByGameMore")
+		t.eq(#rows("ByGame"), 5)
+		tap(world, c, "ByGameMore")
+		t.eq(#rows("ByGame"), 3)
+		c:reveal(c:find({ Name = "ByGameMore" }))
+		c:shot("profile-folded-320")
+
+		-- Someone else: the stats, then head to head, then their matches.
+		tap(world, other, "Profile", 1)
+		c:run(function()
+			local client = game:GetService("Players").LocalPlayer.PlayerScripts.Client
+			local Profile = require(client.Screens.Profile)
+			Profile.open({ versus = {}, showProfile = function() end }, 7, "Sam")
+		end)
+		world:advance(2)
+		t.ok(c:findText("No history yet"), c:tree())
+		local function y(name)
+			return c:find({ Name = name }).AbsolutePosition.Y
+		end
+		t.ok(y("AllMatches") < y("HeadToHead"), "stats first")
+		t.ok(not c:findText("Practice"), "never theirs")
+		c:shot("profile-other-320")
+	end)
 
 	t.test("levels fades with less movement", function()
 		local world = t.World.new()

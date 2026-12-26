@@ -317,8 +317,8 @@ function Sheets.choose(title: string, line: string, choices: { Choice })
 end
 
 -- "Are you sure?": `no` keeps things as they are, `yes` goes ahead.
-function Sheets.confirm(title: string, line: string, yes: string, no: string, onYes: () -> ())
-	Router.sheet("Confirm", function(content, sheet)
+function Sheets.confirm(title: string, line: string, yes: string, no: string, onYes: () -> ()): Router.Screen
+	return Router.sheet("Confirm", function(content, sheet)
 		local head = Kit.group({
 			Size = UDim2.new(1, 0, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,

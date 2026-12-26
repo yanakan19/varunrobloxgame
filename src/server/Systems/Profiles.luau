@@ -16,7 +16,7 @@ local Types = require(ReplicatedStorage.Shared.Types)
 local Xp = require(ReplicatedStorage.Shared.Xp)
 
 -- A best: ever, and the best of UTC day `day`. `run` is a CPU win streak.
-export type Mark = { all: number?, today: number?, day: number?, run: number? }
+export type Mark = { all: number?, today: number?, day: number?, run: number?, n: number? }
 
 export type Data = {
 	version: number,

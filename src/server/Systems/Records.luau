@@ -271,6 +271,11 @@ local function scored(data: Profiles.Data, gameId: string, key: string, value: n
 	if value then
 		keep(mark(data, key), value, way)
 	end
+	-- How often it was practised, for the profile's most played.
+	if key ~= gameId then
+		local practised = mark(data, key)
+		practised.n = (practised.n or 0) + 1
+	end
 	return {
 		kind = "score",
 		value = value,

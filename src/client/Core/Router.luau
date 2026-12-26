@@ -25,6 +25,8 @@ local sheet: Screen? = nil
 local shell: GuiObject
 local screenLayer: Frame
 local sheetLayer: Frame
+local kept = 0 -- pixels at the top that sheets stay out of
+local replace: (() -> ())? = nil -- the open sheet's
 
 function Router.start(root: Frame, tabs: GuiObject)
 	shell = tabs
@@ -47,6 +49,16 @@ local function settle()
 		local screen = screens[i]
 		screen.frame.Visible = not covered
 		covered = covered or arrived[screen] == true
+	end
+end
+
+-- Something stands at the top (an invite): sheets make room under it.
+function Router.keepClear(pixels: number)
+	if kept ~= pixels then
+		kept = pixels
+		if replace then
+			replace()
+		end
 	end
 end
 
@@ -198,11 +210,11 @@ function Router.sheet(
 		local height = list.AbsoluteContentSize.Y + 44
 		if Layout.wide() or centred then
 			local width = if centred then math.min(480, area.X - 32) else 460
-			height = math.min(height, area.Y - 40)
-			return UDim2.fromOffset((area.X - width) // 2, (area.Y - height) // 2),
+			height = math.min(height, area.Y - 40 - kept)
+			return UDim2.fromOffset((area.X - width) // 2, math.max(kept, (area.Y - height) // 2)),
 				UDim2.fromOffset(width, height)
 		end
-		height = math.min(height, area.Y - 32)
+		height = math.min(height, area.Y - math.max(32, kept))
 		-- 24 px hang below the screen so only the top corners look rounded.
 		return UDim2.fromOffset(0, area.Y - height), UDim2.fromOffset(area.X, height + 24)
 	end
@@ -225,6 +237,7 @@ function Router.sheet(
 		this.alive = false
 		if sheet == this then
 			sheet = nil
+			replace = nil
 		end
 		this.maid:clean()
 		scrim.Interactable = false
@@ -247,6 +260,11 @@ function Router.sheet(
 
 	sheet = this
 	build(content, this)
+	replace = function()
+		if entered then
+			place(0.18)
+		end
+	end
 
 	this.maid:add(list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
 		if entered then

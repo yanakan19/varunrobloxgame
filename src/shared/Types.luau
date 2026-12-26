@@ -125,7 +125,7 @@ export type Profile = {
 	history: { HistoryEntry }, -- newest first, at most 50
 	-- Bests, by game id (against people), id/practice, or id/level (CPU win streaks).
 	-- Someone else's profile only has the first kind. `day` is the UTC day of `today`.
-	marks: { [string]: { all: number?, today: number?, day: number?, run: number? } },
+	marks: { [string]: { all: number?, today: number?, day: number?, run: number?, n: number? } },
 	versus: HeadToHead?, -- present when looking at someone else
 	stats: Stats,
 	flairs: { string }, -- chosen, in order

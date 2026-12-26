@@ -51,8 +51,13 @@ local searchSince = 0
 local metAt = 0
 local busy = false
 
-local invites: { { invite: Types.Invite, at: number } } = {}
-local banner: Banner.Banner? = nil
+-- Invites not answered yet, oldest first, and the one on screen.
+type Pending = { invite: Types.Invite, at: number, later: boolean, seen: boolean }
+type Shown = { entry: Pending, strip: boolean, close: () -> () }
+local invites: { Pending } = {}
+local shown: Shown? = nil
+local answering = false
+local asking: { id: string, sheet: Router.Screen }? = nil
 
 function app.toast(text: string)
 	Toast.show(app.overlay, text)
@@ -79,11 +84,14 @@ local function inLobby(): boolean
 end
 
 -- Invites -------------------------------------------------------------------
+-- In a game it is a strip over the opponent's bar; anywhere else, the banner.
 
 local showInvite: () -> ()
 
-local function matchOpen(): boolean
-	return match ~= nil and match.screen.alive
+-- A game on screen that is not over yet.
+local function playing(): Match.Controller?
+	local current = match
+	return if current and current.screen.alive and not current.over() then current else nil
 end
 
 local function joined(data: any)
@@ -94,62 +102,182 @@ local function joined(data: any)
 	end
 end
 
-function showInvite()
-	if banner or matchOpen() then
+local function hideInvite()
+	local open = shown
+	shown = nil
+	if open then
+		open.close()
+		Router.keepClear(0)
+	end
+end
+
+local function dropInvite(entry: Pending)
+	local index = table.find(invites, entry)
+	if index then
+		table.remove(invites, index)
+	end
+	if shown and shown.entry == entry then
+		hideInvite()
+	end
+end
+
+-- `leave`: they have been told what it costs.
+local function answer(entry: Pending, accept: boolean, leave: boolean)
+	if not table.find(invites, entry) then
 		return
 	end
-	while invites[1] and os.clock() - invites[1].at >= Banner.LIFE do
-		table.remove(invites, 1)
-	end
-	local entry = table.remove(invites, 1)
-	if not entry then
+	answering = true
+	dropInvite(entry)
+	local old = match
+	task.spawn(function()
+		local reply = Net.call("InviteReply", { id = entry.invite.id, accept = accept, leave = leave })
+		answering = false
+		if not reply.ok then
+			app.toast(reply.err or "That did not work. Try again.")
+			-- A match began meanwhile: the invite is still there.
+			if reply.err == "Finish your match first" then
+				table.insert(invites, 1, entry)
+			end
+		elseif accept then
+			-- Only now that it worked do we leave what we were in.
+			if old and match == old then
+				app.closeMatch()
+			end
+			joined(reply.data)
+		end
+		showInvite()
+	end)
+end
+
+-- Says first what joining gives up, if anything.
+local function acceptInvite(entry: Pending)
+	local current: Types.Room? = Store.get("room")
+	local party = current ~= nil and current.lobby ~= nil
+	local game = playing()
+	local title, line, yes
+	if game and game.session.online then
+		local them = game.session.players[3 - game.session.seat]
+		title = "Leave the match?"
+		line = `It counts as a loss, and {them.name} wins.`
+		if party then
+			line ..= " You leave your lobby too."
+		end
+		yes = "Leave and Join"
+	elseif game then
+		title = "End this game?"
+		line = if party then "This game ends, and you leave your lobby." else "This game ends."
+		yes = "End and Join"
+	elseif party then
+		title, line, yes = "Leave the lobby?", "You leave it for their invite.", "Leave Lobby"
+	else
+		answer(entry, true, false)
 		return
 	end
-	local shown: Banner.Banner
-	shown = Banner.show(app.overlay, entry.invite, function(accept: boolean)
-		banner = nil
-		local function answer()
-			task.spawn(function()
-				local reply = call("InviteReply", { id = entry.invite.id, accept = accept })
-				if reply.ok and accept then
-					joined(reply.data)
-				end
+	local confirmed = false
+	local sheet = Sheets.confirm(title, line, yes, "Stay", function()
+		confirmed = true
+		answer(entry, true, true)
+	end)
+	asking = { id = entry.invite.id, sheet = sheet }
+	sheet.maid:add(function()
+		-- Still unanswered: put it back where it was.
+		task.defer(function()
+			if not confirmed then
 				showInvite()
-			end)
-		end
-		if accept and inLobby() then
-			-- The server takes them out only once they really go.
-			Sheets.confirm(
-				"Leave the lobby?",
-				"You leave it for their invite.",
-				"Leave Lobby",
-				"Stay",
-				function()
-					local now: Types.Room? = Store.get("room")
-					if now and now.lobby and now.lobby.stage == "game" then
-						app.leaveLobby(answer)
-					else
-						app.closeMatch() -- a warm-up
-						answer()
-					end
-				end
-			)
-		else
-			answer()
-		end
+			end
+		end)
 	end)
-	banner = shown
-	task.delay(Banner.LIFE + 0.5, function()
-		if banner == shown then
-			banner = nil
+end
+
+function showInvite()
+	for i = #invites, 1, -1 do
+		if os.clock() - invites[i].at >= Banner.LIFE then
+			dropInvite(invites[i])
+		end
+	end
+	local game = playing()
+	local strip = game ~= nil
+	local entry: Pending? = nil
+	for _, each in invites do
+		if not (strip and each.later) then
+			entry = each
+			break
+		end
+	end
+	if shown and (shown.entry ~= entry or shown.strip ~= strip) then
+		hideInvite()
+	end
+	if shown or not entry or answering or (asking and asking.sheet.alive) then
+		return
+	end
+	local found: Pending = entry
+	found.seen = true
+	if game then
+		local close = game.invite(found.invite, function()
+			acceptInvite(found)
+		end, function()
+			found.later = true
 			showInvite()
+		end)
+		shown = { entry = found, strip = true, close = close }
+		return
+	end
+	local mine: Shown
+	local banner = Banner.show(
+		app.overlay,
+		found.invite,
+		Banner.LIFE - (os.clock() - found.at),
+		function(accept: boolean)
+			-- The banner has put itself away.
+			if shown == mine then
+				shown = nil
+				Router.keepClear(0)
+			end
+			if accept then
+				acceptInvite(found)
+			else
+				answer(found, false, false)
+			end
 		end
-	end)
+	)
+	mine = { entry = found, strip = false, close = banner.close }
+	shown = mine
+	Router.keepClear(Banner.HEIGHT)
+end
+
+-- Gone before it was answered: the inviter left, the room filled or time ran out.
+local function inviteClosed(id: string)
+	for _, entry in table.clone(invites) do
+		if entry.invite.id == id then
+			dropInvite(entry)
+			local open = asking
+			if open and open.id == id and open.sheet.alive then
+				open.sheet.close()
+			end
+			if entry.seen then
+				task.delay(0.3, function()
+					-- Not worth saying if we are in that room anyway.
+					if app.roomCode() ~= entry.invite.code then
+						app.toast(`{entry.invite.from.name}'s invite is no longer open.`)
+					end
+				end)
+			end
+		end
+	end
+	showInvite()
+end
+
+-- The game just ended: what was a strip, or put off, is shown properly.
+function app.matchEnded()
+	task.defer(showInvite)
 end
 
 -- Matches -------------------------------------------------------------------
 
 function app.closeMatch()
+	if shown and shown.strip then
+		hideInvite() -- it lives on the match screen
+	end
 	local open = match
 	match = nil
 	if open then
@@ -159,10 +287,7 @@ function app.closeMatch()
 end
 
 local function openMatch(session: any, warmup: string?)
-	if banner then
-		banner.close()
-		banner = nil
-	end
+	hideInvite()
 	local opened: Match.Controller
 	opened = Match.open(app, session, warmup)
 	match = opened
@@ -173,6 +298,7 @@ local function openMatch(session: any, warmup: string?)
 			task.defer(showInvite)
 		end
 	end)
+	task.defer(showInvite)
 end
 
 function app.practice(gameId: string, warmup: string?)
@@ -733,20 +859,11 @@ local function listen()
 	Net.on("start", onStart)
 	Net.on("queue", onQueue)
 	Net.on("invite", function(invite: Types.Invite)
-		table.insert(invites, { invite = invite, at = os.clock() })
+		table.insert(invites, { invite = invite, at = os.clock(), later = false, seen = false })
 		showInvite()
 	end)
 	Net.on("inviteClosed", function(data)
-		for i = #invites, 1, -1 do
-			if invites[i].invite.id == data.id then
-				table.remove(invites, i)
-			end
-		end
-		if banner and banner.id == data.id then
-			banner.close()
-			banner = nil
-			showInvite()
-		end
+		inviteClosed(data.id)
 	end)
 	Net.on("toast", function(data)
 		app.toast(data.text)
@@ -810,7 +927,7 @@ function App.start(root: Frame, overlay: Frame)
 		-- Never over a match, a room or an invite.
 		WhatsNew.start(function()
 			return match == nil
-				and banner == nil
+				and shown == nil
 				and Store.get("room") == nil
 				and Router.top() == nil
 				and Router.sheetName() == nil

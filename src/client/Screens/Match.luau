@@ -48,6 +48,8 @@ export type Controller = {
 	react: (userId: number, emoji: number) -> (),
 	away: (away: boolean, untilTime: number?) -> (),
 	showResult: () -> (),
+	-- The invite strip; returns what takes it away.
+	invite: (Types.Invite, accept: () -> (), later: () -> ()) -> () -> (),
 	warmup: string?,
 	close: () -> (),
 }
@@ -843,6 +845,10 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			end,
 			ended = function(value: Types.MatchEnd)
 				ending = value
+				local tell: (() -> ())? = app.matchEnded
+				if tell then
+					tell()
+				end
 				if value.versus then
 					app.versus[them.userId] = value.versus
 				end
@@ -891,6 +897,57 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				end)
 			end,
 		})
+
+		-- Over the other player's bar, so it covers no board, clock or control,
+		-- and nothing moves under a finger.
+		function controller.invite(value: Types.Invite, accept: () -> (), later: () -> ()): () -> ()
+			local strip = Kit.new("Frame", {
+				Name = "InviteStrip",
+				AnchorPoint = Vector2.new(0.5, 0),
+				Position = UDim2.fromScale(0.5, 0),
+				Size = UDim2.fromScale(1, 1),
+				Corner = 16,
+				Active = true,
+				ZIndex = 8,
+				Theme = { BackgroundColor3 = "card" },
+				Parent = topBar.frame,
+			}, {
+				Kit.new("UIStroke", { Thickness = 3, Theme = { Color = "brand" } }),
+			})
+			local function words(text: string, size: number, y: number, token: Theme.Token): TextLabel
+				return Kit.text(text, size, {
+					Position = UDim2.new(0, 8, 0.5, y),
+					Size = UDim2.new(1, -138, 0, 18),
+					Theme = { TextColor3 = token },
+					Parent = strip,
+				})
+			end
+			words(value.from.name, 14, -18, "text").FontFace = Theme.Bold
+			words("Invites you", 12, 0, "quiet")
+			local function button(
+				name: string,
+				kind: "primary" | "soft",
+				right: number,
+				width: number,
+				run: () -> ()
+			)
+				Common.button(name, kind, run, {
+					Name = "Invite" .. name,
+					AnchorPoint = Vector2.new(1, 0.5),
+					Position = UDim2.new(1, -right, 0.5, -1),
+					Size = UDim2.fromOffset(width, 44),
+					TextSize = 14,
+					Parent = strip,
+				})
+			end
+			button("Later", "soft", 68, 56, later)
+			button("Accept", "primary", 4, 60, accept)
+			Motion.pop(strip, 0.9, 0.18)
+			Sound.play("turn")
+			return function()
+				strip:Destroy()
+			end
+		end
 
 		function controller.react(userId: number, emoji: number)
 			if userId == them.userId then

@@ -13,7 +13,8 @@ local Travel = require(script.Parent.Travel)
 local Check = require(ReplicatedStorage.Shared.Check)
 local Types = require(ReplicatedStorage.Shared.Types)
 
-local EXPIRY = 30
+local EXPIRY = 120
+local BUSY = "Finish your match first"
 local MAX_OPEN = 5
 local MAX_WAITING = 5 -- per person invited
 local COOLDOWN = 10 -- between invites from one person to the same person
@@ -100,7 +101,7 @@ local function reply(item: Received, status: string)
 	end
 end
 
--- Shows invites to people who are free, and drops stale ones.
+-- Shows invites, to people in a match too, and drops stale ones.
 local function deliver()
 	if delivering then
 		return
@@ -113,7 +114,7 @@ local function deliver()
 					if os.clock() >= item.expires then
 						close(userId, id)
 						reply(item, "noanswer")
-					elseif not item.shown and not Matches.busy(userId) then
+					elseif not item.shown then
 						item.shown = true
 						Net.push(userId, "invite", item.invite)
 					end
@@ -244,20 +245,73 @@ local function send(player: Player, userId: number): (any, string?)
 	return nil
 end
 
-local function answer(player: Player, id: string, accept: boolean): (any, string?)
-	local userId = player.UserId
+-- Why the invite can no longer be taken up; nil if it can. Asked before anything
+-- is given up for it. May yield.
+local function gone(userId: number, item: Received): string?
+	local code = item.invite.code
+	local room = Rooms.get(code)
+	if room then
+		local noun = if room.lobby then "lobby" else "room"
+		return if Rooms.full(room, userId) then `That {noun} is full` else nil
+	end
+	local entry, reachable = Rooms.lookup(code)
+	if not entry and not reachable then
+		entry = item.entry
+	end
+	if not entry or entry.closed then
+		return "That invite has closed"
+	end
+	local inside = entry.members
+	if entry.lobby and inside and #inside >= 2 and not table.find(inside, userId) then
+		return "That lobby is full"
+	end
+	return nil
+end
+
+local function find(userId: number, id: string): Received?
 	local inbox = received[userId]
 	local item = inbox and inbox[id]
-	if not item or os.clock() >= item.expires then
+	return if item and os.clock() < item.expires then item else nil
+end
+
+-- `leave`: they were told what accepting costs, and may be taken out of a match.
+local function answer(player: Player, id: string, accept: boolean, leave: boolean): (any, string?)
+	local userId = player.UserId
+	local item = find(userId, id)
+	if not item then
 		return nil, "That invite has expired"
 	end
-	if accept and Matches.busy(userId) then
-		return nil, "Finish your match first"
+	if accept then
+		if Matches.busy(userId) and not leave then
+			return nil, BUSY
+		end
+		local why = gone(userId, item)
+		-- The look up took a moment: a match may have begun.
+		if Matches.busy(userId) and not leave then
+			return nil, BUSY
+		end
+		if find(userId, id) ~= item then
+			return nil, "That invite has expired"
+		end
+		if why then
+			close(userId, id)
+			reply(item, "noanswer")
+			return nil, why
+		end
 	end
 	close(userId, id)
 	if not accept then
 		reply(item, "declined")
 		return { moving = false }
+	end
+	if Matches.busy(userId) then
+		local mine = Rooms.of(userId)
+		if mine and mine.lobby and not Rooms.get(item.invite.code) then
+			-- Another server: this game is lost, the lobby is left once they go.
+			Matches.forfeit(userId)
+		else
+			Rooms.leave(userId)
+		end
 	end
 	local data, err = Travel.join(player, item.invite.code, item.entry)
 	reply(item, if err then "noanswer" else "accepted")
@@ -292,10 +346,14 @@ function Invites.init()
 	end)
 
 	Net.handle("InviteReply", function(player, payload)
-		if not Check.text(payload.id, 64) or type(payload.accept) ~= "boolean" then
+		if
+			not Check.text(payload.id, 64)
+			or type(payload.accept) ~= "boolean"
+			or (payload.leave ~= nil and type(payload.leave) ~= "boolean")
+		then
 			return nil, "Bad request"
 		end
-		return answer(player, payload.id, payload.accept)
+		return answer(player, payload.id, payload.accept, payload.leave == true)
 	end)
 
 	Cloud.on("invite", function(message)
