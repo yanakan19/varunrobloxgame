@@ -9,7 +9,7 @@ reference pictures; they guide layout and feel, and the art itself is our own.
 | 1 | Menus: invites, end screen, XP, profiles | Controls: Five in a Row, Sudoku, Map Pin, Ultimate Tic-Tac-Toe help, sharper Country Shapes |
 | 2 | 8 Ball Pool and Cup Pong | Tank Duel and Penalty Shootout |
 | 3 | No time limit option | Watching the other player's turn |
-| 4 | Full check, version notes, one publish prompt | |
+| 4 | Shuffleboard | Full check, version notes, one publish prompt |
 | 5 | Rest of the queue, two at a time | |
 
 ## Round 1A: menus
@@ -50,23 +50,46 @@ Play again is hidden; Change opponent becomes the main button.
   files, so redraw from the vector outlines at 256 pixels: 8 sheets of 16 in place of 2 of
   64. Load only the sheets a match needs.
 
-## Round 2A: 8 Ball Pool and Cup Pong (needs reference pictures)
+## Round 2A: 8 Ball Pool and Cup Pong
 
-- **Pool (7).** The middle pockets are drawn 58 wide against 74 for the corners, and all six
-  touch the edge of the wood. Same size for all, with the wooden frame wider and closed
-  around every one. Drawn pockets must match the physics. The power slider goes from
-  green to red as it is pulled.
-- **Cup Pong (11).** Redraw the table, cups and ball. The throw starts behind your own cups and is
-  drawn low over them, so it looks like it lands in them: start the ball in front of the
-  rack, or lift the path clear of it, without changing where throws land. Compare
-  frames of short, right and long throws. Cup Pong: Aim shares the view and gets it too.
+The owner's pictures (kept out of the repo) set the style and layout. Every picture is
+drawn new by us: nothing traced, cropped or copied from them.
 
-## Round 2B: Tank Duel and Penalty Shootout (needs reference pictures)
+- **Pool (7).** Same rules and controls. New table: dark red wood rails with small diamond
+  marks, a pale block at each corner and each middle pocket, six round black pockets the
+  same size sitting fully inside the frame, angled teal cushions that stop short of the
+  pockets, teal cloth with soft shading, a soft shadow round the table. Today the middle pockets are
+  drawn 58 wide against 74 for the corners and all six touch the edge of the wood. Drawn
+  pockets and cushions must match the physics, or balls will seem to drop too early. Players sit
+  either side of the table with what they are potting where there is room, else above.
+  The power slider goes from green to red as it is pulled.
+- **Cup Pong look (11).** Style only; keep our own layout, controls and rack positions. Green
+  table with a white edge and centre line, smooth deep cups with white insides and a thin
+  rim, soft shadows falling to one side, a plain warm room behind the far end. Blue cups and
+  coral cups as now.
+- **Cup Pong throw (11).** It starts behind your own cups and is drawn low over them, so it
+  looks like it lands in them. Start it in front of the rack or lift the drawn path clear,
+  without changing where throws land. Compare frames of short, right and long throws.
+- **Cup Pong reshuffle.** Cups tighten only at the end of a turn and only on exactly 6, 3 or
+  1 left. Going from 4 to 2 in one turn skips it, so one player got it and the other did not.
+  Now: tighten as soon as a rack reaches 6, 3, 2 or 1, after the ball lands, even with a
+  throw left, for both players alike. Two cups sit side by side, one in the middle. No
+  throw is accepted until the cups have settled. Cup Pong: Aim shares all of this.
 
-- **Tank Duel (4).** Soil with a blocky texture and one even outlined grass strip on top that
-  follows the ground, craters included. 3 lives each, shown as icons at the bottom, in
-  place of health. A hit or a close blast costs one life, your own shell included.
-  Keep the turn cap: most lives wins. Tune the CPU again to about 25/50/75.
+## Round 2B: Tank Duel and Penalty Shootout
+
+- **Tank Duel (4).**
+  - The ground no longer breaks: no craters. Soil with a blocky texture and one even outlined
+    strip on top. The two sides may sit at different heights.
+  - An obstacle stands between the tanks (a stone tower, a windmill, a rock stack; our own
+    drawings) with a height chosen by the match. It stops shells and does not break. There
+    must always be a shot over it from both sides, in any wind.
+  - Night sky with soft clouds drifting the way the wind blows, faster in stronger wind,
+    still with Less movement on. A wind bar with arrows at the top.
+  - 3 lives each as three blocks at the bottom by each player's name, in place of health. A hit
+    or a close blast costs one, your own shell included. Keep the turn cap: most lives wins.
+  - Angle shown by the barrel, power slider and Fire at the bottom.
+  - Tune the CPU again to about 25/50/75.
 - **Penalty Shootout (16).** Shooter picks one of five spots: top left, top right, bottom left,
   bottom right, centre. Keeper picks where to dive. Both choose at once, hidden until both
   are in. Same spot is a save, anything else is a goal. No power or timing. Only the idea of
@@ -95,13 +118,26 @@ Play again is hidden; Change opponent becomes the main button.
 **Word Hunt (10).** The word is on the game's blocked list, and stays there. Roblox does not allow
 sexual words, and it matters more once under 16s can play.
 
+## Next game: Shuffleboard
+
+- Built straight after Round 3 and included in 1.4.
+- Top view of a square board split by its diagonals into three rings of four zones, each with
+  a number. The numbers are shuffled each round, the same for both players; two of
+  the inner zones are worth 10 and are green.
+- 4 pucks each, thrown in turn. Slide the puck along the line at your end, drag to set
+  direction and power, let go. Pucks knock each other about.
+- When all 8 have stopped, each puck scores the zone its centre is in; off the board scores
+  nothing. First to 50 wins; both past it in one round, the higher score wins.
+- The player who is behind throws last. Your own end is always at the bottom of your screen.
+- Setting: first to 25, 50 or 75.
+
 ## Round 5: rest of the queue
 
 1. Shop (started, paused)
 2. Under 16 readiness
 3. Colour Sort, Memory Match
 4. Checkers, Reversi
-5. Archery, Shuffleboard
+5. Archery
 6. Emoji Riddles, Mystery Animal
 7. Word Bits, Word Cross
 8. Word Rescue, Minesweeper Race
