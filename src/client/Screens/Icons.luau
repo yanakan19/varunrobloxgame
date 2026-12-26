@@ -518,7 +518,22 @@ function drawings.TankDuel(root, s)
 	dot(root, 67, 28, 13, "text")
 end
 
--- icon Shuffleboard
+function drawings.Shuffleboard(root, s)
+	-- the board's squares and diagonals with a puck of each side
+	box(root, 50, 50, 84, 84, "you", 0.1)
+	for _, size in { 84, 44 } do
+		for side = -1, 1, 2 do
+			box(root, 50 + side * size / 2, 50, 3, size, "card", 0)
+			box(root, 50, 50 + side * size / 2, size, 3, "card", 0)
+		end
+	end
+	box(root, 50, 50, 116, 3, "card", 0, 45)
+	box(root, 50, 50, 116, 3, "card", 0, -45)
+	dot(root, 34, 68, 26, "you")
+	ring(root, 34, 68, 26, "card", 2 * s)
+	dot(root, 68, 32, 26, "opp")
+	ring(root, 68, 32, 26, "card", 2 * s)
+end
 
 function drawings.ColourSort(root)
 	-- three bolts, their nuts half sorted
@@ -533,11 +548,43 @@ function drawings.ColourSort(root)
 	end
 end
 
--- icon MemoryMatch
+function drawings.MemoryMatch(root, s)
+	-- two cards turned up with the same mark, two still face down
+	for i, x in { 29, 71, 29, 71 } do
+		local up = i == 1 or i == 4
+		local y = if i <= 2 then 29 else 71
+		box(root, x, y, 36, 36, if up then "card" else "brand", 0.2)
+		if up then
+			dot(root, x, y, 20, "good")
+		else
+			box(root, x, y, 12, 12, "onBrand", 0.1, 45)
+		end
+		local edge = box(root, x, y, 36, 36, "text", 0.2)
+		edge.BackgroundTransparency = 1
+		Kit.new("UIStroke", { Thickness = math.max(1, 2 * s), Theme = { Color = "edge" }, Parent = edge })
+	end
+end
 
--- icon Checkers
+function drawings.Checkers(root, s)
+	-- a corner of the board: their piece about to be jumped, and yours
+	for row = 0, 2 do
+		for column = 0, 2 do
+			local token: Theme.Token = if (row + column) % 2 == 0 then "quiet" else "well"
+			box(root, 20 + column * 30, 20 + row * 30, 30, 30, token, 0.12)
+		end
+	end
+	dot(root, 25, 75, 38, "you")
+	ring(root, 25, 75, 19, "onColor", 2.5 * s)
+	dot(root, 50, 50, 38, "opp")
+	box(root, 50, 50, 14, 14, "onColor", 0.12, 45)
+	dot(root, 75, 25, 26, "you")
+end
 
--- icon Reversi
+function drawings.Reversi(root)
+	for i, token in { "card", "text", "text", "card" } do
+		dot(root, if i % 2 == 1 then 30 else 70, if i <= 2 then 30 else 70, 34, token)
+	end
+end
 
 function drawings.Archery(root, s)
 	-- the target, and an arrow in the gold
@@ -551,11 +598,33 @@ function drawings.Archery(root, s)
 	ring(root, 50, 50, 88, "quiet", 2 * s)
 end
 
--- icon EmojiRiddles
+-- A smiling face with a question beside it.
+function drawings.EmojiRiddles(root, s)
+	dot(root, 42, 58, 72, "accent")
+	dot(root, 30, 49, 10, "onAccent")
+	dot(root, 54, 49, 10, "onAccent")
+	box(root, 33, 70, 18, 7, "onAccent", 0.5, 25)
+	box(root, 51, 70, 18, 7, "onAccent", 0.5, -25)
+	box(root, 42, 74, 12, 7, "onAccent", 0.5)
+	letter(root, 76, 30, 40, "you", "onColor", "?", s)
+end
 
--- icon MysteryAnimal
+function drawings.MysteryAnimal(root, s)
+	-- a paw print: whose is it?
+	dot(root, 50, 66, 40, "you")
+	for _, at in { { 20, 48 }, { 36, 24 }, { 64, 24 }, { 80, 48 } } do
+		dot(root, at[1], at[2], 19, "you")
+	end
+	ring(root, 50, 66, 16, "card", 2 * s)
+end
 
--- icon WordBits
+function drawings.WordBits(root, s)
+	-- a piece lying across and a piece standing up
+	letter(root, 22, 30, 32, "you", "onColor", "C", s)
+	letter(root, 55, 30, 32, "you", "onColor", "A", s)
+	letter(root, 74, 62, 32, "opp", "onColor", "T", s)
+	letter(root, 74, 95 - 16, 32, "opp", "onColor", "O", s)
+end
 
 function drawings.WordCross(root)
 	-- a little crossword, and the wheel of letters it is filled from
@@ -568,9 +637,41 @@ function drawings.WordCross(root)
 	end
 end
 
--- icon WordRescue
+function drawings.WordRescue(root, s)
+	-- two balloons on strings over three letter tiles, one still hidden
+	for i, at in { { 32, 30, "you" }, { 68, 24, "opp" } } do
+		local x, y = at[1] :: number, at[2] :: number
+		box(root, x, y + 30, 3, 22, "quiet", nil, if i == 1 then -12 else 12)
+		box(root, x, y, 30, 38, at[3] :: Theme.Token, 0.5)
+		dot(root, x - 6, y - 9, 7, "onColor")
+	end
+	letter(root, 19, 80, 28, "card", "text", "C", s)
+	letter(root, 50, 80, 28, "card", "text", "A", s)
+	letter(root, 81, 80, 28, "well", "quiet", "?", s)
+end
 
--- icon Minesweeper
+function drawings.Minesweeper(root, s)
+	box(root, 50, 50, 96, 96, "well", 0.14)
+	for r = 0, 2 do
+		for c = 0, 2 do
+			box(
+				root,
+				20 + c * 30,
+				20 + r * 30,
+				27,
+				27,
+				if r == 2 or (r == 1 and c == 2) then "card" else "brand",
+				0.18
+			)
+		end
+	end
+	letter(root, 20, 80, 24, "card", "you", "1", s)
+	letter(root, 50, 80, 24, "card", "good", "2", s)
+	-- a flag, and a mine as a plain round marker
+	box(root, 47, 50, 3, 18, "onBrand")
+	box(root, 54, 45, 13, 10, "accent", 0.15)
+	dot(root, 80, 80, 17, "ink")
+end
 
 function drawings.Knockout(root, s)
 	-- a slab of ice, two pucks and one going over the edge
@@ -596,9 +697,29 @@ function drawings.AirHockey(root)
 	dot(root, 58, 52, 14, "ink")
 end
 
--- icon ReactionDuel
+function drawings.ReactionDuel(root, s)
+	-- the green lamp, and a bolt for speed
+	dot(root, 46, 54, 72, "good")
+	ring(root, 46, 54, 72, "text", 2 * s)
+	box(root, 76, 24, 9, 30, "near", 0.1, 35)
+	box(root, 72, 40, 22, 8, "near", 0.1, -10)
+	box(root, 68, 56, 9, 30, "near", 0.1, 35)
+end
 
--- icon Mancala
+function drawings.Mancala(root)
+	box(root, 50, 50, 96, 96, "well", 0.14)
+	for _, x in { 27, 50, 73 } do
+		box(root, x, 24, 19, 27, "oppSoft", 0.45)
+		box(root, x, 76, 19, 27, "youSoft", 0.45)
+		dot(root, x, 24, 10, "opp")
+		dot(root, x, 70, 10, "you")
+		dot(root, x, 82, 10, "you")
+	end
+	box(root, 29, 50, 38, 16, "card", 0.5)
+	box(root, 71, 50, 38, 16, "card", 0.5)
+	dot(root, 66, 50, 10, "good")
+	dot(root, 77, 50, 10, "near")
+end
 
 function drawings.BlockTower(root)
 	-- three layers of blocks, one pulled out and one going back on top
