@@ -92,6 +92,55 @@ function GamePage.roundsPicker(
 	return box
 end
 
+-- Whether "Time limit: Off" was last chosen for a game that offers it.
+local chosenUntimed: { [string]: boolean } = {}
+
+function GamePage.untimed(gameId: string): boolean
+	return Settings.untimable[gameId] == true and chosenUntimed[gameId] == true
+end
+
+-- "Time limit" On or Off, for the games that can do without. Also the room's and
+-- the lobby's; without `onPick` it only says what was chosen.
+function GamePage.timePicker(
+	parent: Instance,
+	gameId: string,
+	untimed: boolean,
+	onPick: ((boolean) -> ())?,
+	order: number,
+	note: string?
+): Frame?
+	if not Settings.untimable[gameId] then
+		return nil
+	end
+	local box = Kit.group({
+		Name = "TimeLimit",
+		Size = UDim2.new(1, 0, 0, if onPick then 44 else 18),
+		LayoutOrder = order,
+		Parent = parent,
+	})
+	Kit.text(if onPick then "Time limit" else `Time limit: {if untimed then "Off" else "On"}`, 14, {
+		Size = UDim2.new(1, -120, 0, if onPick and not note then 44 else 18),
+		Position = UDim2.fromOffset(0, if onPick and note then 4 else 0),
+		Theme = { TextColor3 = "quiet" },
+		Parent = box,
+	})
+	if onPick then
+		if note then
+			Kit.text(note, 12, {
+				Name = "Note",
+				Position = UDim2.fromOffset(0, 24),
+				Size = UDim2.new(1, -120, 0, 16),
+				Theme = { TextColor3 = "quiet" },
+				Parent = box,
+			})
+		end
+		Common.pills(box, { "On", "Off" }, if untimed then 2 else 1, function(i)
+			onPick(i == 2)
+		end, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -3, 0, 0) }, true)
+	end
+	return box
+end
+
 -- "Your best: 8 guesses", or your record against people.
 local function standing(gameId: string): string
 	local profile = Store.get("profile")
@@ -175,6 +224,12 @@ function GamePage.open(app: any, gameId: string)
 			if rounds then
 				add(rounds)
 			end
+			local timing = GamePage.timePicker(body, id, chosenUntimed[id] == true, function(off)
+				chosenUntimed[id] = off
+			end, 3, "Not for quick match")
+			if timing then
+				add(timing)
+			end
 
 			local function friend()
 				app.play("friend", id)
@@ -185,13 +240,13 @@ function GamePage.open(app: any, gameId: string)
 					"Play a Friend",
 					"brand",
 					friend,
-					{ Name = "Play a friend", LayoutOrder = 3, Parent = body }
+					{ Name = "Play a friend", LayoutOrder = 4, Parent = body }
 				)
 			)
 
 			local find = add(Common.button("", "main", function()
 				app.play("find", id)
-			end, { Name = "FindOpponent", LayoutOrder = 4, Parent = body }))
+			end, { Name = "FindOpponent", LayoutOrder = 5, Parent = body }))
 			local label = Kit.text("Find an Opponent", 20, {
 				Size = UDim2.fromScale(1, 1),
 				TextXAlignment = Enum.TextXAlignment.Center,
@@ -218,16 +273,16 @@ function GamePage.open(app: any, gameId: string)
 			if Games.solo(id) then
 				add(Common.button("Practise", "plain", function()
 					app.play("practice", id)
-				end, { Name = "Practice", LayoutOrder = 5, Parent = body }))
+				end, { Name = "Practice", LayoutOrder = 6, Parent = body }))
 			elseif Games.hasCpu(id) then
 				if id == "TwentyOne" then
 					-- One CPU, with a printed rule: there is no level to choose.
 					add(Common.button("Play the CPU", "plain", function()
 						app.play("cpu", id, "medium")
-					end, { Name = "Medium", LayoutOrder = 5, Parent = body }))
+					end, { Name = "Medium", LayoutOrder = 6, Parent = body }))
 				else
 					local box =
-						add(Kit.group({ Size = UDim2.new(1, 0, 0, 70), LayoutOrder = 5, Parent = body }))
+						add(Kit.group({ Size = UDim2.new(1, 0, 0, 70), LayoutOrder = 6, Parent = body }))
 					Kit.text("Practise against the CPU", 14, {
 						Size = UDim2.new(1, 0, 0, 18),
 						Theme = { TextColor3 = "quiet" },

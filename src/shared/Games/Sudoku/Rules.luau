@@ -9,6 +9,7 @@
 -- answers, each full but wrong group spends a try; with none left no group is
 -- judged until one comes back.
 local Check = require("../../Check")
+local Untimed = require("../../Untimed")
 local Types = require("../../Types")
 local Board = require("./Board")
 
@@ -27,6 +28,7 @@ export type State = {
 	over: boolean, -- time ran out
 	lit: { { boolean } }, -- [seat][group]: told to be right, and not changed since
 	tries: { { left: number, at: number } }, -- per seat
+	untimed: any,
 }
 
 local LIVES = 3
@@ -301,4 +303,25 @@ function Rules.view(state: State, seat: number): any
 	}
 end
 
-return Rules
+return Untimed.wrap(Rules, {
+	over = function(state: State, seat: number)
+		return state.lives[seat] <= 0
+	end,
+	-- A number in a square it has not been in before, or a check. Rubbing out, or
+	-- swapping the same numbers back and forth, does not hold the clock off.
+	progress = function(state: any, seat: number, action: any)
+		if action.check or action.hint then
+			return true
+		end
+		local key = action.cell * 10 + action.value
+		local tried = state.untimed.tried[seat]
+		if action.value == 0 or tried[key] then
+			return false
+		end
+		tried[key] = true
+		return true
+	end,
+	ahead = function(state: State, seat: number)
+		return state.lives[3 - seat] <= 0
+	end,
+})

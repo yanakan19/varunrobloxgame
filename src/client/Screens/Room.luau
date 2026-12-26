@@ -312,7 +312,7 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 		local function drawGame()
 			local host = room.members[1] ~= nil and room.members[1].userId == myId
 			local choosing = host and not room.random and (room.phase == "waiting" or room.phase == "after")
-			local signature = `{room.gameId} {room.rounds} {choosing}`
+			local signature = `{room.gameId} {room.rounds} {room.untimed} {choosing}`
 			if signature == shownGame then
 				return
 			end
@@ -355,6 +355,23 @@ function Room.open(app: any, first: Types.Room): RoomScreen
 			)
 			if rounds then
 				gameMaid:add(rounds)
+			end
+			-- Quick match is always timed.
+			local timing = if room.random
+				then nil
+				else GamePage.timePicker(
+					gameCard,
+					gameId,
+					room.untimed == true,
+					if choosing
+						then function(off: boolean)
+							app.setRoomTime(gameId, off)
+						end
+						else nil,
+					3
+				)
+			if timing then
+				gameMaid:add(timing)
 			end
 		end
 

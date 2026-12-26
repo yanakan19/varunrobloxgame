@@ -3,6 +3,7 @@
 -- It works from the answer and the colours, which both players can see.
 local Breathe = require("../../Breathe")
 local Rounds = require("../../Rounds")
+local Untimed = require("../../Untimed")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
 local Answers = require("../WordGuess/Answers")
@@ -49,4 +50,4 @@ function Cpu.next(
 	return math.max(1, wait), { word = word }
 end
 
-return Rounds.cpu(Cpu)
+return Rounds.cpu(Untimed.cpu(Cpu, (Rules :: any).stopped, 4))

@@ -22,6 +22,7 @@ local Motion = require(script.Parent.Parent.Ui.Motion)
 local Sound = require(script.Parent.Parent.Ui.Sound)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 local Shared = game:GetService("ReplicatedStorage").Shared
+local Untimed = require(Shared.Untimed)
 local TwentyOne = require(Shared.Games.TwentyOne.Rules)
 local Shop = require(game:GetService("ReplicatedStorage").Shared.Shop)
 local Types = require(Shared.Types)
@@ -184,7 +185,9 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			oppBar.sub.Text = sub(them)
 		else
 			local today, all = Bests.score(Store.get("profile"), session.gameId)
-			local line = Common.bests("score", today, all)
+			local line = if session.state and session.state.untimed
+				then "No time limit"
+				else Common.bests("score", today, all)
 			topBar.sub.Name = "ToBeat"
 			topBar.sub.Text = if line == "" then "No best yet" else line
 		end
@@ -297,15 +300,27 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			paintLobby = paint
 		end
 
+		-- No time limit: whose run is over, and when mine would end for not moving.
+		local function untimed(): any
+			return session.state and session.state.untimed
+		end
+
 		-- Leaving.
 		local function leave()
 			-- A warm-up goes back to the wait it was filling; anything else goes home.
 			local back = if warmup and not session.online then app.closeMatch else app.mainMenu
+			-- No time limit: with the other run over and beaten, leaving keeps the win.
+			local free = untimed()
+			local won = session.online and free ~= nil and free.won == true
 			if party then
 				if ending then
 					return -- the lobby is back in a moment
 				end
-				Sheets.choose("Leave the game?", `The clock keeps running: {them.name} is waiting.`, {
+				local waiting = if won
+					then "You have already won this game."
+					elseif free then `{them.name} is waiting.`
+					else `The clock keeps running: {them.name} is waiting.`
+				Sheets.choose("Leave the game?", waiting, {
 					{ name = "Stay", label = "Keep Playing" },
 					{
 						name = "LeaveGame",
@@ -330,8 +345,9 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			end
 			Sheets.confirm(
 				"Leave the match?",
-				if session.online
-					then `It counts as a loss, and {them.name} wins.`
+				if won
+					then "You have already won, and leaving keeps the win."
+					elseif session.online then `It counts as a loss, and {them.name} wins.`
 					else "This game will not be saved.",
 				if warmup == "room"
 					then "Back to Room"
@@ -620,7 +636,11 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 		end
 
 		local function canPlay(): boolean
-			return not ending and session.now() >= 0 and (session.turn == 0 or session.turn == seat)
+			local free = untimed()
+			return not ending
+				and session.now() >= 0
+				and (session.turn == 0 or session.turn == seat)
+				and not (free and free.out)
 		end
 
 		local wasMine = false
@@ -655,6 +675,9 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			elseif solo then
 				-- Nobody to take turns with; only the clock is worth showing.
 				says("", "text")
+			elseif untimed() then
+				-- Nothing to count down; only say when there is nothing left to do.
+				says(if untimed().out then "Waiting for " .. oppName else "", "text")
 			elseif session.turn == seat then
 				says("Your turn", "you")
 				if mine and not wasMine then
@@ -805,6 +828,21 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				end
 				if not playing then
 					deadline = nil
+				end
+			end
+			-- With no time limit, only the last seconds before an idle run ends show.
+			local free = untimed()
+			if free then
+				deadline = nil
+				if not ending and now >= 0 and not solo then
+					local left = free.ends and math.ceil(free.ends - now)
+					local text = if left and left <= Untimed.WARN
+						then `Run ends in {math.max(left, 0)}s`
+						elseif free.out then "Waiting for " .. oppName
+						else ""
+					if cue.Text ~= text then
+						says(text, if free.out then "text" else "opp")
+					end
 				end
 			end
 			local running = not ending and now >= 0 and deadline ~= nil

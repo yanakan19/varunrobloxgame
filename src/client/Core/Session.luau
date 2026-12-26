@@ -212,7 +212,7 @@ end
 
 -- The engine loop from docs/ARCHITECTURE.md, run here. The player is seat 1.
 -- Without a level there is nobody in seat 2: practice.
-local function here(gameId: string, level: Types.Level?, rounds: number?): Session
+local function here(gameId: string, level: Types.Level?, rounds: number?, untimed: boolean?): Session
 	local session, push, idle = base()
 	local rules = Games.rules(gameId)
 	local solo = level == nil
@@ -226,8 +226,12 @@ local function here(gameId: string, level: Types.Level?, rounds: number?): Sessi
 	end
 	local rng = Rng.new(seed + 7)
 	local state = if solo
-		then rules.new(seed, 1, { solo = true, rounds = rounds })
-		else rules.new(seed, random:NextInteger(1, 2), if rounds then { rounds = rounds } else nil)
+		then rules.new(seed, 1, { solo = true, rounds = rounds, untimed = untimed })
+		else rules.new(
+			seed,
+			random:NextInteger(1, 2),
+			if rounds or untimed then { rounds = rounds, untimed = untimed } else nil
+		)
 
 	local profile: Types.Profile? = Store.get("profile")
 	session.online = false
@@ -305,7 +309,9 @@ local function here(gameId: string, level: Types.Level?, rounds: number?): Sessi
 			then "draw"
 			elseif result.winner == 1 then "win"
 			else "loss"
-		session.value = earned(rules, gameId, state, result)
+		-- A score made without the clock is not a best.
+		session.value = if untimed then nil else earned(rules, gameId, state, result)
+		seconds = math.min(seconds, 7200)
 		task.spawn(function()
 			local reply = if solo
 				then Net.call("PracticeResult", {
@@ -313,6 +319,7 @@ local function here(gameId: string, level: Types.Level?, rounds: number?): Sessi
 					seconds = math.floor(seconds),
 					value = session.value,
 					rounds = rounds,
+					untimed = untimed or nil,
 				})
 				else Net.call("CpuResult", {
 					gameId = gameId,
@@ -322,6 +329,7 @@ local function here(gameId: string, level: Types.Level?, rounds: number?): Sessi
 					score = result.score,
 					value = session.value,
 					rounds = rounds,
+					untimed = untimed or nil,
 				})
 			local data: any = if reply.ok then reply.data else nil
 			local mine: Types.Profile? = Store.get("profile")
@@ -460,7 +468,8 @@ local function here(gameId: string, level: Types.Level?, rounds: number?): Sessi
 			return
 		end
 		if rules.duration and clock then
-			if now >= CAP then
+			-- Untimed rounds have their own cap in the rules, and practice has none.
+			if now >= (if not untimed then CAP elseif solo then math.huge else CAP * 3 + 60) then
 				local events = rules.finish(state, now)
 				send(events, rules.result(state) or { winner = 0, reason = "time" })
 				return
@@ -520,12 +529,12 @@ local function here(gameId: string, level: Types.Level?, rounds: number?): Sessi
 end
 
 -- `rounds`: a chosen length, nil for the usual one.
-function Session.cpu(gameId: string, level: Types.Level, rounds: number?): Session
-	return here(gameId, level, rounds)
+function Session.cpu(gameId: string, level: Types.Level, rounds: number?, untimed: boolean?): Session
+	return here(gameId, level, rounds, untimed)
 end
 
-function Session.solo(gameId: string, rounds: number?): Session
-	return here(gameId, nil, rounds)
+function Session.solo(gameId: string, rounds: number?, untimed: boolean?): Session
+	return here(gameId, nil, rounds, untimed)
 end
 
 return Session

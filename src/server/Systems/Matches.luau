@@ -15,12 +15,13 @@ local COUNTDOWN = 3
 local ALLOWANCE = 0.3 -- a move made just in time may still be on its way
 local HOLD = 30
 local STEP = 0.2
-local CAP = 30 * 60 -- no game with its own clock runs longer
+local CAP = 30 * 60 -- no game with its own clock runs longer, a round
 
 export type Match = {
 	id: string,
 	gameId: string,
 	rounds: number?, -- nil = the usual number
+	untimed: boolean?,
 	limit: number?, -- rules.clock as last sent
 	expired: number, -- the last clock reading that has been finished
 	rules: Types.Rules,
@@ -119,7 +120,8 @@ end
 local function values(match: Match, result: Types.Result): { number }?
 	local info = Catalog.byId[match.gameId]
 	local way = info and info.best
-	if not way or match.rounds then -- bests only count at the usual length
+	-- Bests only count at the usual length, with the clock.
+	if not way or match.rounds or match.untimed then
 		return nil
 	end
 	local out: { number } = {}
@@ -155,6 +157,9 @@ local function finish(match: Match, result: Types.Result, quitter: number?)
 		result = result,
 		seconds = math.max(0, serverNow() - match.startedAt),
 		quitter = quitter,
+		idle = if match.rules.idled
+			then { match.rules.idled(match.state, 1), match.rules.idled(match.state, 2) }
+			else nil,
 		values = if quitter or result.reason == "error" then nil else values(match, result),
 	})
 	if recorded then
@@ -179,6 +184,18 @@ end
 
 local function forfeit(match: Match, seat: number, reason: string)
 	local ok, view = pcall(match.rules.view, match.state, 1)
+	-- No time limit, the other's run over and already beaten: leaving costs nothing.
+	local secured = match.rules.secured
+	if secured then
+		local read, safe = pcall(secured, match.state, seat)
+		if read and safe then
+			finish(
+				match,
+				{ winner = seat, reason = "ahead", score = if ok and view then view.score else nil }
+			)
+			return
+		end
+	end
 	finish(match, {
 		winner = 3 - seat,
 		reason = reason,
@@ -256,7 +273,8 @@ local function step(match: Match)
 	end
 
 	if rules.duration and rules.clock then
-		if now >= CAP then
+		-- An untimed round has its own cap in the rules; this one is for all of them.
+		if now >= (if match.untimed then CAP * 3 + 60 else CAP) then
 			if rules.finish then
 				broadcast(match, rules.finish(match.state, now), true)
 				checkResult(match)
@@ -337,11 +355,15 @@ function Matches.start(
 	players: { Types.PlayerInfo },
 	first: number,
 	onEnd: (result: Types.Result) -> (),
-	rounds: number?
+	rounds: number?,
+	untimed: boolean?
 ): Match
 	local rules = assert(Games.rules(gameId), "game unavailable")
-	local state =
-		rules.new(seeds:NextInteger(1, 2 ^ 31 - 1), first, if rounds then { rounds = rounds } else nil)
+	local state = rules.new(
+		seeds:NextInteger(1, 2 ^ 31 - 1),
+		first,
+		if rounds or untimed then { rounds = rounds, untimed = untimed } else nil
+	)
 	local startedAt = serverNow() + COUNTDOWN
 	local turn = rules.turn(state)
 	matchCount += 1
@@ -349,6 +371,7 @@ function Matches.start(
 		id = `{matchCount}-{seeds:NextInteger(100000, 999999)}`,
 		gameId = gameId,
 		rounds = rounds,
+		untimed = untimed,
 		limit = if rules.clock then rules.clock(state) else nil,
 		expired = -math.huge,
 		rules = rules,

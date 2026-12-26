@@ -106,7 +106,7 @@ local games: { Types.GameInfo } = {
 		howTo = {
 			"Swipe, or use arrows or WASD, to slide every tile.",
 			"Two tiles with the same number join and double.",
-			"Highest score after two minutes wins.",
+			"Highest score wins, after two minutes or with no limit.",
 		},
 	},
 	{
@@ -120,7 +120,7 @@ local games: { Types.GameInfo } = {
 		howTo = {
 			"Drag from a dot to its matching dot.",
 			"Lines cannot cross, and every square must be filled.",
-			"Solve more boards than they do.",
+			"Solve more boards than they do. No limit: six boards.",
 		},
 	},
 	{

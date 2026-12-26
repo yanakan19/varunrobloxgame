@@ -188,10 +188,10 @@ local function cpuResult(player: Player, payload: any): (any, string?)
 	end
 	local fine, value = reported(gameId, payload.value)
 	local allowed, rounds = Settings.round(gameId, payload.rounds)
-	if rounds then
-		value = nil -- bests only count at the usual length
+	if rounds or payload.untimed then
+		value = nil -- bests only count at the usual length, with the clock
 	end
-	if not fine or not allowed then
+	if not fine or not allowed or not Settings.untimed(gameId, payload.untimed) then
 		return nil, "That game didn't count"
 	end
 	if visit.cpuAt and os.clock() - visit.cpuAt < CPU_GAP then
@@ -211,13 +211,14 @@ local function practiceResult(player: Player, payload: any): (any, string?)
 	local info = Catalog.byId[gameId]
 	local fine, value = reported(gameId, payload.value)
 	local allowed, rounds = Settings.round(gameId, payload.rounds)
-	if rounds then
+	if rounds or payload.untimed then
 		value = nil
 	end
 	if
 		not info.solo
 		or not fine
 		or not allowed
+		or not Settings.untimed(gameId, payload.untimed)
 		or not Check.number(payload.seconds, CPU_MIN_SECONDS, 7200)
 	then
 		return nil, "That game didn't count"

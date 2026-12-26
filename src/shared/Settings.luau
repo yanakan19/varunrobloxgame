@@ -146,6 +146,21 @@ Settings.rounds = byGame
 -- Games whose practice is played at the chosen setting too, not just the usual.
 Settings.practised = { Sudoku = true } :: { [string]: boolean }
 
+-- Games whose time limit can be switched off. The others need their clock.
+Settings.untimable = {
+	Game2048 = true,
+	StackUp = true,
+	ColourConnect = true,
+	Sudoku = true,
+	Backwords = true,
+	WordGuess = true,
+} :: { [string]: boolean }
+
+-- A client's "no time limit" choice. Returns whether it is allowed.
+function Settings.untimed(gameId: string, value: unknown): boolean
+	return value == nil or value == false or (value == true and Settings.untimable[gameId] == true)
+end
+
 -- A choice sent by a client. Returns whether it is allowed, and the number to
 -- keep: nil for the usual one.
 function Settings.round(gameId: string, value: unknown): (boolean, number?)

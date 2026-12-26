@@ -3,6 +3,7 @@
 -- Action: { at = match time of the press }. The block's position is recomputed
 -- from that time, so what the player saw is what counts.
 local Rounds = require("../../Rounds")
+local Untimed = require("../../Untimed")
 local Check = require("../../Check")
 local Types = require("../../Types")
 
@@ -14,7 +15,14 @@ export type Tower = {
 	run: number, -- perfect drops in a row
 	out: boolean,
 }
-export type State = { seed: number, solo: boolean, over: boolean, towers: { Tower } }
+export type State = {
+	seed: number,
+	solo: boolean,
+	over: boolean,
+	towers: { Tower },
+	limit: number?,
+	untimed: any,
+}
 export type Drop = {
 	outcome: "cut" | "perfect" | "miss",
 	axis: "x" | "z",
@@ -126,7 +134,7 @@ function Rules.validate(state: State, seat: number, action: unknown, now: number
 		return false
 	end
 	local at = (action :: any).at
-	return Check.number(at, 0, Rules.duration)
+	return Check.number(at, 0, state.limit or Rules.duration)
 		and (at :: number) >= now - LATE
 		and (at :: number) <= now + EARLY
 		and (at :: number) >= state.towers[seat].from + QUICKEST
@@ -196,4 +204,25 @@ function Rules.view(state: State, _seat: number): any
 	}
 end
 
-return Rounds.wrap(Rules, { choices = { 1, 3 }, usual = 1 })
+local untimed = Untimed.wrap(Rules, {
+	over = function(state: State, seat: number)
+		return state.towers[seat].out
+	end,
+	progress = function()
+		return true
+	end,
+	ahead = function(state: State, seat: number)
+		return state.towers[seat].count > state.towers[3 - seat].count
+	end,
+	-- A run ended by the idle limit, and already passed.
+	decided = function(state: any)
+		for seat = 1, 2 do
+			if state.untimed.ended[seat] and state.towers[3 - seat].count > state.towers[seat].count then
+				return true
+			end
+		end
+		return false
+	end,
+})
+
+return Rounds.wrap(untimed, { choices = { 1, 3 }, usual = 1 })

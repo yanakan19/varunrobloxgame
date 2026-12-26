@@ -9,6 +9,7 @@
 -- Solo (practice): seat 1 alone, over when solved, out of guesses or out of time.
 -- Best is the fewest guesses that solved it.
 local Rounds = require("../../Rounds")
+local Untimed = require("../../Untimed")
 local Dictionary = require("../../Words/Dictionary")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
@@ -21,6 +22,8 @@ export type State = {
 	solved: { number }, -- match time of the solving guess, or -1
 	done: boolean,
 	solo: boolean,
+	limit: number?,
+	untimed: any,
 }
 
 local GUESSES = 6
@@ -160,4 +163,13 @@ function Rules.view(state: State, seat: number): any
 	}
 end
 
-return Rounds.wrap(Rules, { choices = { 1, 3 }, usual = 1, low = true })
+local untimed = Untimed.wrap(Rules, {
+	over = function(state: State, seat: number)
+		return finished(state, seat)
+	end,
+	progress = function(_state, _seat, _action, events)
+		return events[1].kind == "guess" -- not a word that is no word
+	end,
+})
+
+return Rounds.wrap(untimed, { choices = { 1, 3 }, usual = 1, low = true })

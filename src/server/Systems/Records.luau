@@ -20,6 +20,7 @@ export type Summary = {
 	result: Types.Result,
 	seconds: number,
 	quitter: number?, -- seat that left or ran out of time twice
+	idle: { boolean }?, -- by seat: untimed, and stopped moving almost at once
 	values: { number }?, -- by seat: the number to keep, for games that keep one
 }
 export type Outcome = {
@@ -380,7 +381,7 @@ local function apply(data: Profiles.Data, match: any, userId: number): (number, 
 	day.versus[opponent] = times
 
 	local gained = 0
-	if not match.quit and match.seconds >= Xp.MIN_MATCH_SECONDS then
+	if not match.quit and not match.idle and match.seconds >= Xp.MIN_MATCH_SECONDS then
 		gained = Xp.FINISH + (if outcome == "win" then Xp.WIN else 0)
 		if times > Xp.SAME_OPPONENT_FULL then
 			gained //= 2
@@ -441,6 +442,8 @@ function Records.record(summary: Summary): { Outcome }
 			seconds = summary.seconds,
 			quit = summary.quitter == seat,
 			value = summary.values and summary.values[seat],
+			-- Sitting out an untimed game is no quicker way to XP than a timed one.
+			idle = summary.idle ~= nil and summary.idle[seat] or nil,
 		}
 		local gained = 0
 		local best: Types.Best? = nil

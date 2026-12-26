@@ -353,7 +353,13 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	local function drop()
 		local at = ctx.now()
-		if not mine or tower.out or state.over or at < tower.from + 0.2 or at > Rules.duration then
+		if
+			not mine
+			or tower.out
+			or state.over
+			or at < tower.from + 0.2
+			or (not state.untimed and at > Rules.duration)
+		then
 			return
 		end
 		local index = #tower.blocks + 1

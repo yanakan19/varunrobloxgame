@@ -3,6 +3,7 @@
 -- easy: keeps the green letters, and not always even those. medium: any word that
 -- fits every clue. hard: picks the guess that splits what is left the best.
 local Rounds = require("../../Rounds")
+local Untimed = require("../../Untimed")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
 local Answers = require("./Answers")
@@ -124,4 +125,4 @@ function Cpu.next(
 	return rng:range(delay[1], delay[2]), { word = choose(words, rows, level, rng) }
 end
 
-return Rounds.cpu(Cpu)
+return Rounds.cpu(Untimed.cpu(Cpu, (Rules :: any).stopped, 3))

@@ -29,6 +29,8 @@ function Rounds.wrap<T>(rules: T, config: Config): T
 	local bestOf: ((any, number) -> number?)? = base.best
 	local tickOf: ((any, number) -> { any })? = base.tick
 	local lengthOf: ((any) -> number)? = base.clock
+	local securedOf: ((any, number) -> boolean)? = base.secured
+	local idledOf: ((any, number) -> boolean)? = base.idled
 
 	local function since(state: any, now: number): number
 		return if state.series then now - state.series.at else now
@@ -40,6 +42,11 @@ function Rounds.wrap<T>(rules: T, config: Config): T
 			return events
 		end
 		local result = base.result(state)
+		if idledOf then
+			for seat = 1, 2 do
+				series.idled[seat] = series.idled[seat] or idledOf(state, seat)
+			end
+		end
 		if not result then
 			return events
 		end
@@ -84,6 +91,8 @@ function Rounds.wrap<T>(rules: T, config: Config): T
 				winner = 0,
 				over = false,
 				done = false,
+				untimed = options and options.untimed,
+				idled = { false, false },
 			}
 		end
 		return state
@@ -117,7 +126,11 @@ function Rounds.wrap<T>(rules: T, config: Config): T
 				series.round += 1
 				-- Who starts alternates from round to round.
 				local first = if series.round % 2 == 1 then series.first else 3 - series.first
-				local fresh = base.new((series.seed + (series.round - 1) * 7919) % 2 ^ 31, first)
+				local fresh = base.new(
+					(series.seed + (series.round - 1) * 7919) % 2 ^ 31,
+					first,
+					if series.untimed then { untimed = true } else nil
+				)
 				table.clear(state)
 				for key, value in fresh do
 					state[key] = value
@@ -172,10 +185,36 @@ function Rounds.wrap<T>(rules: T, config: Config): T
 		end
 	end
 
+	if securedOf then
+		-- Winning the round is only winning the match if it cannot be caught up.
+		function out.secured(state: any, seat: number): boolean
+			local series = state.series
+			if not series then
+				return securedOf(state, seat)
+			elseif series.over or series.done or not securedOf(state, seat) then
+				return false
+			end
+			return series.wins[seat] + 1 > series.wins[3 - seat] + series.total - series.round
+		end
+	end
+
+	if idledOf then
+		function out.idled(state: any, seat: number): boolean
+			local series = state.series
+			return idledOf(state, seat) or (series ~= nil and series.idled[seat])
+		end
+	end
+
 	function out.view(state: any, seat: number): any
 		local view = base.view(state, seat)
 		local series = state.series
 		if series then
+			if view.untimed then
+				view.untimed.won = out.secured(state, seat)
+				if view.untimed.ends then
+					view.untimed.ends += series.at
+				end
+			end
 			view.series = {
 				mode = "bestOf",
 				round = series.round,

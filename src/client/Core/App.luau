@@ -308,7 +308,7 @@ function app.practice(gameId: string, warmup: string?)
 	end
 	Router.dismiss()
 	local rounds = if Settings.practised[gameId] then GamePage.rounds(gameId) else nil
-	openMatch(Session.solo(gameId, rounds), warmup)
+	openMatch(Session.solo(gameId, rounds, GamePage.untimed(gameId)), warmup)
 end
 
 -- `level` is ignored for games you practise instead.
@@ -322,7 +322,7 @@ function app.playCpu(gameId: string, level: Types.Level, warmup: string?)
 		return
 	end
 	Router.dismiss()
-	openMatch(Session.cpu(gameId, level, GamePage.rounds(gameId)), warmup)
+	openMatch(Session.cpu(gameId, level, GamePage.rounds(gameId), GamePage.untimed(gameId)), warmup)
 end
 
 function app.warmupKind(): string?
@@ -467,6 +467,11 @@ function app.onRoom(value: Types.Room?)
 	showRoom(value)
 end
 
+-- What was chosen for a game, as a room is asked for it.
+local function roomChoice(gameId: string): { [string]: any }
+	return { gameId = gameId, rounds = GamePage.rounds(gameId), untimed = GamePage.untimed(gameId) }
+end
+
 -- `after` runs once the room for it exists.
 function app.playFriend(gameId: string, after: (() -> ())?)
 	if inLobby() then
@@ -482,11 +487,11 @@ function app.playFriend(gameId: string, after: (() -> ())?)
 	Router.dismiss()
 	task.spawn(function()
 		if Store.get("room") then
-			if call("RoomGame", { gameId = gameId, rounds = GamePage.rounds(gameId) }).ok and after then
+			if call("RoomGame", roomChoice(gameId)).ok and after then
 				after()
 			end
 		else
-			local reply = call("RoomCreate", { gameId = gameId, rounds = GamePage.rounds(gameId) })
+			local reply = call("RoomCreate", roomChoice(gameId))
 			if reply.ok and reply.data then
 				app.onRoom(reply.data)
 				if after then
@@ -513,6 +518,10 @@ end
 -- be chosen back.
 function app.setRoomRounds(gameId: string, rounds: number)
 	task.spawn(call, "RoomGame", { gameId = gameId, rounds = rounds })
+end
+
+function app.setRoomTime(gameId: string, untimed: boolean)
+	task.spawn(call, "RoomGame", { gameId = gameId, untimed = untimed })
 end
 
 function app.rematch()

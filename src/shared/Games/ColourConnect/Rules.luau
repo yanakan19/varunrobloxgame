@@ -4,6 +4,7 @@
 -- Action: { board = which of my boards, lines = { { cells }, ... one per colour } }
 --      or { board = which of my boards, skip = true } after SKIP seconds on it.
 local Rounds = require("../../Rounds")
+local Untimed = require("../../Untimed")
 local Check = require("../../Check")
 local Types = require("../../Types")
 local Board = require("./Board")
@@ -17,9 +18,12 @@ export type State = {
 	since: { number }, -- when they got to it
 	score: { number }, -- boards solved
 	last: { number }, -- when the last one was solved
+	limit: number?,
+	untimed: any,
 }
 
-local Rules = { duration = 120, SKIP = 30 }
+-- Without a time limit there is a last board (LAST), or a run would never end.
+local Rules = { duration = 120, SKIP = 30, LAST = 6 }
 
 local SIZES = { 5, 5, 6 }
 
@@ -55,7 +59,12 @@ function Rules.turn(_state: State): number
 end
 
 function Rules.validate(state: State, seat: number, action: unknown, now: number): boolean
-	if state.over or (state.solo and seat ~= 1) or now > Rules.duration or type(action) ~= "table" then
+	if
+		state.over
+		or (state.solo and seat ~= 1)
+		or now > (state.limit or Rules.duration)
+		or type(action) ~= "table"
+	then
 		return false
 	end
 	local sent = action :: any
@@ -111,7 +120,11 @@ end
 
 -- Only the dots of the board in hand: never a solution, the seed or a later board.
 function Rules.view(state: State, seat: number): any
-	local index = state.at[seat]
+	-- Past the last board of an untimed run, the last one stays up.
+	local function shown(of: number): number
+		return if state.untimed then math.min(state.at[of], Rules.LAST) else state.at[of]
+	end
+	local index = shown(seat)
 	local mine = state.boards[index]
 	local dots = {}
 	for colour, pair in mine.dots do
@@ -125,8 +138,34 @@ function Rules.view(state: State, seat: number): any
 		dots = dots,
 		since = state.since[seat],
 		score = { state.score[1], state.score[2] },
-		theirBoard = if state.solo then nil else state.at[3 - seat],
+		theirBoard = if state.solo then nil else shown(3 - seat),
 	}
 end
 
-return Rounds.wrap(Rules, { choices = { 1, 3 }, usual = 1 })
+local untimed = Untimed.wrap(Rules, {
+	over = function(state: State, seat: number)
+		return state.at[seat] > Rules.LAST
+	end,
+	progress = function()
+		return true -- a solve or a skip, and there are only so many of either
+	end,
+	ahead = function(state: State, seat: number)
+		return state.score[seat] > state.score[3 - seat]
+	end,
+	-- A finished score the other can no longer reach.
+	decided = function(state: any)
+		for seat = 1, 2 do
+			local other = 3 - seat
+			local done = state.untimed.ended[seat] or state.at[seat] > Rules.LAST
+			local left = if state.untimed.ended[other]
+				then 0
+				else math.max(0, Rules.LAST + 1 - state.at[other])
+			if done and state.score[other] + left < state.score[seat] then
+				return true
+			end
+		end
+		return false
+	end,
+})
+
+return Rounds.wrap(untimed, { choices = { 1, 3 }, usual = 1 })

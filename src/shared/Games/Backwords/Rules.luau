@@ -7,6 +7,7 @@
 -- First to fill every row wins. If both run out of lives or the time does, more
 -- rows wins. Practice keeps the seconds taken to fill them all without a hint.
 local Rounds = require("../../Rounds")
+local Untimed = require("../../Untimed")
 local Dictionary = require("../../Words/Dictionary")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
@@ -24,6 +25,8 @@ export type State = {
 	solvedAt: number,
 	over: boolean, -- time ran out
 	solo: boolean,
+	limit: number?,
+	untimed: any,
 }
 
 local LIVES = 6
@@ -186,4 +189,17 @@ function Rules.view(state: State, seat: number): any
 	}
 end
 
-return Rounds.wrap(Rules, { choices = { 1, 3 }, usual = 1, low = true })
+local untimed = Untimed.wrap(Rules, {
+	over = function(state: State, seat: number)
+		return state.lives[seat] <= 0
+	end,
+	-- A row filled or a life spent; a word that is not one is neither.
+	progress = function(_state, _seat, _action, events)
+		return events[1].kind == "fill" or events[1].kind == "miss"
+	end,
+	ahead = function(state: State, seat: number)
+		return #state.words[seat] > #state.words[3 - seat]
+	end,
+})
+
+return Rounds.wrap(untimed, { choices = { 1, 3 }, usual = 1, low = true })

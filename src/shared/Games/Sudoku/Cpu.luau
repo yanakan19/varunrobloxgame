@@ -2,6 +2,7 @@
 -- Solves the grid from what anyone can see, then writes it in at a person's pace.
 -- How quick it is in one match varies, as people do; the level scales it.
 local Rng = require("../../Rng")
+local Untimed = require("../../Untimed")
 local Types = require("../../Types")
 local Board = require("./Board")
 local Rules = require("./Rules")
@@ -41,4 +42,4 @@ function Cpu.next(
 	return math.max(0.5, wait), { cell = cell, value = answer[cell] }
 end
 
-return Cpu
+return Untimed.cpu(Cpu, (Rules :: any).stopped, 0.3)

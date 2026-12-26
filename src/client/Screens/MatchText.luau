@@ -20,6 +20,7 @@ local PLAIN = {
 	cups = "Every cup cleared",
 	limit = "Turn limit reached",
 	time = "Time is up",
+	most = "Higher score wins",
 	points = "Time is up",
 	boxes = "All boxes claimed",
 	full = "The board is full",
@@ -74,6 +75,8 @@ function MatchText.reason(why: string, outcome: Outcome, them: string): string
 		return if won then them .. " ran out of time" else "You ran out of time"
 	elseif why == "forfeit" or why == "left" or why == "quit" or why == "disconnect" then
 		return if won then them .. " left the game" else "You left the game"
+	elseif why == "ahead" then
+		return if won then "You had already won" else them .. " had already won"
 	elseif why == "four" then
 		return if won then "You connected four" else them .. " connected four"
 	elseif why == "line" and outcome ~= "draw" then

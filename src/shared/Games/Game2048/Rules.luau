@@ -5,6 +5,7 @@
 -- A swipe that moves nothing is still counted: a client sends its next swipe before
 -- it has heard where the last new tile landed, so it cannot always know.
 local Rounds = require("../../Rounds")
+local Untimed = require("../../Untimed")
 local Check = require("../../Check")
 local Rng = require("../../Rng")
 local Types = require("../../Types")
@@ -16,7 +17,7 @@ export type Board = {
 	draw: number, -- where this board has got to in the sequence of new tiles
 	stuck: boolean,
 }
-export type State = { solo: boolean, over: boolean, boards: { Board } }
+export type State = { solo: boolean, over: boolean, boards: { Board }, limit: number?, untimed: any }
 export type Step = { from: number, to: number, merge: boolean }
 export type Spawn = { at: number, value: number }
 
@@ -123,7 +124,7 @@ end
 
 function Rules.validate(state: State, seat: number, action: unknown, now: number): boolean
 	local board = state.boards[seat]
-	if state.over or (state.solo and seat ~= 1) or board.stuck or now > Rules.duration then
+	if state.over or (state.solo and seat ~= 1) or board.stuck or now > (state.limit or Rules.duration) then
 		return false
 	end
 	if type(action) ~= "table" then
@@ -191,4 +192,17 @@ function Rules.view(state: State, seat: number): any
 	}
 end
 
-return Rounds.wrap(Rules, { choices = { 1, 3 }, usual = 1 })
+local untimed = Untimed.wrap(Rules, {
+	over = function(state: State, seat: number)
+		return state.boards[seat].stuck
+	end,
+	-- A swipe that moves nothing gets no new tile.
+	progress = function(_state, _seat, _action, events)
+		return events[1].spawn ~= nil
+	end,
+	ahead = function(state: State, seat: number)
+		return state.boards[seat].score > state.boards[3 - seat].score
+	end,
+})
+
+return Rounds.wrap(untimed, { choices = { 1, 3 }, usual = 1 })

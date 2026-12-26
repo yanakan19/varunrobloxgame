@@ -325,7 +325,13 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	-- Input -------------------------------------------------------------------
 
 	local function swipe(dir: number)
-		if not mine or state.over or state.stuck or #pending >= AHEAD or ctx.now() > Rules.duration then
+		if
+			not mine
+			or state.over
+			or state.stuck
+			or #pending >= AHEAD
+			or (not ctx.state.untimed and ctx.now() > Rules.duration)
+		then
 			return
 		end
 		-- with nothing waiting the board is exact, so a swipe into a wall is not sent

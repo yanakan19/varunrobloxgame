@@ -25,6 +25,7 @@ type State = {
 	play: "one" | "mix",
 	gameId: string,
 	rounds: number?,
+	untimed: boolean?,
 	picks: { string },
 	order: "shuffled" | "picked",
 	length: "usual" | "short",
@@ -96,6 +97,7 @@ local function config(lobby: State): Rooms.LobbyConfig
 		play = lobby.play,
 		gameId = lobby.gameId,
 		rounds = lobby.rounds,
+		untimed = lobby.untimed,
 		picks = table.clone(lobby.picks),
 		order = lobby.order,
 		length = lobby.length,
@@ -117,7 +119,10 @@ end
 
 local function choices(room: Rooms.Room): string
 	local lobby = state(room)
-	return `{room.entry.gameId} {lobby.play} {lobby.gameId} {lobby.rounds} {table.concat(lobby.picks, ",")} {lobby.order} {lobby.length}`
+	return `{room.entry.gameId} {lobby.play} {lobby.gameId} {lobby.rounds} {lobby.untimed} {table.concat(
+		lobby.picks,
+		","
+	)} {lobby.order} {lobby.length}`
 end
 
 -- Keeps what is published under the code up to date. Who is in it, the host and the
@@ -222,7 +227,7 @@ local function startGame(room: Rooms.Room)
 	local match: Matches.Match
 	match = Matches.start(gameId, table.clone(room.members), first, function(result)
 		finished(room, match, result)
-	end, roundsFor(lobby, gameId))
+	end, roundsFor(lobby, gameId), lobby.untimed and Settings.untimable[gameId])
 	room.match = match
 	room.phase = "starting"
 	room.startsAt = match.startedAt
@@ -383,6 +388,7 @@ function hooks.new(room, from)
 		play = from.play,
 		gameId = from.gameId,
 		rounds = from.rounds,
+		untimed = from.untimed,
 		picks = table.clone(from.picks),
 		order = from.order,
 		length = from.length,
@@ -424,6 +430,7 @@ function hooks.snapshot(room): Types.Lobby
 		play = lobby.play,
 		gameId = lobby.gameId,
 		rounds = lobby.rounds,
+		untimed = lobby.untimed,
 		picks = table.clone(lobby.picks),
 		order = lobby.order,
 		length = lobby.length,
@@ -624,11 +631,13 @@ local function set(player: Player, payload: any): (any, string?)
 	end
 	local play: any, order: any, length: any = payload.play, payload.order, payload.length
 	local gameId: any = payload.gameId
+	local untimed: any = payload.untimed
 	local list: { string }? = nil
 	if
 		(play ~= nil and play ~= "one" and play ~= "mix")
 		or (order ~= nil and order ~= "shuffled" and order ~= "picked")
 		or (length ~= nil and length ~= "usual" and length ~= "short")
+		or (untimed ~= nil and type(untimed) ~= "boolean")
 	then
 		return nil, "Bad request"
 	end
@@ -651,6 +660,9 @@ local function set(player: Player, payload: any): (any, string?)
 		rounds = value
 	end
 	lobby.gameId, lobby.rounds = game, rounds
+	if untimed ~= nil then
+		lobby.untimed = untimed or nil
+	end
 	lobby.play = play or lobby.play
 	lobby.order = order or lobby.order
 	-- A length picked for the mix replaces the rounds picked for one game.

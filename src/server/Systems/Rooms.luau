@@ -26,6 +26,7 @@ export type LobbyConfig = {
 	play: "one" | "mix",
 	gameId: string,
 	rounds: number?,
+	untimed: boolean?,
 	picks: { string },
 	order: "shuffled" | "picked",
 	length: "usual" | "short",
@@ -47,6 +48,7 @@ export type Room = {
 	code: string,
 	gameId: string,
 	rounds: number?,
+	untimed: boolean?, -- "Time limit: Off"
 	phase: "waiting" | "starting" | "playing" | "after",
 	members: { Types.PlayerInfo },
 	invites: { InviteState },
@@ -241,6 +243,7 @@ function Rooms.snapshot(room: Room): Types.Room
 		rematch = rematch,
 		random = room.random,
 		rounds = room.rounds,
+		untimed = room.untimed,
 		lobby = if room.lobby and Rooms.lobby then Rooms.lobby.snapshot(room) else nil,
 	}
 end
@@ -409,7 +412,7 @@ local function startMatch(room: Room)
 		room.waitingSince = os.clock()
 		Rooms.push(room)
 		changed()
-	end, room.rounds)
+	end, room.rounds, not room.random and room.untimed and Settings.untimable[room.gameId])
 	room.match = match
 	room.phase = "starting"
 	room.startsAt = match.startedAt
@@ -649,7 +652,7 @@ function Rooms.init()
 			return nil, "That game isn't ready yet"
 		end
 		local fine, rounds = Settings.round(gameId, payload.rounds)
-		if not fine then
+		if not fine or not Settings.untimed(gameId, payload.untimed) then
 			return nil, "Bad request"
 		end
 		if Matches.busy(player.UserId) then
@@ -658,6 +661,7 @@ function Rooms.init()
 		Rooms.leave(player.UserId)
 		local room = Rooms.open(gameId, player.UserId)
 		room.rounds = rounds
+		room.untimed = payload.untimed == true or nil
 		Rooms.add(room, player)
 		return Rooms.snapshot(room)
 	end)
@@ -683,19 +687,28 @@ function Rooms.init()
 			return nil, "Finish this match first"
 		end
 		local fine, rounds = Settings.round(gameId, payload.rounds)
-		if not fine then
+		if not fine or not Settings.untimed(gameId, payload.untimed) then
 			return nil, "Bad request"
+		end
+		-- The time limit is the host's to choose; it stays while the game does.
+		local untimed = room.untimed
+		if room.gameId ~= gameId then
+			untimed = nil
+		end
+		if payload.untimed ~= nil and room.members[1].userId == player.UserId then
+			untimed = payload.untimed == true or nil
 		end
 		if payload.rounds == nil and room.gameId == gameId then
 			rounds = room.rounds
 		end
 		if room.random then
-			rounds = nil -- quick match always plays the usual length
+			rounds, untimed = nil, nil -- quick match always plays the usual length, timed
 		end
-		if room.gameId ~= gameId or room.rounds ~= rounds then
+		if room.gameId ~= gameId or room.rounds ~= rounds or room.untimed ~= untimed then
 			room.gameId = gameId
 			room.entry.gameId = gameId
 			room.rounds = rounds
+			room.untimed = untimed
 			table.clear(room.rematch)
 			register(room)
 		end

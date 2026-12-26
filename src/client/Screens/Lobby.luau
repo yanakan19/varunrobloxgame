@@ -487,6 +487,26 @@ function Lobby.open(app: any, first: Types.Room): LobbyScreen
 						"order"
 					)
 					choice("Length", { "Usual", "Short" }, { "usual", "short" }, lobby.length, "length")
+					-- One choice for every game of the mix that can do without a clock.
+					for _, id in lobby.picks do
+						local timing = GamePage.timePicker(
+							box,
+							id,
+							lobby.untimed == true,
+							if host
+								then function(off: boolean)
+									send("LobbySet", { untimed = off })
+								end
+								else nil,
+							n + 1,
+							"For games that allow it"
+						)
+						if timing then
+							n += 1
+							drawn:add(timing)
+							break
+						end
+					end
 				else
 					local row = group(56, "Game")
 					Icons.draw(lobby.gameId, 56, { Parent = row })
@@ -523,6 +543,20 @@ function Lobby.open(app: any, first: Types.Room): LobbyScreen
 					)
 					if rounds then
 						drawn:add(rounds)
+					end
+					local timing = GamePage.timePicker(
+						box,
+						lobby.gameId,
+						lobby.untimed == true,
+						if host
+							then function(off: boolean)
+								send("LobbySet", { untimed = off })
+							end
+							else nil,
+						n + 2
+					)
+					if timing then
+						drawn:add(timing)
 					end
 				end
 			end

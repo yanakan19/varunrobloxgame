@@ -20,7 +20,8 @@ export type Result = { winner: number, reason: string, score: { number }? }
 -- be able to end without it, and `view` includes `solo = true`.
 -- rounds: a chosen length (see shared/Settings), nil for the usual one. A game may ignore
 -- it. Practice (solo) is always one round.
-export type Options = { solo: boolean?, rounds: number? }
+-- untimed: the time limit is off (the games in shared/Settings.untimable).
+export type Options = { solo: boolean?, rounds: number?, untimed: boolean? }
 
 -- `now` is always seconds since the match started. States are plain tables:
 -- string keys or gapless arrays only, no functions, no Instances.
@@ -39,6 +40,9 @@ export type Rules = {
 	clock: ((state: any) -> number)?,
 	result: (state: any) -> Result?,
 	best: ((state: any, seat: Seat) -> number?)?, -- finished games with GameInfo.best: the number to keep, nil if none was earned
+	-- Untimed games: leaving now would still win; ran out the idle limit too soon for XP.
+	secured: ((state: any, seat: Seat) -> boolean)?,
+	idled: ((state: any, seat: Seat) -> boolean)?,
 	view: (state: any, seat: Seat) -> any, -- what this seat may see. Set `score = {a, b}` if there is one
 }
 
@@ -153,6 +157,7 @@ export type Room = {
 	rematch: { number }, -- userIds who asked for another game
 	random: boolean, -- made by matchmaking
 	rounds: number?, -- nil = the usual number
+	untimed: boolean?, -- the host's "Time limit: Off"
 	lobby: Lobby?, -- this room is a party lobby
 }
 -- One game of a lobby's run. winner: a userId, or 0 for nobody.
@@ -167,6 +172,7 @@ export type Lobby = {
 	play: "one" | "mix",
 	gameId: string, -- the game, when playing one
 	rounds: number?,
+	untimed: boolean?, -- for the games that can be played without a time limit
 	picks: { string },
 	order: "shuffled" | "picked",
 	length: "usual" | "short",

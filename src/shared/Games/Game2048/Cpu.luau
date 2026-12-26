@@ -3,6 +3,7 @@
 -- rows that step down evenly. Levels differ in pace and in how often it just swipes
 -- anything. It reads only its own board.
 local Rounds = require("../../Rounds")
+local Untimed = require("../../Untimed")
 local Types = require("../../Types")
 local Rules = require("./Rules")
 
@@ -14,6 +15,9 @@ local LEVELS: { [string]: { low: number, high: number, careless: number } } = {
 	medium = { low = 0.48, high = 0.9, careless = 0.19 },
 	hard = { low = 0.4, high = 0.7, careless = 0.05 },
 }
+
+-- With no time limit speed counts for nothing, so only the care taken differs.
+local UNTIMED_CARELESS: { [string]: number } = { easy = 0.56, medium = 0.19, hard = 0.02 }
 
 -- Highest in the bottom left corner, falling away from it.
 local WEIGHT = { 3, 2, 1, 0, 4, 3, 2, 1, 5, 4, 3, 2, 9, 7, 5, 3 }
@@ -60,8 +64,10 @@ function Cpu.next(
 	end
 	local how = LEVELS[level]
 	local open, best = Cpu.choose(board.cells)
-	local dir = if rng:chance(how.careless) then rng:pick(open) else best
+	local dir = if rng:chance(if state.untimed then UNTIMED_CARELESS[level] else how.careless)
+		then rng:pick(open)
+		else best
 	return rng:range(how.low, how.high), { dir = dir, n = board.moves + 1 }
 end
 
-return Rounds.cpu(Cpu)
+return Rounds.cpu(Untimed.cpu(Cpu, (Rules :: any).stopped, 0.06))

@@ -13,15 +13,15 @@ export type Op =
 	| "SetFlairs" -- {flairs: {id}} (0 to 3, in order) -> {flairs: {id}}
 	| "Summaries" -- {userIds: {number}} (at most 50) -> {players: {PlayerInfo}}, those seen lately
 	| "Leaderboard" -- {board: "all"|gameId, period, scope, friends: {userId}?} -> Leaderboard
-	| "RoomCreate" -- {gameId, rounds?} -> Room
+	| "RoomCreate" -- {gameId, rounds?, untimed?} -> Room
 	| "RoomJoin" -- {code} -> {room: Room?, moving: boolean}
 	| "RoomLeave" -- {} -> nil. During a match this forfeits
-	| "RoomGame" -- {gameId, rounds?} -> nil. Phases waiting/after. In "after" it also counts as asking for a rematch
+	| "RoomGame" -- {gameId, rounds?, untimed? (host only)} -> nil. Phases waiting/after. In "after" it also counts as asking for a rematch
 	| "RoomInvite" -- {userId} -> nil. For someone already in the game, on any server
 	| "InviteReply" -- {id, accept} -> {room: Room?, moving: boolean}
 	| "Rematch" -- {} -> nil
 	| "LobbyCreate" -- {} -> Room with a lobby. RoomLeave leaves it, forfeiting a game in play
-	| "LobbySet" -- host: {play?, gameId?, rounds?, picks? (0..10), order?, length?} -> nil
+	| "LobbySet" -- host: {play?, gameId?, rounds?, untimed?, picks? (0..10), order?, length?} -> nil
 	| "LobbySurprise" -- host: {} -> nil, six games at random
 	| "LobbyReady" -- {on: boolean, rev: number?} -> nil. In "final" it asks to play again
 	| "LobbyPause" -- {} -> nil, between games
@@ -36,8 +36,8 @@ export type Op =
 	| "ShopUse" -- {item, on} -> ShopState plus theme. Themes and styles that are owned
 	| "ShopRefresh" -- {} -> ShopState
 	| "UndoReset" -- {} -> ShopState
-	| "CpuResult" -- {gameId, level, outcome, seconds, score?, value: number?, rounds?} -> {xp: XpGain, best: Best?}
-	| "PracticeResult" -- {gameId, seconds, value: number?, rounds?} -> {xp: XpGain, best: Best?}
+	| "CpuResult" -- {gameId, level, outcome, seconds, score?, value: number?, rounds?, untimed?} -> {xp: XpGain, best: Best?}
+	| "PracticeResult" -- {gameId, seconds, value: number?, rounds?, untimed?} -> {xp: XpGain, best: Best?}
 
 export type PushKind =
 	"room" -- {room: Room?}  nil = you are no longer in a room
