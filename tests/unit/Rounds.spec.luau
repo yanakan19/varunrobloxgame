@@ -119,7 +119,6 @@ local GAMES = {
 	-- choices WordRescue
 	-- choices Minesweeper
 	Knockout = { 1, 3 },
-	-- choices AirHockey
 	-- choices ReactionDuel
 	-- choices Mancala
 	-- choices BlockTower
@@ -145,7 +144,7 @@ local COUNTED = {
 	-- counted WordCross
 	-- counted WordRescue
 	-- counted Minesweeper
-	-- counted AirHockey
+
 	-- counted ReactionDuel
 	-- counted Mancala
 	-- counted BlockTower

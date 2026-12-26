@@ -40,7 +40,7 @@ return function(t)
 		-- group WordCross
 		-- group WordRescue
 		-- group Minesweeper
-		-- group AirHockey
+		{ "AirHockey" },
 		-- group ReactionDuel
 		-- group Mancala
 		-- group BlockTower

@@ -575,7 +575,17 @@ function drawings.Knockout(root, s)
 	box(root, 73, 30, 8, 8, "card", 0, 45)
 end
 
--- icon AirHockey
+function drawings.AirHockey(root)
+	box(root, 50, 50, 66, 92, "card", 0.14)
+	box(root, 50, 50, 66, 3, "opp")
+	box(root, 50, 8, 32, 8, "opp", 0.4)
+	box(root, 50, 92, 32, 8, "you", 0.4)
+	dot(root, 40, 72, 28, "you")
+	dot(root, 40, 72, 10, "onColor")
+	dot(root, 61, 28, 26, "opp")
+	box(root, 61, 28, 9, 9, "onColor", 0.15)
+	dot(root, 58, 52, 14, "ink")
+end
 
 -- icon ReactionDuel
 

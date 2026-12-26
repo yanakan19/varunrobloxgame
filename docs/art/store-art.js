@@ -53,7 +53,7 @@ const games = {
   // tile rescue: WordRescue
   // tile mines: Minesweeper
   knockout: ['#1f8fb8', () => R(22, 46, 140, 130, 18, '#7fc4ec', 7) + R(22, 36, 140, 122, 18, '#e8f8ff', 7) + `<circle cx="92" cy="97" r="30" fill="none" stroke="#9fd2ee" stroke-width="6"/>` + `<path d="M76 118 L122 76" stroke="${K}" stroke-width="9" stroke-linecap="round" stroke-dasharray="1 18"/>` + ball(62, 128, 27, '#4b93ff') + C(62, 128, 10, '#fff', 4) + ball(152, 56, 27, '#ff5d5d') + P('M152 44 L164 56 L152 68 L140 56 Z', '#fff', 4) + `<path d="M166 96 L190 108 M158 108 L174 130" stroke="#fff" stroke-width="7" stroke-linecap="round"/>`],
-  // tile airhockey: AirHockey
+  airhockey: ['#5fd3e8', () => R(34, 14, 132, 172, 26, '#eef8ff', 7) + `<path d="M38 100 H162" stroke="#ff5d5d" stroke-width="7"/><circle cx="100" cy="100" r="27" fill="none" stroke="#3b8bff" stroke-width="7"/>` + R(68, 8, 64, 16, 7, '#ff5d5d', 5) + R(68, 176, 64, 16, 7, '#3b8bff', 5) + ball(72, 144, 31, '#4b93ff') + C(72, 144, 12, '#8cc2ff', 5) + ball(132, 56, 28, '#ff6b5e') + R(122, 46, 20, 20, 5, '#ffaa9f', 5) + C(122, 112, 16, '#2b2733', 6)],
   // tile reaction: ReactionDuel
   // tile mancala: Mancala
   // tile blocktower: BlockTower

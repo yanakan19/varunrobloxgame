@@ -580,7 +580,11 @@ local games: { Types.GameInfo } = {
 		name = "Air Hockey",
 		category = "arcade",
 		blurb = "Hit the puck in",
-		howTo = { "Knock the puck into the other goal." },
+		howTo = {
+			"Drag your mallet to knock the puck into the other goal.",
+			"First to 7 wins, or most goals after 2 minutes.",
+			"Keep it on your side too long and they get it.",
+		},
 	},
 	{
 		id = "OddOneOut",

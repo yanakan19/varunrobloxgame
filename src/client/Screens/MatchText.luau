@@ -55,7 +55,7 @@ local PLAIN = {
 	["all off"] = "Everyone fell off",
 	["most pucks"] = "Most pucks left",
 	["level pucks"] = "Level on pucks",
-	-- reason AirHockey
+	goals = "First to seven",
 	-- reason ReactionDuel
 	-- reason Mancala
 	-- reason BlockTower

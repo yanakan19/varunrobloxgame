@@ -43,7 +43,7 @@ return function(t)
 				-- sheet Shuffleboard
 				"play-archery",
 				"play-knockout",
-				-- sheet AirHockey
+				"play-airhockey",
 				-- sheet BlockTower
 			}
 		do

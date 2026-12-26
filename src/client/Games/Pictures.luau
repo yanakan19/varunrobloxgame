@@ -61,7 +61,10 @@ pieces.iceSlab = piece("knockout", 0, 0, 640, 690) -- Knockout (play-knockout.js
 pieces.iceWater = piece("knockout", 0, 700, 320, 320)
 pieces.puckYou = piece("knockout", 660, 0, 200, 200)
 pieces.puckOpp = piece("knockout", 660, 210, 200, 200)
--- pieces AirHockey
+pieces.airTable = piece("airhockey", 0, 0, 600, 960) -- Air Hockey (play-airhockey.js)
+pieces.airMalletYou = piece("airhockey", 620, 0, 200, 200)
+pieces.airMalletOpp = piece("airhockey", 620, 220, 200, 200)
+pieces.airPuck = piece("airhockey", 620, 440, 128, 128)
 -- pieces BlockTower
 pieces.worldMap = piece("map", 0, 0, 1024, 512) -- Map Pin's world (map.js)
 pieces.laneArt = piece("bowling", 0, 0, 600, 960)

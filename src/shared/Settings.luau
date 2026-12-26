@@ -137,7 +137,6 @@ rounds(3, { 3, 5, 10 }, { "Archery" }) -- turns of three arrows: nine usually
 -- rounds WordRescue
 -- rounds Minesweeper
 rounds(1, { 1, 3 }, { "Knockout" })
--- rounds AirHockey
 -- rounds ReactionDuel
 -- rounds Mancala
 -- rounds BlockTower
