@@ -2,6 +2,16 @@
 
 Written by `tools/release.py` from `src/shared/Versions.json`.
 
+## 1.4: Watch and Play
+
+26 December 2026
+
+- New: Archery, Air Hockey, Knockout, Block Tower, Colour Sort and Word Cross
+- See your opponent aim before their shot
+- Play without a time limit
+- Better Tank Duel, Penalty Shootout, Cup Pong and 8 Ball Pool
+- Invites stay on screen, and lots of fixes
+
 ## 1.3: Quick Play Games
 
 26 December 2026
