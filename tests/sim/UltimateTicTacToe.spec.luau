@@ -21,6 +21,68 @@ return function(t)
 	}
 
 	for _, screen in SCREENS do
+		t.test(`pressing shows where they are sent, and How to Play draws it ({screen[1]})`, function()
+			local world = t.World.new()
+			local server = world:startServer()
+			local c = server:join({ UserId = 1, Name = "Robin", viewport = screen[2] })
+			world:advance(3)
+			local client = c.ctx.playerScripts.Client
+			local Theme = c:require(client.Ui.Theme)
+			local HowTo = c:require(client.Screens.HowTo)
+			local Session = c:require(client.Core.Session)
+			local Match = c:require(client.Screens.Match)
+			local app =
+				{ overlay = c.gui, versus = {}, warmupKind = function() end, roomCode = function() end }
+			c:run(function()
+				Theme.set(if screen[1] == "pc" then "light" else "dark")
+				Match.open(app, Session.cpu("UltimateTicTacToe", "easy"), nil)
+			end)
+			world:advance(4.5) -- the first time, How to Play is up by itself
+			c:shot(`ultimate_{screen[1]}_howto`)
+			c:tap(c:find({ Name = "GotIt" }))
+			world:advance(5) -- the countdown
+			for _ = 1, 40 do
+				if c:findText("Your turn") then
+					break
+				end
+				world:advance(0.25)
+			end
+			world:advance(0.5)
+			local function panel(i)
+				return c:find({ Name = "Small" .. i })
+			end
+			local board = 1
+			while not panel(board):GetAttribute("Lit") do
+				board += 1
+			end
+			-- the top right square of a board that is in play
+			local square
+			for _, s in { 3, 1, 7, 9 } do
+				local cell = c:find({ Name = "Cell" .. ((board - 1) * 9 + s) })
+				if not cell:FindFirstChild("Cross") and not cell:FindFirstChild("Ring") then
+					square = s
+					break
+				end
+			end
+			local cell = c:find({ Name = "Cell" .. ((board - 1) * 9 + square) })
+			local at = cell.AbsolutePosition + cell.AbsoluteSize / 2
+			local lit = {}
+			world.sched:delay(c.ctx, 0.3, function()
+				for i = 1, 9 do
+					if c:find({ Name = "Sends" .. i }) then
+						table.insert(lit, i)
+					end
+				end
+				c:shot(`ultimate_{screen[1]}_sends`)
+			end)
+			c:drag({ at, at }, 0.6)
+			t.eq(lit, { square })
+			for i = 1, 9 do
+				t.eq(c:find({ Name = "Sends" .. i }), nil, "the light stayed")
+			end
+			t.ok(cell:FindFirstChild("Cross") or cell:FindFirstChild("Ring"), "nothing was placed")
+		end)
+
 		for _, theme in { "light", "dark" } do
 			t.test(`ultimate {screen[1]} {theme}`, function()
 				local world = t.World.new()

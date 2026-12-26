@@ -48,9 +48,40 @@ local function clock(tile: Frame)
 	shape(tile, 37, 35, 14, 4, "brand").Rotation = 30
 end
 
+-- Ultimate Tic-Tac-Toe: a move in a top right square, and the top right board
+-- it sends them to.
+local function sends(tile: Frame)
+	for i = 0, 8 do
+		local x, y = 13 + i % 3 * 19, 13 + i // 3 * 19
+		local board = shape(tile, x, y, 17, 17, if i == 2 then "opp" else "card")
+		board.Name = "Board" .. (i + 1)
+		local corner = board:FindFirstChildOfClass("UICorner") :: UICorner
+		corner.CornerRadius = UDim.new(0, 3)
+		if i == 3 then
+			for square = 0, 8 do
+				local mark = square == 2
+				local size = if mark then 5 else 3
+				shape(
+					tile,
+					x - 5 + square % 3 * 5,
+					y - 5 + square // 3 * 5,
+					size,
+					size,
+					if mark then "you" else "quiet"
+				)
+			end
+		end
+	end
+	local arrow = shape(tile, 34, 24, 26, 3, "text")
+	arrow.Rotation = -32
+	shape(tile, 44, 18, 8, 3, "text").Rotation = 8
+	shape(tile, 42, 22, 3, 8, "text").Rotation = 16
+end
+
 local LINES: { [string]: { Picture } } = {
 	FourInARow = { drop, line },
 	FiveInARow = { drop, line },
+	UltimateTicTacToe = { [2] = sends },
 }
 
 local function step(content: Frame, order: number, text: string, picture: Picture)

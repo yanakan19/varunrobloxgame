@@ -166,6 +166,46 @@ return function(t)
 		end)
 	end
 
+	for _, screen in SIZES do
+		local name, viewport, theme = screen[1], screen[2], screen[3]
+		t.test(`a right row glows, a wrong one says nothing ({name})`, function()
+			local s = boot(viewport, theme)
+			s.open(function()
+				return s.Session.solo("Sudoku", 9)
+			end)
+			local solution = answer(s, 9)
+			-- the row with the fewest to fill
+			local best
+			for row = 0, 8 do
+				local open = {}
+				for i = row * 9 + 1, row * 9 + 9 do
+					if s.find("Cell" .. i).Text == "" then
+						table.insert(open, i)
+					end
+				end
+				if #open > 0 and (not best or #open < #best) then
+					best = open
+				end
+			end
+			for n, i in best do
+				s.tap("Cell" .. i)
+				if n < #best then
+					s.tap("Key" .. solution[i])
+				end
+			end
+			local last = best[#best]
+			s.tap("Key" .. (solution[last] % 9 + 1))
+			s.world:advance(0.3)
+			t.eq(s.find("Glow"), nil, "a wrong row gave itself away")
+			s.tap("Key" .. solution[last])
+			t.ok(s.find("Glow"), "no glow")
+			s.c:shot(`sudoku_{name}_glow`)
+			s.world:advance(2)
+			t.eq(s.find("Glow"), nil, "the glow stayed")
+			s.tap("Cell" .. last) -- the grid still takes taps
+		end)
+	end
+
 	t.test("the chosen difficulty is what practice plays", function()
 		local world = t.World.new()
 		local server = world:startServer()

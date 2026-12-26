@@ -77,6 +77,14 @@ t.test("the view sends a cell and four names, the answer only at the reveal", fu
 	t.eq(view.score, { 0, 0 })
 	t.eq(view.shape, Countries.byId[round.id].cell)
 	t.eq(#view.choices, 4)
+	local last = 0
+	for _, sheet in view.sheets do
+		t.ok(sheet > last and sheet <= 8, "sheets out of order")
+		last = sheet
+	end
+	for _, one in s.rounds do
+		t.ok(table.find(view.sheets, (Countries.byId[one.id].cell - 1) // 16 + 1), "a sheet is missing")
+	end
 	t.serialisable(view)
 	pick(s, 1, false, 2)
 	t.eq(Rules.view(s, 1).reveal.answer, round.answer)

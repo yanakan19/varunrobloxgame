@@ -1,6 +1,7 @@
 --!strict
--- Stones sit on the points of a 13 by 13 grid. Points are too close together to
--- tap reliably, so touch aims a ghost stone and confirms it; a mouse just clicks.
+-- Stones sit on the points of a 13 by 13 grid. A tap or click places at once. A
+-- finger that holds or drags lifts a ghost stone above itself to aim with, and
+-- letting go places it where the ghost is; sliding off the board cancels.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 
@@ -9,7 +10,6 @@ local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
 local Sound = require(script.Parent.Parent.Ui.Sound)
-local Theme = require(script.Parent.Parent.Ui.Theme)
 local Rules = require(ReplicatedStorage.Shared.Games.FiveInARow.Rules)
 local Types = require(ReplicatedStorage.Shared.Types)
 
@@ -17,9 +17,12 @@ local View = {}
 
 local SIZE = Rules.SIZE
 local STEP = 1 / SIZE -- the margin round the grid is half a step
--- The Place button may use this much under the area before the board gives way.
-local ROOM_BELOW, ROOM_WIDE = 44, 16
-local BUTTON_SPACE = 52
+local HOLD = 0.25 -- seconds before a still finger starts aiming
+local SLOP = 16 -- px a finger may wander and still be a tap
+local LIFT, LEAST_LIFT = 2, 52 -- the ghost rides this many points (or px) above
+-- How far, in points, the pointer goes from the ghost before the ghost follows:
+-- more than half, so a finger rolling as it lifts does not move the stone.
+local STICK = 0.65
 
 local function columnOf(cell: number): number
 	return (cell - 1) % SIZE + 1
@@ -60,8 +63,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local aim: number? = nil -- the point the ghost is on
 	local press: InputObject? = nil
 	local pressAt = Vector3.zero
-	local nudgeFrom: number? = nil -- set while a finger drags an existing ghost
-	local moved = false
+	local lifted = false -- the ghost is above the finger
 	local touch = UserInputService.TouchEnabled
 
 	local root = maid:add(Kit.group({ Name = "FiveInARow", Parent = ctx.parent }))
@@ -115,9 +117,6 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	fade(ghost, 0.35)
 	ghost.Visible = false
 
-	-- Only touch screens need the button; its space is kept so the board never jumps.
-	local place: TextButton? = nil
-
 	local function canPlay(): boolean
 		return mine and not predicted and not current.done and current.turn == ctx.seat
 	end
@@ -132,14 +131,6 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			hairX.Size = UDim2.new(1 - STEP, 0, 0, 2)
 			hairY.Position = UDim2.fromScale((columnOf(cell) - 0.5) * STEP, 0.5)
 			hairY.Size = UDim2.new(0, 2, 1 - STEP, 0)
-		end
-		local button = place
-		if button then
-			button.Text = if cell then "Place" else "Tap a point"
-			Theme.bind(button, {
-				BackgroundColor3 = if cell then "ink" else "well",
-				TextColor3 = if cell then "onInk" else "quiet",
-			})
 		end
 	end
 
@@ -227,61 +218,30 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		ctx.act({ cell = cell })
 	end
 
-	if touch then
-		place = Kit.new("TextButton", {
-			Name = "Place",
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Size = UDim2.fromOffset(150, 48),
-			TextSize = 16,
-			FontFace = Theme.Bold,
-			Corner = 14,
-			Parent = root,
-		}) :: TextButton
-		local button = place :: TextButton
-		Motion.press(button)
-		button.Activated:Connect(play)
-	end
-
-	-- The board stays in the middle of the area. The button goes under it, or at
-	-- its right when that leaves the board larger.
+	-- A square in the middle of the area.
 	local function layout()
-		local w, h = root.AbsoluteSize.X, root.AbsoluteSize.Y
-		local button = place
-		local side = math.min(w, h)
-		local beside = false
-		if button then
-			local room = if w > h then ROOM_WIDE else ROOM_BELOW
-			local below = math.min(w, h - 2 * math.max(0, BUTTON_SPACE - room))
-			local across = math.min(h, w - 2 * 112)
-			beside = across > below
-			side = if beside then across else below
-		end
-		square.Position = UDim2.fromScale(0.5, 0.5)
+		local side = math.min(root.AbsoluteSize.X, root.AbsoluteSize.Y)
 		square.Size = UDim2.fromOffset(side, side)
-		if button then
-			if beside then
-				button.Size = UDim2.fromOffset(100, 48)
-				button.Position = UDim2.fromOffset((w + side) / 2 + 62, h / 2)
-			else
-				button.Size = UDim2.fromOffset(150, 44)
-				button.Position = UDim2.fromOffset(w / 2, (h + side) / 2 + 28)
-			end
-		end
 	end
 	maid:add(root:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout))
 
-	local function pointAt(position: Vector3): (number, number)
+	-- A screen position in grid units: point (column, row) is the middle of its unit.
+	local function units(position: Vector3): (number, number)
 		local x = (position.X - square.AbsolutePosition.X) / math.max(1, square.AbsoluteSize.X)
 		local y = (position.Y - square.AbsolutePosition.Y) / math.max(1, square.AbsoluteSize.Y)
-		return math.floor(x * SIZE) + 1, math.floor(y * SIZE) + 1
+		return x * SIZE, y * SIZE
 	end
 
-	local function cellAt(position: Vector3): number?
-		local column, row = pointAt(position)
+	local function cellOf(x: number, y: number): number?
+		local column, row = math.floor(x) + 1, math.floor(y) + 1
 		if column < 1 or column > SIZE or row < 1 or row > SIZE then
 			return nil
 		end
 		return (row - 1) * SIZE + column
+	end
+
+	local function cellAt(position: Vector3): number?
+		return cellOf(units(position))
 	end
 
 	local function aimAt(cell: number?)
@@ -289,6 +249,26 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			aim = cell
 			refresh()
 		end
+	end
+
+	-- Moves the ghost to follow the press, above a finger that is aiming.
+	local function follow(position: Vector3)
+		local x, y = units(position)
+		if lifted then
+			y -= math.max(LIFT, LEAST_LIFT * SIZE / math.max(1, square.AbsoluteSize.Y))
+		end
+		local now = aim
+		if now and math.abs(x - columnOf(now) + 0.5) < STICK and math.abs(y - rowOf(now) + 0.5) < STICK then
+			return
+		end
+		aimAt(cellOf(x, y))
+	end
+
+	local function lift(position: Vector3)
+		lifted = true
+		aim = nil
+		follow(position)
+		refresh()
 	end
 
 	local surface: TextButton = Kit.new("TextButton", {
@@ -301,24 +281,26 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	surface.InputBegan:Connect(function(input: InputObject)
 		local kind = input.UserInputType
-		if kind == Enum.UserInputType.MouseMovement then
+		if kind == Enum.UserInputType.MouseMovement and not press then
 			aimAt(cellAt(input.Position))
 		end
 		if kind ~= Enum.UserInputType.Touch and kind ~= Enum.UserInputType.MouseButton1 then
 			return
 		end
-		if not canPlay() then
+		if press or not canPlay() then
 			return
 		end
-		press, pressAt, moved, nudgeFrom = input, input.Position, false, nil
-		if kind == Enum.UserInputType.Touch and aim and ghost.Visible then
-			local column, row = pointAt(input.Position)
-			if math.abs(column - columnOf(aim)) <= 1 and math.abs(row - rowOf(aim)) <= 1 then
-				nudgeFrom = aim -- on the ghost: drag to nudge, lift to place
-				return
-			end
-		end
+		press, pressAt, lifted = input, input.Position, false
+		aim = nil
 		aimAt(cellAt(input.Position))
+		refresh()
+		if kind == Enum.UserInputType.Touch then
+			task.delay(HOLD, function()
+				if press == input and not lifted then
+					lift(pressAt)
+				end
+			end)
+		end
 	end)
 	surface.InputChanged:Connect(function(input: InputObject)
 		if input.UserInputType == Enum.UserInputType.MouseMovement and not press then
@@ -347,34 +329,25 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if not held(input) then
 			return
 		end
-		local delta = input.Position - pressAt
-		moved = moved or delta.Magnitude > 8
-		local from = nudgeFrom
-		if from then
-			if moved then
-				local step = math.max(1, square.AbsoluteSize.X / SIZE)
-				local column = math.clamp(columnOf(from) + math.round(delta.X / step), 1, SIZE)
-				local row = math.clamp(rowOf(from) + math.round(delta.Y / step), 1, SIZE)
-				aimAt((row - 1) * SIZE + column)
+		if (press :: InputObject).UserInputType ~= Enum.UserInputType.Touch then
+			if cellAt(input.Position) then
+				follow(input.Position)
+			else
+				aimAt(nil)
 			end
-		else
-			aimAt(cellAt(input.Position))
+		elseif lifted then
+			follow(input.Position)
+		elseif (input.Position - pressAt).Magnitude > SLOP then
+			lift(input.Position)
 		end
 	end))
+	-- The stone goes where the ghost was, not where the release happened to be.
 	maid:add(UserInputService.InputEnded:Connect(function(input: InputObject)
 		if not held(input) then
 			return
 		end
-		local first = press :: InputObject
-		local confirm: boolean
-		if first.UserInputType == Enum.UserInputType.Touch then
-			confirm = nudgeFrom ~= nil and not moved
-		else
-			local cell = cellAt(input.Position)
-			confirm = cell ~= nil and cell == aim
-		end
-		press, nudgeFrom = nil, nil
-		if confirm then
+		press, lifted = nil, false
+		if input.UserInputState ~= Enum.UserInputState.Cancel then
 			play()
 		end
 	end))

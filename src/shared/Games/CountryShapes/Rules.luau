@@ -9,6 +9,7 @@ local Countries = require("./Countries")
 export type State = Flags.State
 
 local Rules = table.clone(Flags)
+local PER_SHEET = 16 -- outlines on one picture (docs/art/icons/shapes.js)
 
 -- Three wrong names for `answer`: from its part of the world, and about its size,
 -- so that neither gives it away.
@@ -68,6 +69,17 @@ function Rules.view(state: State, seat: number): any
 	end
 	-- The outline's cell is a shuffled number: it carries no name.
 	view.shape = Countries.byId[round.id].cell
+	-- The picture sheets this match uses, to fetch early: sorted, so it does not
+	-- say which round is on which.
+	local used = {}
+	for _, one in state.rounds do
+		local sheet = (Countries.byId[one.id].cell - 1) // PER_SHEET + 1
+		if not table.find(used, sheet) then
+			table.insert(used, sheet)
+		end
+	end
+	table.sort(used)
+	view.sheets = used
 	view.choices = names
 	return view
 end

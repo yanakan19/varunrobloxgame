@@ -1,7 +1,9 @@
 --!strict
--- Map Pin: the place asked for, the world map and a Confirm button. A tap drops
--- the pin and a drag moves it; zoomed in, dragging elsewhere moves the map. The
--- map is one equirectangular rectangle, so a point on it is a latitude and a
+-- Map Pin: the place asked for, the world map and a Confirm button. The pin
+-- starts in the middle; a tap puts it anywhere and a drag moves it; zoomed in,
+-- dragging elsewhere moves the map. Two sliders (and the arrow keys) nudge it: the
+-- further one is pulled the faster it goes, and it springs back. A pin nobody
+-- touched or confirmed is no answer. The map is one equirectangular rectangle, so a point on it is a latitude and a
 -- longitude by proportion alone, at every size and zoom.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -22,9 +24,25 @@ local MOST = 3 -- zoom
 local STEP = 1.5 -- per press of + or -
 local SLOP = 8 -- px a press may wander and still be a tap
 local REACH = 28 -- px from your pin that still picks it up
-local TOP = 54 -- dots, question and timer
+local TOP, TIGHT_TOP = 54, 44 -- dots, question and timer
 local STATUS = 38
 local BAR = 50
+local CONTROLS = 2 * BAR - 2 -- zoom, the sliders and Confirm
+local SHORT = 340 -- an area lower than this gives the status lines to the map
+local KNOB = 30
+local THROW = 50 -- px of pull for full speed, where a track is shorter than that
+local REST = 0.06 -- of the pull, ignored
+-- A slider's speed in screen px a second: a crawl near the middle, for the last touch.
+local SLOW, FAST = 8, 172
+-- An arrow key moves one px, then after a moment runs, gathering speed.
+local KEY_WAIT, KEY_SPEED, KEY_GAIN, KEY_MOST = 0.25, 20, 120, 180
+
+local ARROWS: { [Enum.KeyCode]: Vector2 } = {
+	[Enum.KeyCode.Up] = Vector2.new(0, -1),
+	[Enum.KeyCode.Down] = Vector2.new(0, 1),
+	[Enum.KeyCode.Left] = Vector2.new(-1, 0),
+	[Enum.KeyCode.Right] = Vector2.new(1, 0),
+}
 
 local KEYS = {
 	Enum.KeyCode.Return,
@@ -45,6 +63,15 @@ type Press = {
 	moved: boolean,
 	pin: boolean, -- moves the pin, not the map
 	before: any, -- the pin as it was, should this turn out to be a pinch
+	untouched: boolean,
+}
+
+type Slider = {
+	box: TextButton,
+	knob: Frame,
+	along: Vector2, -- (1, 0) or (0, 1)
+	input: InputObject?,
+	value: number, -- -1 to 1
 }
 
 local function acrossOf(lon: number): number
@@ -70,7 +97,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local shownRound = 0
 	local revealed = 0
 	local draft: any = nil -- my pin, before and after it is locked
+	local touched = false -- only a pin that was moved counts when time runs out
 	local locked = false
+	local tight = false -- a short screen: no status lines while asking
 	local zoom = 1
 	local centre = Vector2.new(0.5, 0.5) -- the map point in the middle, 0..1
 	local press: Press? = nil
@@ -115,12 +144,22 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		Parent = track,
 	})
 
+	-- On a short screen it takes the dots' place.
+	local notice = Kit.text("", 12, {
+		Name = "Notice",
+		Size = UDim2.new(1, 0, 0, 12),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Visible = false,
+		Theme = { TextColor3 = "opp" },
+		Parent = root,
+	})
+
 	-- The window on the map -------------------------------------------------------
 
 	local window = Kit.new("Frame", {
 		Name = "Window",
 		Position = UDim2.fromOffset(0, TOP),
-		Size = UDim2.new(1, 0, 1, -(TOP + STATUS + BAR + 6)),
+		Size = UDim2.new(1, 0, 1, -(TOP + STATUS + CONTROLS + 6)),
 		BackgroundTransparency = 1,
 		ClipsDescendants = true,
 		Parent = root,
@@ -205,27 +244,76 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	-- Under the map ---------------------------------------------------------------
 
-	local function line(name: string, order: number): TextLabel
+	local function line(name: string): TextLabel
 		return Kit.text("", Theme.Size.Label, {
 			Name = name,
 			AnchorPoint = Vector2.new(0, 1),
-			Position = UDim2.new(0, 0, 1, -(BAR + 4) - (2 - order) * 18),
 			Size = UDim2.new(1, 0, 0, 18),
 			TextXAlignment = Enum.TextXAlignment.Center,
 			Parent = root,
 		})
 	end
-	local first, second = line("Line1", 1), line("Line2", 2)
+	local first, second = line("Line1"), line("Line2")
 
-	local function key(name: string, text: string, x: UDim, width: UDim, onClick: () -> ())
+	local controls = Kit.group({
+		Name = "Controls",
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -1),
+		Size = UDim2.new(1, 0, 0, CONTROLS),
+		Parent = root,
+	})
+	Kit.new("UISizeConstraint", { MaxSize = Vector2.new(440, CONTROLS), Parent = controls })
+
+	local function key(name: string, text: string, position: UDim2, size: UDim2, onClick: () -> ())
 		return Kit.button(text, "plain", onClick, {
 			Name = name,
-			AnchorPoint = Vector2.new(0, 1),
-			Position = UDim2.new(x, UDim.new(1, -1)),
-			Size = UDim2.new(width, UDim.new(0, BAR - 2)),
-			Parent = root,
+			Position = position,
+			Size = size,
+			Parent = controls,
 		})
 	end
+
+	-- A track with a knob in the middle and an arrow head at each end.
+	local function slider(name: string, along: Vector2, position: UDim2, size: UDim2): Slider
+		local box = Kit.new("TextButton", {
+			Name = name,
+			Text = "",
+			AutoButtonColor = false,
+			Position = position,
+			Size = size,
+			Corner = Theme.Corner.key,
+			Theme = { BackgroundColor3 = "well" },
+			Parent = controls,
+		})
+		for _, side in { -1, 1 } do
+			local at = Vector2.new(0.5, 0.5) + along * side * 0.5
+			Kit.text(if side < 0 then "‹" else "›", 24, {
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(at.X, -side * along.X * 12, at.Y, -side * along.Y * 12),
+				Size = UDim2.fromOffset(20, 24),
+				Rotation = along.Y * 90,
+				TextXAlignment = Enum.TextXAlignment.Center,
+				TextTruncate = Enum.TextTruncate.None,
+				Theme = { TextColor3 = "quiet" },
+				Parent = box,
+			})
+		end
+		local knob = Kit.new("Frame", {
+			Name = "Knob",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(KNOB, KNOB),
+			Corner = 1,
+			Theme = { BackgroundColor3 = "ink" },
+			Parent = box,
+		})
+		return { box = box, knob = knob, along = along, input = nil, value = 0 }
+	end
+
+	local sliders = {
+		slider("SlideX", Vector2.new(1, 0), UDim2.fromOffset(54, 0), UDim2.new(1, -108, 0, BAR - 4)),
+		slider("SlideY", Vector2.new(0, 1), UDim2.new(1, -48, 0, 0), UDim2.fromOffset(48, CONTROLS - 2)),
+	}
 
 	-- Layout ----------------------------------------------------------------------
 
@@ -262,6 +350,39 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				Parent = lines,
 			})
 		end
+	end
+
+	-- Where the lines and controls go: less room is kept for words on a short screen.
+	local function arrange()
+		tight = root.AbsoluteSize.Y > 0 and root.AbsoluteSize.Y < SHORT
+		local top = if tight then TIGHT_TOP else TOP
+		local below = CONTROLS + (if tight then 4 else STATUS + 6)
+		window.Position = UDim2.fromOffset(0, top)
+		window.Size = UDim2.new(1, 0, 1, -(top + below))
+		local reveal = state.phase == "reveal"
+		for i, label in { first, second } do
+			if tight then
+				-- Beside the zoom buttons, where the sliders were.
+				label.Visible = reveal
+				label.Position = UDim2.new(0, 54, 1, -(CONTROLS - 24 - i * 22))
+				label.Size = UDim2.new(1, -54, 0, 18)
+			else
+				label.Visible = true
+				label.Position = UDim2.new(0, 0, 1, -(CONTROLS + 4) - (2 - i) * 18)
+				label.Size = UDim2.new(1, 0, 0, 18)
+			end
+		end
+		for _, one in sliders do
+			one.box.Visible = not (tight and reveal)
+		end
+		local confirm = controls:FindFirstChild("Confirm") :: TextButton?
+		if confirm then
+			confirm.Visible = not (tight and reveal)
+		end
+		local told = tight and not reveal and not solo and state.opponentLocked == true
+		notice.Text = opponent .. " has locked in"
+		notice.Visible = told
+		dots.Visible = not told
 	end
 
 	local function layout()
@@ -333,11 +454,11 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	-- Buttons ---------------------------------------------------------------------
 
-	key("ZoomOut", "−", UDim.new(0, 1), UDim.new(0, 48), function()
-		zoomStep(1 / STEP)
-	end)
-	key("ZoomIn", "+", UDim.new(0, 57), UDim.new(0, 48), function()
+	key("ZoomIn", "+", UDim2.fromOffset(0, 0), UDim2.fromOffset(48, 44), function()
 		zoomStep(STEP)
+	end)
+	key("ZoomOut", "−", UDim2.fromOffset(0, 52), UDim2.fromOffset(48, 44), function()
+		zoomStep(1 / STEP)
 	end)
 
 	local confirmButton: TextButton
@@ -347,7 +468,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	end
 
 	local function confirm()
-		if not canPin() or not draft then
+		if not canPin() then
 			return
 		end
 		locked = true
@@ -357,7 +478,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	end
 
 	local function words()
-		local ready = canPin() and draft ~= nil
+		local ready = canPin()
 		confirmButton.Text = if locked then "Locked in" else "Confirm pin"
 		Theme.bind(confirmButton, {
 			BackgroundColor3 = if ready then "accent" else "card",
@@ -366,8 +487,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if state.phase == "ask" then
 			first.Text = if locked
 				then (if solo then "Locked in" else "Waiting for " .. opponent)
-				elseif draft then "Drag to adjust, then confirm"
-				else "Tap the map to drop your pin"
+				elseif touched then "Drag to adjust, then confirm"
+				else "Tap the map or use the sliders"
 			Theme.bind(first, { TextColor3 = "text" })
 			local told = state.opponentLocked and not solo
 			second.Text = if told
@@ -387,10 +508,16 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 	end
 
-	confirmButton = key("Confirm", "Confirm pin", UDim.new(0, 113), UDim.new(1, -114), function()
-		confirm()
-		words()
-	end)
+	confirmButton = key(
+		"Confirm",
+		"Confirm pin",
+		UDim2.fromOffset(54, BAR),
+		UDim2.new(1, -108, 0, BAR - 2),
+		function()
+			confirm()
+			words()
+		end
+	)
 
 	-- Pointing ----------------------------------------------------------------------
 
@@ -412,9 +539,115 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	end
 
 	local function drop(point: Vector2)
-		draft = at(point)
+		draft, touched = at(point), true
 		layout()
 		words()
+	end
+
+	-- Moves the pin by screen pixels, so it goes as fast at every zoom; zoomed in,
+	-- the map keeps it in the middle.
+	local function nudge(by: Vector2)
+		local size = world.AbsoluteSize
+		if not canPin() or size.X <= 0 then
+			return
+		end
+		local u = math.clamp(acrossOf(draft.lon) + by.X / size.X, 0, 1)
+		local v = math.clamp(downOf(draft.lat) + by.Y / size.Y, 0, 1)
+		draft = { lat = 90 - v * 180, lon = u * 360 - 180 }
+		if zoom > 1 then
+			centre = Vector2.new(u, v)
+		end
+		local was = touched
+		touched = true
+		layout()
+		if not was then
+			words()
+		end
+	end
+
+	-- Sliders -----------------------------------------------------------------------
+
+	local function travel(one: Slider): number
+		return math.max(1, (one.box.AbsoluteSize:Dot(one.along) - KNOB) / 2)
+	end
+
+	local function pull(one: Slider, input: InputObject)
+		local from = screenPoint(input) - one.box.AbsolutePosition - one.box.AbsoluteSize / 2
+		one.value = math.clamp(from:Dot(one.along) / math.max(THROW, travel(one)), -1, 1)
+		one.knob.Position =
+			UDim2.new(0.5, one.along.X * one.value * travel(one), 0.5, one.along.Y * one.value * travel(one))
+	end
+
+	local function letGo(one: Slider)
+		one.input, one.value = nil, 0
+		Motion.to(one.knob, 0.15, { Position = UDim2.fromScale(0.5, 0.5) })
+	end
+
+	for _, one in sliders do
+		maid:add(one.box.InputBegan:Connect(function(input: InputObject)
+			local kind = input.UserInputType
+			if one.input or not canPin() then
+				return
+			end
+			if kind == Enum.UserInputType.Touch or kind == Enum.UserInputType.MouseButton1 then
+				one.input = input
+				pull(one, input)
+			end
+		end))
+	end
+	maid:add(UserInputService.InputChanged:Connect(function(input: InputObject)
+		for _, one in sliders do
+			local held = one.input
+			if
+				held
+				and (
+					input == held
+					or held.UserInputType == Enum.UserInputType.MouseButton1
+						and input.UserInputType == Enum.UserInputType.MouseMovement
+				)
+			then
+				pull(one, input)
+			end
+		end
+	end))
+	maid:add(UserInputService.InputEnded:Connect(function(input: InputObject)
+		for _, one in sliders do
+			local held = one.input
+			if held and (input == held or input.UserInputType == Enum.UserInputType.MouseButton1) then
+				letGo(one)
+			end
+		end
+	end))
+
+	local arrows: { [Enum.KeyCode]: number } = {} -- seconds each has been held
+	local bound = {}
+	for code in ARROWS do
+		table.insert(bound, code)
+	end
+	Keys.bind(maid, bound, function(code)
+		arrows[code] = 0
+		nudge(ARROWS[code])
+	end, function(code)
+		arrows[code] = nil
+	end)
+
+	local function steer(dt: number)
+		local by = Vector2.zero
+		for _, one in sliders do
+			local amount = (math.abs(one.value) - REST) / (1 - REST)
+			if amount > 0 then
+				by += one.along * (math.sign(one.value) * (SLOW * amount + FAST * amount ^ 3))
+			end
+		end
+		for code, held in arrows do
+			arrows[code] = held + dt
+			if held + dt > KEY_WAIT then
+				by += ARROWS[code] * math.min(KEY_MOST, KEY_SPEED + KEY_GAIN * (held + dt - KEY_WAIT))
+			end
+		end
+		if by ~= Vector2.zero then
+			nudge(by * dt)
+		end
 	end
 
 	maid:add(touch.InputBegan:Connect(function(input: InputObject)
@@ -432,6 +665,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			moved = false,
 			pin = canPin() and (onPin or zoom == 1),
 			before = draft,
+			untouched = not touched,
 		}
 	end))
 
@@ -487,7 +721,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			pinchFrom = zoom
 			if press then
 				-- The first finger of a pinch is no tap and no drag.
-				draft = press.before
+				draft, touched = press.before, not press.untouched
 				press.moved, press.pin = true, false
 			end
 		end
@@ -508,6 +742,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	end))
 
 	maid:add(window:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout))
+	maid:add(root:GetPropertyChangedSignal("AbsoluteSize"):Connect(arrange))
 
 	Keys.bind(maid, KEYS, function(code)
 		if code == Enum.KeyCode.Equals or code == Enum.KeyCode.KeypadPlus then
@@ -545,7 +780,10 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local function render(animate: boolean)
 		if state.round ~= shownRound then
 			shownRound = state.round
-			draft, locked = nil, false
+			draft, touched, locked = { lat = 0, lon = 0 }, false, false
+			for _, one in sliders do
+				letGo(one)
+			end
 			zoom, centre = 1, Vector2.new(0.5, 0.5)
 			press = nil
 			question.Text = `Where is {state.name}?`
@@ -553,6 +791,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if state.pin and not locked then
 			draft, locked = state.pin, true
 		end
+		arrange()
 		if state.phase == "reveal" and revealed ~= state.round then
 			revealed = state.round
 			press = nil
@@ -580,7 +819,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	render(false)
 
 	local warned = false
-	maid:add(RunService.Heartbeat:Connect(function()
+	maid:add(RunService.Heartbeat:Connect(function(dt: number)
 		if state.phase ~= "ask" then
 			return
 		end
@@ -592,10 +831,11 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Theme.glide(bar, { BackgroundColor3 = if low then "near" else "ink" })
 		end
 		-- A pin still unconfirmed as time runs out counts where it stands.
-		if left <= 0.1 and draft and canPin() then
+		if left <= 0.1 and touched and canPin() then
 			confirm()
 			words()
 		end
+		steer(math.min(dt, 0.1))
 	end))
 
 	return {

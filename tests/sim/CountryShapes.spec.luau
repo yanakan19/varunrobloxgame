@@ -13,8 +13,9 @@ return function(t)
 		local Kit = client:require(scripts .. "Ui.Kit")
 		if pictures then
 			local Images = client:require(scripts .. "Ui.Images")
-			Images.sheets["shapes-1"] = "rbxasset://harness/shapes-1.png"
-			Images.sheets["shapes-2"] = "rbxasset://harness/shapes-2.png"
+			for n = 1, 8 do
+				Images.sheets["shapes-" .. n] = `rbxasset://harness/shapes-{n}.png`
+			end
 		end
 		local Theme = client:require(scripts .. "Ui.Theme")
 		local Rules = client:require(`ReplicatedStorage.Shared.Games.{game}.Rules`)
@@ -132,6 +133,15 @@ return function(t)
 				t.ok(shape.AbsoluteSize.Y > 80, "outline too small")
 				local frames = #shape:GetChildren()
 				t.ok(if pictures then frames == 1 else frames > 1 and frames <= 60, "drawn with " .. frames)
+				if pictures then
+					local at = m.state.rounds[1].id
+					local cell =
+						m.client:require("ReplicatedStorage.Shared.Games.CountryShapes.Countries").byId[at].cell
+					local picture = shape:GetChildren()[1]
+					t.eq(picture.Image, `rbxasset://harness/shapes-{(cell - 1) // 16 + 1}.png`)
+					t.eq(picture.ImageRectOffset, Vector2.new((cell - 1) % 4, (cell - 1) % 16 // 4) * 256)
+					t.eq(picture.ImageRectSize, Vector2.new(256, 256))
+				end
 				m.client:shot(`shapes_{case.name}_{kind}_ask`)
 				local answer = m.state.rounds[1].answer
 				m.tap("Choice" .. answer)

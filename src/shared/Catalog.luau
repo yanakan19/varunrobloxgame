@@ -17,7 +17,7 @@ local games: { Types.GameInfo } = {
 		category = "board",
 		blurb = "Line up five",
 		howTo = {
-			"Tap a point to place your stone.",
+			"Tap a point, or hold and drag to aim.",
 			"The second player's first turn is two stones.",
 			"Line up five in any direction to win.",
 		},
@@ -41,7 +41,7 @@ local games: { Types.GameInfo } = {
 		blurb = "Nine boards inside one",
 		howTo = {
 			"Win three small boards in a line to win.",
-			"The square you pick decides which board they play in next.",
+			"Play a top right square and they must play in the top right board.",
 			"If that board is finished, they can play anywhere.",
 		},
 	},
@@ -184,7 +184,7 @@ local games: { Types.GameInfo } = {
 		best = "high",
 		unit = "points",
 		howTo = {
-			"Tap where you think the place is on the map.",
+			"Tap the map or use the sliders, then confirm.",
 			"The closer you are, the more you score.",
 			"Highest total after every round wins.",
 		},

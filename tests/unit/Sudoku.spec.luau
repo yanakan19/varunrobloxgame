@@ -178,6 +178,164 @@ t.test("practice: hints, no best after one, out of lives ends it", function()
 	t.eq((Rules.result(out) :: any).reason, "lives")
 end)
 
+-- The squares of each row, column and box, told apart from the module's own way.
+local function units(size: number): { { number } }
+	local shape = Board.shape(size)
+	local out = {}
+	for unit = 0, size - 1 do
+		local row, column, box = {}, {}, {}
+		for i = 0, size - 1 do
+			table.insert(row, unit * size + i + 1)
+			table.insert(column, i * size + unit + 1)
+			local r = (unit // shape.tall) * shape.tall + i // shape.wide
+			local c = (unit % shape.tall) * shape.wide + i % shape.wide
+			table.insert(box, r * size + c + 1)
+		end
+		table.insert(out, row)
+		table.insert(out, column)
+		table.insert(out, box)
+	end
+	return out
+end
+
+local function glows(events: { any }): { { number } }
+	for _, event in events do
+		if event.kind == "right" then
+			t.eq(event.only, event.seat, "the other player must not hear of it")
+			return event.groups
+		end
+	end
+	return {}
+end
+
+-- Fills every blank of a group but the last, which is returned.
+local function allButOne(state: any, unit: { number }, seat: number): number?
+	local open = {}
+	for _, i in unit do
+		if state.puzzle[i] == 0 then
+			table.insert(open, i)
+		end
+	end
+	local last = table.remove(open)
+	for _, i in open do
+		Rules.apply(state, seat, { cell = i, value = state.solution[i] }, 1)
+	end
+	return last
+end
+
+local function firstOpenUnit(state: any): ({ number }, number)
+	for _, unit in units(state.size) do
+		local blanks = 0
+		for _, i in unit do
+			blanks += if state.puzzle[i] == 0 then 1 else 0
+		end
+		if blanks >= 2 then
+			return unit, blanks
+		end
+	end
+	error("no group with two blanks")
+end
+
+local function holds(groups: { { number } }, unit: { number }): boolean
+	local want = table.clone(unit)
+	table.sort(want)
+	for _, group in groups do
+		local got = table.clone(group)
+		table.sort(got)
+		if table.concat(got, ",") == table.concat(want, ",") then
+			return true
+		end
+	end
+	return false
+end
+
+t.test("a finished group glows once, and again only when broken and mended", function()
+	for _, size in SIZES do
+		local state = Rules.new(5, 1, { rounds = size })
+		local unit = firstOpenUnit(state)
+		local last = allButOne(state, unit, 1) :: number
+		local right = state.solution[last]
+		local events = Rules.apply(state, 1, { cell = last, value = right }, 1)
+		t.ok(holds(glows(events), unit), "no glow at " .. size)
+		-- another write elsewhere says nothing more about it
+		for i, given in state.puzzle do
+			if given == 0 and not table.find(unit, i) then
+				local more = Rules.apply(state, 1, { cell = i, value = state.solution[i] }, 2)
+				t.ok(not holds(glows(more), unit), "glowed twice")
+				break
+			end
+		end
+		t.eq(glows(Rules.apply(state, 1, { cell = last, value = right % size + 1 }, 3)), {})
+		t.ok(holds(glows(Rules.apply(state, 1, { cell = last, value = right }, 4)), unit), "mended")
+		Rules.apply(state, 1, { cell = last, value = 0 }, 5)
+		t.ok(holds(glows(Rules.apply(state, 1, { cell = last, value = right }, 6)), unit), "mended")
+	end
+end)
+
+t.test("a wrong group gives no sign at all", function()
+	local state = Rules.new(5, 1, { rounds = 9 })
+	local unit = firstOpenUnit(state)
+	local last = allButOne(state, unit, 1) :: number
+	local events = Rules.apply(state, 1, { cell = last, value = state.solution[last] % 9 + 1 }, 1)
+	t.eq(#events, 1)
+	t.eq(events[1].kind, "set")
+end)
+
+t.test("trying numbers until one glows runs out", function()
+	local state = Rules.new(5, 1, { rounds = 9 })
+	local unit = firstOpenUnit(state)
+	local open = {}
+	for _, i in unit do
+		if state.puzzle[i] == 0 then
+			table.insert(open, i)
+		end
+	end
+	allButOne(state, unit, 1)
+	local a, b = open[#open - 1], open[#open]
+	local va, vb = state.solution[a], state.solution[b]
+	Rules.apply(state, 1, { cell = a, value = 0 }, 1)
+	-- the two numbers the wrong way round: a full group, no repeat, wrong
+	for _ = 1, 10 do
+		Rules.apply(state, 1, { cell = a, value = vb }, 1)
+		Rules.apply(state, 1, { cell = b, value = va }, 1)
+		Rules.apply(state, 1, { cell = a, value = 0 }, 1)
+		Rules.apply(state, 1, { cell = b, value = 0 }, 1)
+	end
+	Rules.apply(state, 1, { cell = a, value = va }, 2)
+	t.eq(glows(Rules.apply(state, 1, { cell = b, value = vb }, 2)), {}, "still answering")
+	-- quiet, not gone: it is told at a later write
+	local other = 0
+	for i, given in state.puzzle do
+		if given == 0 and not table.find(unit, i) then
+			other = i
+			break
+		end
+	end
+	local later = Rules.apply(state, 1, { cell = other, value = state.solution[other] }, 100)
+	t.ok(holds(glows(later), unit))
+	-- and the other seat has its own count
+	local theirs = allButOne(state, unit, 2) :: number
+	t.ok(holds(glows(Rules.apply(state, 2, { cell = theirs, value = state.solution[theirs] }, 2)), unit))
+end)
+
+t.test("a repeated number is plain to see, so it costs nothing", function()
+	local state = Rules.new(5, 1, { rounds = 9 })
+	local unit = firstOpenUnit(state)
+	local last = allButOne(state, unit, 1) :: number
+	local repeated = 0
+	for _, i in unit do
+		if i ~= last then
+			repeated = state.solution[i]
+			break
+		end
+	end
+	for _ = 1, 20 do
+		Rules.apply(state, 1, { cell = last, value = repeated }, 1)
+		Rules.apply(state, 1, { cell = last, value = 0 }, 1)
+	end
+	t.ok(holds(glows(Rules.apply(state, 1, { cell = last, value = state.solution[last] }, 1)), unit))
+end)
+
 t.test("the view never holds the answer", function()
 	local state = Rules.new(5, 1)
 	answer(state, 2, 4)

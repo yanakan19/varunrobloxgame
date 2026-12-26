@@ -1,4 +1,4 @@
-// Country Shapes' outlines: shapes-1.png and shapes-2.png (8 x 8 cells of 128 px,
+// Country Shapes' outlines: shapes-1.png to shapes-8.png (4 x 4 cells of 256 px,
 // white on nothing, so the game tints them), the same outlines as at most 60 bars
 // each for when a picture is not uploaded (src/client/Games/CountryShapesArt.luau)
 // and the list of countries (src/shared/Games/CountryShapes/Countries.luau).
@@ -127,7 +127,7 @@ const countries = Object.entries(LIST).flatMap(([region, text]) =>
     const unit = flat.map((rings) => rings.map((r) => r.map(([x, y]) => [(x - (x0 + x1) / 2) / span + 0.5, (y - (y0 + y1) / 2) / span + 0.5])));
     return { id, name, region, difficulty: +difficulty, area: Math.round(parts.reduce((s, p) => s + p.area, 0) / 1000), unit };
   }));
-if (countries.length > 128) throw new Error('more than two sheets: ' + countries.length);
+if (countries.length > 128) throw new Error('more than eight sheets: ' + countries.length);
 
 // A country's cell is a fixed shuffle, so the number says nothing about the name.
 let seed = 20261225;
@@ -193,9 +193,10 @@ function bars(unit) {
 // One character a number, from "#" up, stepping over the backslash.
 const pack = (list) => String.fromCharCode(...list.flat().map((v) => (v + 35 >= 92 ? v + 36 : v + 35)));
 
-const CELL = 128, PAD = 4;
+const CELL = 256, PAD = 8, ACROSS = 4, ON_SHEET = ACROSS * ACROSS;
 const d = (country) => country.unit.map((rings) => {
-  const x = ((country.cell - 1) % 8) * CELL, y = (Math.floor((country.cell - 1) / 8) % 8) * CELL;
+  const at = (country.cell - 1) % ON_SHEET;
+  const x = (at % ACROSS) * CELL, y = Math.floor(at / ACROSS) * CELL;
   return rings.map((r) => 'M' + r.map(([u, v]) => `${(x + PAD + u * (CELL - 2 * PAD)).toFixed(2)} ${(y + PAD + v * (CELL - 2 * PAD)).toFixed(2)}`).join('L') + 'Z').join('');
 });
 
@@ -204,10 +205,10 @@ const byCell = [...countries].sort((a, b) => a.cell - b.cell);
 (async () => {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1024, height: 1024 } });
-  for (let n = 0; n * 64 < countries.length; n++) {
+  for (let n = 0; n * ON_SHEET < countries.length; n++) {
     // The hair of a stroke keeps thin land and small islands visible.
-    const paths = byCell.slice(n * 64, n * 64 + 64).flatMap(d)
-      .map((p) => `<path d="${p}" fill="#fff" fill-rule="evenodd" stroke="#fff" stroke-width="0.6" stroke-linejoin="round"/>`);
+    const paths = byCell.slice(n * ON_SHEET, (n + 1) * ON_SHEET).flatMap(d)
+      .map((p) => `<path d="${p}" fill="#fff" fill-rule="evenodd" stroke="#fff" stroke-width="0.8" stroke-linejoin="round"/>`);
     await page.setContent(`<style>*{margin:0}svg{display:block}</style><svg width="1024" height="1024">${paths.join('')}</svg>`);
     await page.screenshot({ path: `${__dirname}/shapes-${n + 1}.png`, omitBackground: true });
   }

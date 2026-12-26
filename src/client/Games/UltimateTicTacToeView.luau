@@ -2,14 +2,17 @@
 -- Ultimate Tic-Tac-Toe: nine small boards. The ones you may play in are lit and
 -- outlined in the colour of whoever is to move; a won board carries one large
 -- mark over its faded small ones. A tap picks the nearest legal square, because
--- the squares are small on a phone.
+-- the squares are small on a phone. While one is pressed, the board it would
+-- send them to lights up in their colour.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
 
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
 local Sound = require(script.Parent.Parent.Ui.Sound)
 local Theme = require(script.Parent.Parent.Ui.Theme)
+local Rules = require(ReplicatedStorage.Shared.Games.UltimateTicTacToe.Rules)
 local Types = require(ReplicatedStorage.Shared.Types)
 
 local View = {}
@@ -20,7 +23,7 @@ local FADED = 0.72
 
 -- A cross or a ring, kept so it can be faded and re-weighted.
 type Mark = { root: Frame, bars: { Frame }, stroke: UIStroke? }
-type Small = { panel: Frame, outline: UIStroke, big: Mark?, pop: Frame }
+type Small = { panel: Frame, outline: UIStroke, big: Mark?, pop: Frame, sends: Frame }
 
 function View.mount(ctx: Types.ViewContext): Types.GameView
 	local maid = Maid.new()
@@ -223,7 +226,18 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			})
 		end
 		local pop = Kit.group({ Size = UDim2.fromScale(1, 1), ZIndex = 5, Parent = panel })
-		smalls[index] = { panel = panel, outline = outline, pop = pop }
+		local sends = Kit.new("Frame", {
+			Name = "Sends" .. index,
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 0.7,
+			Corner = 8,
+			ZIndex = 6,
+			Visible = false,
+			Theme = { BackgroundColor3 = "opp" },
+			Parent = panel,
+		})
+		Kit.new("UIStroke", { Thickness = 4, Theme = { Color = "opp" }, Parent = sends })
+		smalls[index] = { panel = panel, outline = outline, pop = pop, sends = sends }
 	end
 
 	-- One button over everything: it works out which square was meant.
@@ -250,6 +264,74 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		return best
 	end
+
+	-- Whether playing `cell` would leave its own small board won or full.
+	local function finishes(cell: number): boolean
+		local index, square = Rules.split(cell)
+		local function has(i: number): number
+			return if i == square then ctx.seat else state.cells[Rules.cell(index, i)]
+		end
+		for _, line in Rules.LINES do
+			if has(line[1]) == ctx.seat and has(line[2]) == ctx.seat and has(line[3]) == ctx.seat then
+				return true
+			end
+		end
+		for i = 1, 9 do
+			if has(i) == 0 then
+				return false
+			end
+		end
+		return true
+	end
+
+	-- Lights where `cell` would send them: one board, or every open one if that
+	-- board is finished.
+	local function preview(cell: number?)
+		local index, square = 0, 0
+		local anywhere = false
+		if cell then
+			index, square = Rules.split(cell)
+			anywhere = state.boards[square] ~= 0 or (square == index and finishes(cell))
+		end
+		for i, small in smalls do
+			local open = state.boards[i] == 0 and not (i == index and cell ~= nil and finishes(cell))
+			small.sends.Visible = cell ~= nil and (if anywhere then open else i == square)
+		end
+	end
+
+	local press: InputObject? = nil
+
+	local function aim(input: InputObject)
+		preview(if mine and not state.done then nearest(input.Position.X, input.Position.Y) else nil)
+	end
+
+	surface.InputBegan:Connect(function(input: InputObject)
+		local kind = input.UserInputType
+		if kind == Enum.UserInputType.Touch or kind == Enum.UserInputType.MouseButton1 then
+			press = input
+			aim(input)
+		end
+	end)
+	maid:add(UserInputService.InputChanged:Connect(function(input: InputObject)
+		local first = press
+		if
+			first
+			and (
+				input == first
+				or first.UserInputType == Enum.UserInputType.MouseButton1
+					and input.UserInputType == Enum.UserInputType.MouseMovement
+			)
+		then
+			aim(input)
+		end
+	end))
+	maid:add(UserInputService.InputEnded:Connect(function(input: InputObject)
+		local first = press
+		if first and (input == first or input.UserInputType == Enum.UserInputType.MouseButton1) then
+			press = nil
+			preview(nil)
+		end
+	end))
 
 	surface.Activated:Connect(function(input: InputObject)
 		if not mine or state.done then
@@ -313,6 +395,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end,
 		setTurn = function(value: boolean)
 			mine = value
+			if not value then
+				preview(nil)
+			end
 		end,
 		destroy = function()
 			maid:clean()

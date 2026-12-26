@@ -17,8 +17,14 @@ Images.sheets = {
 	["play-pool"] = "rbxassetid://102577867477063",
 	["play-sea"] = "",
 	["play-tanks"] = "",
-	["shapes-1"] = "", -- Country Shapes' outlines: 8 x 8 cells of 128 px (shapes.js)
+	["shapes-1"] = "", -- Country Shapes' outlines: 4 x 4 cells of 256 px (shapes.js)
 	["shapes-2"] = "",
+	["shapes-3"] = "",
+	["shapes-4"] = "",
+	["shapes-5"] = "",
+	["shapes-6"] = "",
+	["shapes-7"] = "",
+	["shapes-8"] = "",
 	["flairs-1"] = "rbxassetid://139346256787720",
 }
 

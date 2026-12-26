@@ -15,6 +15,7 @@ local Types = require(ReplicatedStorage.Shared.Types)
 
 local SHOWN = 1.6 -- seconds wrong squares stay marked
 local LARGEST = 560
+local GLOW = 0.7 -- seconds a right group shines before it fades
 
 local DIGITS: { [Enum.KeyCode]: number } = {
 	[Enum.KeyCode.One] = 1,
@@ -204,6 +205,34 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		})
 	end
 
+	-- A soft green light over one row, column or box.
+	local function glow(group: { number })
+		-- A group's squares are in order, so its ends are opposite corners.
+		local first, last = group[1] - 1, group[#group] - 1
+		local left, top = first % size, first // size
+		local right, bottom = last % size + 1, last // size + 1
+		local light = Kit.new("Frame", {
+			Name = "Glow",
+			Position = UDim2.new(left / size, 1, top / size, 1),
+			Size = UDim2.new((right - left) / size, -1, (bottom - top) / size, -1),
+			BackgroundTransparency = 0.65,
+			Corner = 4,
+			ZIndex = 4,
+			Theme = { BackgroundColor3 = "good" },
+			Parent = board,
+		})
+		local edge = Kit.new("UIStroke", { Thickness = 4, Theme = { Color = "good" }, Parent = light })
+		task.delay(GLOW, function()
+			if alive and light.Parent then
+				Motion.to(light, 0.35, { BackgroundTransparency = 1 })
+				Motion.to(edge, 0.35, { Transparency = 1 })
+				task.delay(if Motion.reduced() then 0 else 0.35, function()
+					light:Destroy()
+				end)
+			end
+		end)
+	end
+
 	-- Input -------------------------------------------------------------------
 
 	function select(i: number)
@@ -370,6 +399,11 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				resync = true
 			elseif event.kind == "set" and event.seat == seat then
 				pending = math.max(0, pending - 1)
+			elseif event.kind == "right" and event.seat == seat then
+				for _, group in event.groups do
+					glow(group)
+				end
+				Sound.play("good")
 			elseif event.kind == "hint" then
 				grid[event.cell] = event.value
 				wrong[event.cell] = nil

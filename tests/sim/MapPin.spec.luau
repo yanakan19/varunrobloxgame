@@ -95,12 +95,11 @@ return function(t)
 				local window, map = s.find("Window"), s.find("World")
 				t.near(map.AbsoluteSize.X, 2 * map.AbsoluteSize.Y, 0.01)
 				t.near(map.AbsoluteSize.X, math.min(window.AbsoluteSize.X, window.AbsoluteSize.Y * 2), 1.5)
-				for _, id in { "Confirm", "ZoomIn", "ZoomOut" } do
+				for _, id in { "Confirm", "ZoomIn", "ZoomOut", "SlideX", "SlideY" } do
 					local size = s.find(id).AbsoluteSize
 					t.ok(size.X >= 44 and size.Y >= 44, id)
 				end
-				s.client:tap(s.find("Confirm"))
-				t.eq(#s.sent, 0, "no pin yet")
+				t.ok((s.middle(s.find("MyPin")) - s.middle(map)).Magnitude < 1.5, "not in the middle")
 
 				-- a tap drops the pin exactly there
 				s.client:drag({ s.point(48.86, 2.35) }, 0.05)
@@ -153,7 +152,8 @@ return function(t)
 				s.client:shot("mappin_" .. tag .. "_reveal")
 
 				s.push(s.Rules.tick(s.state, 4 + s.Rules.REVEAL))
-				t.ok(not s.find("Answer") and not s.find("MyPin") and not s.find("Dot"))
+				t.ok(not s.find("Answer") and not s.find("Dot"))
+				t.ok((s.middle(s.find("MyPin")) - s.middle(map)).Magnitude < 1.5, "not back in the middle")
 				t.near(map.AbsoluteSize.X, wide, 2)
 				s.client:shot("mappin_" .. tag .. "_ask")
 				s.client:run(s.view.destroy)
@@ -173,6 +173,85 @@ return function(t)
 		s.client:drag({ s.point(20, 20) }, 0.05)
 		s.client:tap(s.find("Confirm"))
 		t.eq(#s.sent, 2)
+	end)
+
+	t.test("a pin nobody touched is no answer, unless it is confirmed", function()
+		local s = stage(PHONE, true)
+		s.now = s.Rules.ASK - 0.05
+		s.world:advance(0.3)
+		t.eq(#s.sent, 0)
+
+		local c = stage(PHONE, true)
+		c.client:tap(c.find("Confirm"))
+		t.eq(c.sent, { { round = 1, lat = 0, lon = 0 } })
+	end)
+
+	-- How far the pin goes, in screen px, with a slider held `pulled` px from its
+	-- middle for `seconds`, the frames `dt` apart.
+	local function slid(screen, name, pulled, seconds, zooms, dt)
+		local s = stage(screen, true)
+		for _ = 1, zooms do
+			s.client:tap(s.find("ZoomIn"))
+		end
+		local map, box = s.find("World"), s.find(name)
+		local function pin()
+			return (s.middle(s.find("MyPin")) - map.AbsolutePosition) / map.AbsoluteSize
+		end
+		local from, size = pin(), map.AbsoluteSize
+		local start = s.middle(box)
+		s.world:advance(0.1)
+		local point = start + (if name == "SlideX" then Vector2.new(pulled, 0) else Vector2.new(0, pulled))
+		if dt then
+			-- The same length of time in longer frames.
+			local step = s.world.step
+			s.world.step = function(world)
+				step(world, dt)
+			end
+			s.client:drag({ point, point }, seconds / (60 * dt))
+			s.world.step = step
+		else
+			s.client:drag({ point, point }, seconds)
+		end
+		local moved = (pin() - from) * size
+		local after = pin()
+		s.world:advance(0.5)
+		t.ok((pin() - after).Magnitude < 1e-6, "the slider did not spring back")
+		t.ok((s.middle(s.find("Knob")) - s.middle(s.find("Knob").Parent)).Magnitude < 1)
+		return moved, s
+	end
+
+	t.test("sliders: the further the pull the faster, alike at every zoom", function()
+		local gentle = slid(PHONE, "SlideX", 12, 1, 0).X
+		local half = slid(PHONE, "SlideX", 40, 1, 0).X
+		local full = slid(PHONE, "SlideX", 115, 1, 0).X
+		t.ok(gentle > 0.3 and gentle < 4, "near the middle: " .. gentle)
+		t.ok(half > gentle * 4 and half < 40, "halfway: " .. half)
+		t.near(full, 180, 8)
+		t.near(slid(PHONE, "SlideX", 115, 1, 0, 1 / 15).X, full, 13, "frame rate changed the speed")
+		local zoomed, s = slid(PHONE, "SlideX", 115, 0.5, 3)
+		t.near(zoomed.X, 90, 8)
+		t.ok(math.abs(s.middle(s.find("MyPin")).X - s.middle(s.find("Window")).X) < 2, "the map stayed")
+		local down = slid(PHONE, "SlideY", 48, 0.3, 0)
+		t.near(down.Y, 48, 6)
+		t.near(down.X, 0, 0.01)
+		t.ok(slid(SMALL, "SlideY", -48, 0.3, 0).Y < -42)
+		-- moving it makes it an answer
+		local _, moved = slid(PC, "SlideX", -155, 0.5, 0)
+		moved.now = moved.Rules.ASK - 0.05
+		moved.world:advance(0.2)
+		t.eq(#moved.sent, 1)
+		t.ok(moved.sent[1].lon < -5)
+	end)
+
+	t.test("an arrow key nudges one pixel", function()
+		local s = stage(PC, true)
+		local Enum = s.client.ctx.globals.Enum
+		local from = s.middle(s.find("MyPin"))
+		s.client:key(Enum.KeyCode.Right)
+		s.client:key(Enum.KeyCode.Up)
+		s.world:advance(1)
+		local moved = s.middle(s.find("MyPin")) - from
+		t.ok((moved - Vector2.new(1, -1)).Magnitude < 0.05, tostring(moved))
 	end)
 
 	t.test("neither player is sent the answer or the other's pin early", function()

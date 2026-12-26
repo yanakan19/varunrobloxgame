@@ -4,6 +4,10 @@
 -- options.rounds is the grid's size (4 easy, 6 medium, 9 hard), not a count.
 -- Actions: { cell = i, value = v } (0 erases), { check = true }, and in practice
 -- { hint = true, cell = i? }.
+-- A row, column or box that becomes right is told to its owner alone ("right").
+-- A wrong one is never mentioned. So that numbers cannot be tried until a group
+-- answers, each full but wrong group spends a try; with none left no group is
+-- judged until one comes back.
 local Check = require("../../Check")
 local Types = require("../../Types")
 local Board = require("./Board")
@@ -21,17 +25,96 @@ export type State = {
 	solvedAt: number,
 	hinted: boolean,
 	over: boolean, -- time ran out
+	lit: { { boolean } }, -- [seat][group]: told to be right, and not changed since
+	tries: { { left: number, at: number } }, -- per seat
 }
 
 local LIVES = 3
 local USUAL = 6
+local TRIES = 5
+local TRY_BACK = 20 -- seconds for one try to come back
 
 local Rules = { duration = 600, LIVES = LIVES }
+
+-- The squares of every row, column and box of each size.
+local GROUPS: { [number]: { { number } } } = {}
+local function groups(size: number): { { number } }
+	local known = GROUPS[size]
+	if known then
+		return known
+	end
+	local shape = Board.shape(size)
+	local out = {}
+	for i = 1, size * 3 do
+		out[i] = {}
+	end
+	for i = 1, size * size do
+		local r, c = (i - 1) // size, (i - 1) % size
+		table.insert(out[r + 1], i)
+		table.insert(out[size + c + 1], i)
+		table.insert(out[size * 2 + (r // shape.tall) * shape.tall + c // shape.wide + 1], i)
+	end
+	GROUPS[size] = out
+	return out
+end
+
+-- Whether a group is full, right, and free of a repeated number.
+local function look(state: State, seat: number, group: { number }): (boolean, boolean, boolean)
+	local right, plain = true, true
+	local seen: { [number]: boolean } = {}
+	for _, i in group do
+		local value = state.grid[seat][i]
+		if value == 0 then
+			return false, false, false
+		end
+		plain = plain and not seen[value]
+		seen[value] = true
+		right = right and value == state.solution[i]
+	end
+	return true, right, plain
+end
+
+-- After `cell` changed: the groups to tell this seat are right.
+local function judge(state: State, seat: number, cell: number, now: number): { { number } }
+	local tries = state.tries[seat]
+	tries.left = math.min(TRIES, tries.left + math.max(0, now - tries.at) / TRY_BACK)
+	tries.at = now
+	local may = tries.left >= 1
+	local lit = state.lit[seat]
+	local found: { { number } } = {}
+	local broke, missed = false, false
+	for n, group in groups(state.size) do
+		local full, right, plain = look(state, seat, group)
+		local here = table.find(group, cell) ~= nil
+		if not (full and right) then
+			-- A lit group that this write spoils says the number is wrong already.
+			broke = broke or (here and lit[n])
+			missed = missed or (here and full and plain)
+			lit[n] = false
+		elseif not lit[n] and may then
+			lit[n] = true
+			table.insert(found, table.clone(group))
+		end
+	end
+	if may and missed and not broke then
+		tries.left -= 1
+	end
+	return found
+end
 
 function Rules.new(seed: number, _first: number, options: Types.Options?): State
 	local wanted = options and options.rounds
 	local size: number = if wanted == 4 or wanted == 9 then wanted :: number else USUAL
 	local puzzle, solution = Board.generate(seed, size)
+	-- Groups that are all givens were never made right by anyone.
+	local lit = { {}, {} }
+	for n, group in groups(size) do
+		local given = true
+		for _, i in group do
+			given = given and puzzle[i] ~= 0
+		end
+		lit[1][n], lit[2][n] = given, given
+	end
 	return {
 		seed = seed,
 		solo = options ~= nil and options.solo == true,
@@ -45,6 +128,8 @@ function Rules.new(seed: number, _first: number, options: Types.Options?): State
 		solvedAt = 0,
 		hinted = false,
 		over = false,
+		lit = lit,
+		tries = { { left = TRIES, at = 0 }, { left = TRIES, at = 0 } },
 	}
 end
 
@@ -123,7 +208,13 @@ function Rules.apply(state: State, seat: number, action: any, now: number): { Ty
 		local at = cell :: number
 		grid[at] = state.solution[at]
 		state.hinted = true
-		return { { kind = "hint", seat = seat, only = seat, cell = at, value = grid[at] } }
+		local events: { Types.Event } =
+			{ { kind = "hint", seat = seat, only = seat, cell = at, value = grid[at] } }
+		local found = judge(state, seat, at, now)
+		if #found > 0 then
+			table.insert(events, { kind = "right", seat = seat, only = seat, groups = found } :: any)
+		end
+		return events
 	elseif action.check then
 		local wrong = {}
 		for i, value in grid do
@@ -142,7 +233,13 @@ function Rules.apply(state: State, seat: number, action: any, now: number): { Ty
 		}
 	end
 	grid[action.cell] = action.value
-	return { { kind = "set", seat = seat, only = seat, cell = action.cell, value = action.value } }
+	local events: { Types.Event } =
+		{ { kind = "set", seat = seat, only = seat, cell = action.cell, value = action.value } }
+	local found = judge(state, seat, action.cell, now)
+	if #found > 0 then
+		table.insert(events, { kind = "right", seat = seat, only = seat, groups = found } :: any)
+	end
+	return events
 end
 
 function Rules.finish(state: State, _now: number): { Types.Event }

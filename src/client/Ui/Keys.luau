@@ -11,7 +11,13 @@ local Keys = {}
 local bindings = 0
 
 -- Keys.bind(maid, { Enum.KeyCode.Return }, function(key) end)
-function Keys.bind(maid: Maid.Maid, keys: { Enum.KeyCode }, pressed: (Enum.KeyCode) -> ())
+-- `released` is for keys that do something for as long as they are held.
+function Keys.bind(
+	maid: Maid.Maid,
+	keys: { Enum.KeyCode },
+	pressed: (Enum.KeyCode) -> (),
+	released: ((Enum.KeyCode) -> ())?
+)
 	bindings += 1
 	local name = "Keys" .. bindings
 	ContextActionService:BindActionAtPriority(
@@ -19,6 +25,8 @@ function Keys.bind(maid: Maid.Maid, keys: { Enum.KeyCode }, pressed: (Enum.KeyCo
 		function(_, state: Enum.UserInputState, input: InputObject)
 			if state == Enum.UserInputState.Begin then
 				pressed(input.KeyCode)
+			elseif released and (state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel) then
+				released(input.KeyCode)
 			end
 			return Enum.ContextActionResult.Sink
 		end,
