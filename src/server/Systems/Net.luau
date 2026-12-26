@@ -160,7 +160,20 @@ function Net.start()
 			return
 		end
 		local handler = actHandler
-		if handler and allow(player, "Act") and small(action) then
+		if not handler or not allow(player, "Act") then
+			return
+		end
+		-- A recording to watch (shared/Watch) is measured on its own, by the match:
+		-- a bad one must not cost the player their move.
+		local watch: unknown = nil
+		if type(action) == "table" then
+			watch = (action :: any).watch;
+			(action :: any).watch = nil
+		end
+		if small(action) then
+			if watch ~= nil then
+				(action :: any).watch = watch
+			end
 			handler(player, matchId, action)
 		end
 	end)

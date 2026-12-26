@@ -29,7 +29,8 @@ export type State = {
 local GUESSES = 6
 local LENGTH = 5
 
-local Rules = { duration = 180 }
+-- typing: the other side is told when letters are going in, never which ones.
+local Rules = { duration = 180, typing = true }
 
 function Rules.new(seed: number, _first: number, options: Types.Options?): State
 	return {
@@ -153,6 +154,8 @@ function Rules.view(state: State, seat: number): any
 		words = state.words[seat],
 		rows = state.rows[seat],
 		theirs = state.rows[other],
+		-- their letters, once it is over and they can give nothing away
+		theirWords = if state.done and not state.solo then state.words[other] else nil,
 		solved = state.solved[seat] >= 0,
 		theySolved = state.solved[other] >= 0,
 		done = state.done,

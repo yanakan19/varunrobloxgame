@@ -11,6 +11,7 @@ local Rng = require(ReplicatedStorage.Shared.Rng)
 local Types = require(ReplicatedStorage.Shared.Types)
 
 local TICK = 0.2
+local STALE = 2 -- seconds: an aim this old is not played back (shared/Watch)
 local BACKLOG = 4
 local COUNTDOWN = 3
 local CAP = 30 * 60 -- no game with its own clock runs longer
@@ -51,6 +52,15 @@ local Session = {}
 
 local function serverNow(): number
 	return workspace:GetServerTimeNow()
+end
+
+-- Takes the recording of their aim out of an update.
+local function unwatched(update: Types.MatchUpdate)
+	for i = #update.events, 1, -1 do
+		if update.events[i].kind == "watch" then
+			table.remove(update.events, i)
+		end
+	end
 end
 
 local function copy(value: any): any
@@ -95,6 +105,13 @@ local function base(): (Session, (Item) -> (), () -> boolean)
 				local current = handlers :: Handlers
 				local update = item.update
 				if update then
+					-- With later news already waiting, catch up instead of watching.
+					for _, later in queue do
+						if later.update then
+							unwatched(update)
+							break
+						end
+					end
 					session.state, session.turn, session.deadline = update.state, update.turn, update.deadline
 					local ok, err = pcall(current.update, update.state, update.events)
 					if not ok then
@@ -162,6 +179,13 @@ function Session.online(start: Types.MatchStart): Session
 	local offUpdate = Net.on("update", function(update: Types.MatchUpdate)
 		if update.matchId == start.matchId and update.seq > seq then
 			seq = update.seq
+			-- Back late, from another app perhaps: the board matters, not the aim.
+			for _, event in update.events do
+				if event.kind == "watch" and serverNow() - event.at > STALE then
+					unwatched(update)
+					break
+				end
+			end
 			push({ update = update })
 		end
 	end)

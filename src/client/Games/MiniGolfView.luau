@@ -10,12 +10,14 @@ local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
 local Pictures = require(script.Parent.Pictures)
+local Replay = require(script.Parent.Replay)
 local Sound = require(script.Parent.Parent.Ui.Sound)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 local Holes = require(ReplicatedStorage.Shared.Games.MiniGolf.Holes)
 local Physics = require(ReplicatedStorage.Shared.Games.MiniGolf.Physics)
 local Rules = require(ReplicatedStorage.Shared.Games.MiniGolf.Rules)
 local Types = require(ReplicatedStorage.Shared.Types)
+local Watch = require(ReplicatedStorage.Shared.Watch)
 
 local HEADER = 42
 local DEAD = 16 -- pixels of pull that still mean "never mind"
@@ -61,6 +63,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local generation, ghostGeneration = 0, 0
 	local shown = 0 -- the hole on screen
 	local drawn: Course.Drawn? = nil
+	local recorder = Watch.recorder("MiniGolf") -- what the other player will see
 	local hole: Holes.Hole
 
 	local root = maid:add(Kit.group({ Name = "MiniGolf", ClipsDescendants = true, Parent = ctx.parent }))
@@ -236,6 +239,20 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	})
 	Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = power })
 
+	-- Their aim, played back from their ball: a coral arrow of the same length as mine.
+	local theirAim = Kit.group({ Name = "TheirAim", ZIndex = 39, Visible = false, Parent = field })
+	local theirBars: { Frame } = {}
+	for i, name in { "Shaft", "HeadA", "HeadB" } do
+		theirBars[i] = Kit.new("Frame", {
+			Name = name,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Corner = 1,
+			ZIndex = 39,
+			Theme = { BackgroundColor3 = "opp" },
+			Parent = theirAim,
+		}, { Kit.new("UIStroke", { Thickness = 1, Theme = { Color = "card" } }) })
+	end
+
 	local function pill(name: string, y: number, z: number): TextLabel
 		local text = Kit.text("", 16, {
 			Name = name,
@@ -339,6 +356,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			shown = index
 			ghostGeneration += 1
 			ghostRolling = false
+			theirAim.Visible = false
 			ground:ClearAllChildren()
 			hole = Rules.hole(state, index)
 			drawn = Course.draw(ground, hole, paint)
@@ -352,7 +370,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			paintHeader()
 			return
 		end
-		show(if watching() then theirHole() else myHole)
+		-- their ball finishes on its own hole before the view moves on to the next
+		show(if watching() then (if ghostRolling then shown else theirHole()) else myHole)
 		ball.root.Visible = not myDone
 		ball.body.Size = UDim2.fromScale(1, 1)
 		ball.shadow.Visible = true
@@ -532,7 +551,26 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 	end
 
-	local function replay(event: Types.Event)
+	-- The arrow itself: a shaft and two strokes for the head.
+	local function arrow(parts: { Frame }, ballAt: Vector2, way: Vector2, strength: number): Vector2
+		local scale = field.AbsoluteSize.X / Holes.W
+		local tail = ballAt + way * (Physics.RADIUS * scale + 4)
+		local tip = tail + way * (18 + strength * reference * 0.2)
+		local side = Vector2.new(-way.Y, way.X)
+		local function lay(frame: Frame, from: Vector2, to: Vector2, thick: number)
+			local delta = to - from
+			local middle = (from + to) / 2
+			frame.Position = UDim2.fromOffset(middle.X, middle.Y)
+			frame.Size = UDim2.fromOffset(delta.Magnitude + thick / 2, thick)
+			frame.Rotation = math.deg(math.atan2(delta.Y, delta.X))
+		end
+		lay(parts[1], tail, tip, 4 + strength * 2)
+		lay(parts[2], tip - way * 10 + side * 7, tip, 4)
+		lay(parts[3], tip - way * 10 - side * 7, tip, 4)
+		return tip
+	end
+
+	local function replay(event: Types.Event, events: { Types.Event })
 		if event.hole ~= shown then
 			return
 		end
@@ -544,6 +582,21 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		ghostRolling = true
 		ghost.root.Visible = true
 		ghost.body.Size = UDim2.fromScale(1, 1)
+		setBall(ghost, event.fromX, event.fromY)
+		Replay.play("MiniGolf", events, current, function(s: { number })
+			local way = Vector2.new(s[1], s[2])
+			if way.Magnitude < 1 then
+				return
+			end
+			local from = Vector2.new(event.fromX, event.fromY) * (field.AbsoluteSize.X / Holes.W)
+			arrow(theirBars, from, way.Unit, s[3] / 100)
+			theirAim.Visible = true
+		end)
+		if not alive or not current() then
+			theirAim.Visible = false
+			return
+		end
+		theirAim.Visible = false
 		local flight = Physics.simulate(hole, event.fromX, event.fromY, event.x, event.y, event.power, true)
 		if not roll(ghost, flight, current, watching()) then
 			return
@@ -624,13 +677,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			return
 		end
 		power.Text = math.round(strength * 100) .. "%"
-		local reach = 18 + strength * reference * 0.2
-		local tail = from + way * (Physics.RADIUS * scale + 4)
-		local tip = tail + way * reach
-		line(shaft, tail, tip, 4 + strength * 2)
-		local side = Vector2.new(-way.Y, way.X)
-		line(headA, tip - way * 10 + side * 7, tip, 4)
-		line(headB, tip - way * 10 - side * 7, tip, 4)
+		recorder.add(os.clock(), { way.X * 1000, way.Y * 1000, strength * 100 })
+		local tip = arrow({ shaft, headA, headB }, from, way, strength)
 		for i, dot in dots do
 			local point = tip + way * (i * 11)
 			dot.Position = UDim2.fromOffset(point.X, point.Y)
@@ -645,10 +693,11 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		-- the very numbers sent are the ones simulated here
 		local x, y, p = way.X, way.Y, strength
+		local watch = recorder.take({ x * 1000, y * 1000, p * 100 })
 		awaiting = true
 		-- Start our ball before sending: the reply may be immediate.
 		task.spawn(putt, x, y, p)
-		ctx.act({ x = x, y = y, power = p })
+		ctx.act({ x = x, y = y, power = p, watch = watch })
 	end
 
 	local function pointOf(input: InputObject): Vector2
@@ -665,6 +714,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		held = input
 		press = pointOf(input)
+		recorder.clear()
 		moveAim(press)
 	end))
 
@@ -778,7 +828,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				if event.seat == seat then
 					awaiting = false
 				elseif not state.over then
-					task.spawn(replay, event)
+					task.spawn(replay, event, events)
 				end
 			end
 		end

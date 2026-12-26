@@ -27,6 +27,7 @@ return function<T>(view: T): T
 							colourBlind = ctx.colourBlind,
 							opponent = (ctx :: any).opponent,
 							styles = ctx.styles,
+							typing = (ctx :: any).typing,
 							now = function()
 								return ctx.now() - at
 							end,

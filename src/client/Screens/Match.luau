@@ -700,6 +700,12 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 			seat = seat,
 			state = session.state,
 			act = session.act,
+			-- Tells the other player that letters are going in; people only.
+			typing = if session.online
+				then function()
+					session.act({ typing = true })
+				end
+				else nil,
 			now = session.now,
 			colourBlind = settings ~= nil and settings.colourBlind == true,
 			styles = styles,
@@ -852,6 +858,10 @@ function Match.open(app: any, session: any, warmup: string?): Controller
 				elseif hand then TwentyOne.PLAY
 				elseif session.turn ~= 0 then session.turnSeconds
 				else (session.state and session.state.timeLimit) or rules.duration
+			-- Held at the full turn while their aim and shot are still being shown.
+			if session.turn ~= 0 and whole then
+				left = math.min(left, whole)
+			end
 			local time = if running then Common.clock(left) else ""
 			if clock.Text ~= time then
 				clock.Text = time

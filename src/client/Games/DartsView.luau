@@ -9,11 +9,13 @@ local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
 local Pictures = require(script.Parent.Pictures)
+local Replay = require(script.Parent.Replay)
 local RoundRestart = require(script.Parent.RoundRestart)
 local Sound = require(script.Parent.Parent.Ui.Sound)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 local Rules = require(ReplicatedStorage.Shared.Games.Darts.Rules)
 local Types = require(ReplicatedStorage.Shared.Types)
+local Watch = require(ReplicatedStorage.Shared.Watch)
 
 local HEAD = 70
 local UNIT = 0.8 -- the scoring radius, as a share of half the board's picture
@@ -67,6 +69,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local flying = false
 	local cleared = false -- the last turn's darts taken out to start mine
 	local run = 0
+	local recorder = Watch.recorder("Darts") -- what the other player will see
 
 	local root = maid:add(Kit.group({ Name = "Darts", Parent = ctx.parent }))
 
@@ -469,6 +472,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local sx, sy = Rules.sway(state.sway, math.max(0, ctx.now()))
 		ring.Position = spotScale(x + sx, y + sy)
 		ring.Visible = point.Y - press.Y >= CANCEL
+		if ring.Visible then
+			recorder.add(os.clock(), { (x + sx) * 1000, (y + sy) * 1000 })
+		end
 	end
 
 	local function drop()
@@ -484,6 +490,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local lx, ly = x + sx, y + sy
 		sent = action.dart
 		local slot = #state.darts + 1
+		action.watch = recorder.take({ lx * 1000, ly * 1000 })
 		flying = true
 		task.spawn(function()
 			fly(lx, ly, seat)
@@ -542,6 +549,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		hold = input
 		press = Vector2.new(input.Position.X, input.Position.Y)
 		last = press
+		recorder.clear() -- an aim that was given up is not part of this one
 		if #state.darts == 0 then
 			cleared = true
 			draw()
@@ -638,6 +646,18 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				else
 					drop()
 					draw(true)
+					local before = run
+					hint.Text = "Their aim"
+					Replay.play("Darts", events, function()
+						return alive and run == before
+					end, function(s: { number })
+						ring.Position = spotScale(s[1] / 1000, s[2] / 1000)
+						ring.Visible = true
+					end)
+					if not alive then
+						return
+					end
+					ring.Visible = false
 					fly((event :: any).x, (event :: any).y, (event :: any).seat)
 				end
 				if alive then

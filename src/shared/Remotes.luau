@@ -52,5 +52,6 @@ export type PushKind =
 	| "opponentAway" -- {away: boolean, until: number?}  dropped; seat held until then
 	| "shop" -- ShopState, with progress = true after a reset or its undo
 	| "toast" -- {text: string}
+	| "typing" -- {matchId}  the other player is typing (Word Guess)
 
 return { Folder = "Remotes", Call = "Call", Act = "Act", Push = "Push" }

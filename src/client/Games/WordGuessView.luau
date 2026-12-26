@@ -4,6 +4,7 @@
 -- spelled out where the keyboard was.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Net = require(script.Parent.Parent.Core.Net)
 local Keys = require(script.Parent.Parent.Ui.Keys)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
@@ -177,10 +178,62 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		answerTiles[c].holder.Size = UDim2.fromOffset(48, 48)
 	end
 
+	-- Against a person, once it is over: their letters, in two short columns.
+	local revealed = Kit.group({ Name = "TheirWords", Visible = false, Parent = root })
+	Kit.text("Their guesses", 13, {
+		Size = UDim2.new(1, 0, 0, 18),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Theme = { TextColor3 = "opp" },
+		Parent = revealed,
+	})
+	local theirTiles: { { Tile } } = {}
+	local function sizeTheirs()
+		local width, height = revealed.Size.X.Offset, revealed.Size.Y.Offset
+		local tile = math.floor(math.min((height - 22 - 4) / 3, (width - 16 - 16) / 10, 34))
+		local column = tile * 5 + 8
+		local columns = if #theirTiles > 3 then 2 else 1
+		local left = (width - columns * column - (columns - 1) * 16) // 2
+		for r, row in theirTiles do
+			for c, each in row do
+				each.holder.Position = UDim2.fromOffset(
+					left + (r - 1) // 3 * (column + 16) + (c - 1) * (tile + 2),
+					20 + (r - 1) % 3 * (tile + 2)
+				)
+				each.holder.Size = UDim2.fromOffset(tile, tile)
+				each.letter.TextSize = math.floor(tile * 0.55)
+				local corner = each.face:FindFirstChildOfClass("UICorner") :: UICorner
+				corner.CornerRadius = UDim.new(0, math.min(Theme.Corner.key, tile // 5))
+			end
+		end
+	end
+	local function showTheirs(): boolean
+		local list: { string }? = if state.done then state.theirWords else nil
+		if not list or #list == 0 then
+			revealed.Visible = false
+			return false
+		end
+		for r, word in list do
+			local row = theirTiles[r]
+			if not row then
+				row = {}
+				theirTiles[r] = row
+				for c = 1, 5 do
+					row[c] = makeTile(revealed, `Their{r}_{c}`)
+				end
+			end
+			for c, each in row do
+				paint(each, string.sub(word, c, c), string.sub(state.theirs[r], c, c))
+			end
+		end
+		revealed.Visible = true
+		sizeTheirs()
+		return true
+	end
+
 	-- Practice only: a word that got away takes the keyboard's place.
 	local function showAnswer(animate: boolean): boolean
 		local missed = solo and state.done == true and not state.solved and state.answer ~= nil
-		keyboard.Visible = not missed
+		keyboard.Visible = not missed and not showTheirs()
 		local appearing = missed and not reveal.Visible
 		reveal.Visible = missed
 		if missed then
@@ -293,12 +346,44 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		Motion.shake(rowFrames[math.min(#rows + 1, 6)])
 	end
 
+	-- Letters going in: they hear that much, at most once a second.
+	local told = -math.huge
+	local function typingNow()
+		local tell: (() -> ())? = (ctx :: any).typing
+		if tell and not solo and os.clock() - told >= 1 then
+			told = os.clock()
+			tell()
+		end
+	end
+
+	local heard = 0
+	local function theyType(on: boolean)
+		heard += 1
+		local this = heard
+		themLabel.Text = if on then "Typing..." else "Them"
+		if on then
+			task.delay(2, function()
+				if alive and heard == this then
+					themLabel.Text = "Them"
+				end
+			end)
+		end
+	end
+	maid:add(Net.on("typing", function()
+		if not solo and not state.done then
+			theyType(true)
+		end
+	end))
+
 	local function press(key: string)
 		if not canType() then
 			return
 		end
 		local r = #rows + 1
 		if key == "-" then
+			if typed ~= "" then
+				typingNow()
+			end
 			typed = string.sub(typed, 1, -2)
 		elseif key == "+" then
 			if #typed < 5 then
@@ -314,6 +399,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			typed ..= key
 			Motion.pop(grid[r][#typed].face, 0.85, 0.14)
 			Sound.play("tap")
+			typingNow()
 		end
 		paintRow(r)
 	end
@@ -405,9 +491,12 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			end
 		end
 
+		revealed.Position = UDim2.fromOffset(0, keysTop)
+		revealed.Size = UDim2.fromOffset(width, keyboardHeight)
+		sizeTheirs()
 		reveal.Position = UDim2.fromOffset(0, keysTop + 8)
 		reveal.Size = UDim2.new(1, 0, 0, keyboardHeight - 8)
-		note.Position = UDim2.fromOffset(0, keysTop - noteHeight - 4)
+		note.Position = UDim2.fromOffset(0, keysTop - 4) -- anchored by its foot
 		note.Size = UDim2.new(1, 0, 0, noteHeight)
 
 		local keysWidth = math.min(width, if height > 500 and width >= 640 then 640 else 540)
@@ -502,6 +591,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				end
 			elseif event.kind == "guess" then
 				theirs[event.n] = event.row
+				theyType(false)
 				paintMini(event.n, true)
 				status()
 			end

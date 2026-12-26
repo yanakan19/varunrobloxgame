@@ -10,11 +10,13 @@ local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
 local Pictures = require(script.Parent.Pictures)
+local Replay = require(script.Parent.Replay)
 local Sound = require(script.Parent.Parent.Ui.Sound)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 local Physics = require(ReplicatedStorage.Shared.Games.Pool.Physics)
 local Rules = require(ReplicatedStorage.Shared.Games.Pool.Rules)
 local Types = require(ReplicatedStorage.Shared.Types)
+local Watch = require(ReplicatedStorage.Shared.Watch)
 
 local RACK_W, SLIDER_W, GAP = 34, 44, 2 -- as narrow as they go: the table gets the rest
 local BALL = Physics.RADIUS * 2
@@ -66,6 +68,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local power = 0
 	local moved = false -- the cue ball was placed by hand this turn
 	local aimed = false -- this turn already has its starting aim
+	local recorder = Watch.recorder("Pool") -- what the other player will see
 
 	local root = maid:add(Kit.group({ Name = "Pool", ClipsDescendants = true, Parent = ctx.parent }))
 	local board = Kit.group({ Name = "Board", Parent = root })
@@ -390,11 +393,13 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		return mine and state.turn == seat and not flying and not awaiting and not state.done
 	end
 
-	local function drawAim()
-		if not canShoot() then
+	-- `theirs`: their aim being played back, so their group decides what is legal.
+	local function drawAim(theirs: boolean?)
+		if not theirs and not canShoot() then
 			hideAim()
 			return
 		end
+		local who = if theirs then 3 - seat else seat
 		local cue = balls[1]
 		local far, hit = Physics.cast(balls, cue.x, cue.y, aimX, aimY)
 		local gx, gy = cue.x + aimX * far, cue.y + aimY * far
@@ -411,7 +416,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local legal = true
 		deflect.Visible = false
 		if hit then
-			legal = not state.broken or Rules.legalTarget(balls, state.groups[seat], hit - 1)
+			legal = not state.broken or Rules.legalTarget(balls, state.groups[who], hit - 1)
 			local target = balls[hit]
 			local ux, uy = Physics.unit(target.x - gx, target.y - gy)
 			if legal then
@@ -594,6 +599,12 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		return u, v
 	end
 
+	-- This moment's aim, as the other player will see it.
+	local function sample(): { number }
+		local cue = balls[1]
+		return { aimX * 1000, aimY * 1000, power * 100, cue.x * 8, cue.y * 8 }
+	end
+
 	local function shoot()
 		local strength = power
 		setPower(0)
@@ -607,6 +618,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			action.cx, action.cy = cue.x, cue.y
 		end
 		awaiting = true
+		power = strength
+		action.watch = recorder.take(sample())
+		power = 0
 		local start = copy(balls)
 		task.spawn(play, start, aimX, aimY, strength)
 		showHint()
@@ -622,6 +636,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			local reach = math.max(80, track.AbsoluteSize.Y * 0.8)
 			setPower(math.clamp((at.Y - pressAt.Y) / reach, 0, 1))
 			drawAim()
+			recorder.add(os.clock(), sample())
 			return
 		end
 		travelled += (at - lastAt).Magnitude
@@ -649,6 +664,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		lastAt = at
 		drawAim()
+		recorder.add(os.clock(), sample())
 	end
 
 	local function begin(input: InputObject, kind: string)
@@ -714,6 +730,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			if (x - cue.x) * (x - cue.x) + (y - cue.y) * (y - cue.y) > 16 then
 				aimX, aimY = Physics.unit(x - cue.x, y - cue.y)
 				drawAim()
+				recorder.add(os.clock(), sample())
 			end
 		end
 	end))
@@ -812,6 +829,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	-- Updates -----------------------------------------------------------------
 
 	local function takeState(value: any)
+		if value.turn ~= seat then
+			recorder.clear()
+		end
 		state = value
 		balls = copy(value.balls)
 		moved = false
@@ -864,9 +884,27 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				drawBalls()
 				hideAim()
 				hint.Visible = false
+				local watched = Replay.play("Pool", events, function()
+					return alive and generation == run
+				end, function(s: { number })
+					aimX, aimY = Physics.unit(s[1], s[2])
+					power = s[3] / 100
+					balls[1].x, balls[1].y = s[4] / 8, s[5] / 8
+					place(1)
+					drawAim(true)
+				end)
+				if not alive then
+					return
+				elseif generation ~= run then
+					continue
+				end
+				power = 0
+				-- where the shot really started
+				balls = copy(event.balls)
+				place(1)
 				aimX, aimY = Physics.unit(event.x, event.y)
 				local began = os.clock()
-				while alive and generation == run and not Motion.reduced() do
+				while alive and generation == run and not watched and not Motion.reduced() do
 					local t = math.min(1, (os.clock() - began) / 0.55)
 					drawCue(event.power * 24 * t)
 					if t >= 1 then

@@ -10,6 +10,7 @@ local Profiles = require(script.Parent.Profiles)
 local Records = require(script.Parent.Records)
 local Catalog = require(ReplicatedStorage.Shared.Catalog)
 local Types = require(ReplicatedStorage.Shared.Types)
+local Watch = require(ReplicatedStorage.Shared.Watch)
 
 local COUNTDOWN = 3
 local ALLOWANCE = 0.3 -- a move made just in time may still be on its way
@@ -34,6 +35,9 @@ export type Match = {
 	timeouts: { number }, -- turns in a row played by the clock
 	away: { [number]: number }, -- seat -> server time the seat is given up
 	sentTo: { Player? }, -- who has been sent the start, by seat
+	watch: { seat: number, data: { number } }?, -- a recording on its way out
+	seeing: { number }, -- server time each seat's screen has played up to
+	typed: { number }, -- when each seat's typing was last passed on
 	done: boolean,
 	onEnd: (result: Types.Result) -> (),
 }
@@ -89,6 +93,10 @@ local function update(match: Match, seat: number, events: { Types.Event })
 		if event.only == nil or event.only == seat then
 			table.insert(visible, event)
 		end
+	end
+	local watch = match.watch
+	if watch and watch.seat ~= seat then
+		table.insert(visible, 1, { kind = "watch", seat = watch.seat, data = watch.data, at = serverNow() })
 	end
 	push(match, seat, "update", {
 		matchId = match.id,
@@ -240,9 +248,22 @@ local function broadcast(match: Match, events: { Types.Event }, acted: boolean)
 		for _, event in events do
 			pause += event.pause or 0
 		end
+		-- The clock of someone still watching the other's aim and shot waits for them.
+		local time = serverNow()
+		for seat = 1, 2 do
+			local watch = match.watch
+			if watch and watch.seat ~= seat then
+				local replay = Watch.seconds(match.gameId, watch.data)
+				match.seeing[seat] = math.max(match.seeing[seat], time) + replay + pause
+			elseif match.seeing[seat] > time then
+				match.seeing[seat] += pause
+			end
+		end
+		local seeing = match.seeing[turn] or 0
+		local from = if seeing > time then seeing else time + pause
 		match.deadline = if turn == 0
 			then nil
-			else math.max(serverNow(), match.startedAt) + match.rules.turnSeconds + pause
+			else math.max(from, match.startedAt + pause) + match.rules.turnSeconds
 	end
 	update(match, 1, events)
 	update(match, 2, events)
@@ -384,6 +405,8 @@ function Matches.start(
 		timeouts = { 0, 0 },
 		away = {},
 		sentTo = {},
+		seeing = { 0, 0 },
+		typed = { -math.huge, -math.huge },
 		done = false,
 		onEnd = onEnd,
 	}
@@ -417,6 +440,20 @@ function Matches.act(userId: number, matchId: string, action: unknown)
 	local rules = match.rules
 	local now = serverNow() - match.startedAt
 
+	-- Never seen by the rules: a recording to watch, and the typing sign.
+	local recording: unknown = nil
+	if type(action) == "table" then
+		local sent = action :: any
+		recording, sent.watch = sent.watch, nil
+		if sent.typing == true and (rules :: any).typing then
+			if now >= 0 and serverNow() - match.typed[seat] >= 0.8 then
+				match.typed[seat] = serverNow()
+				push(match, 3 - seat, "typing", { matchId = match.id })
+			end
+			return
+		end
+	end
+
 	local open = now >= 0 and (match.turn == 0 or match.turn == seat)
 	if rules.duration then
 		-- Count a move sent just before time ran out as made in time.
@@ -443,7 +480,11 @@ function Matches.act(userId: number, matchId: string, action: unknown)
 
 	local ok, message = pcall(function()
 		match.timeouts[seat] = 0
+		match.seeing[seat] = 0 -- they have moved, so they are up to date
+		local data = Watch.check(match.gameId, recording)
+		match.watch = if data then { seat = seat, data = data } else nil
 		broadcast(match, rules.apply(match.state, seat, action, now), true)
+		match.watch = nil
 		checkResult(match)
 	end)
 	if not ok then

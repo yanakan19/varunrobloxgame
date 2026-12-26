@@ -132,9 +132,11 @@ t.test("neither the word nor the opponent's letters leak", function()
 			t.ok(not mentions(event, "crane"), "event leaks the guess")
 		end
 	end
+	t.eq(view.theirWords, nil)
+	-- once it is over, the letters give nothing away and are shown
 	Rules.finish(s, 180)
 	t.eq(Rules.view(s, 2).answer, "apple")
-	t.ok(not mentions(Rules.view(s, 2), "crane"))
+	t.eq(Rules.view(s, 2).theirWords, { "crane", "puppy" })
 end)
 
 t.test("the CPU never reads the answer", function()

@@ -14,10 +14,12 @@ local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
 local Pictures = require(script.Parent.Pictures)
+local Replay = require(script.Parent.Replay)
 local Sound = require(script.Parent.Parent.Ui.Sound)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 local Physics = require(ReplicatedStorage.Shared.Games.CupPong.Physics)
 local Types = require(ReplicatedStorage.Shared.Types)
+local Watch = require(ReplicatedStorage.Shared.Watch)
 
 -- Table space: the thrower releases at y = 0; the far rack is around y = 21.
 local NEAR_EDGE = -2
@@ -96,6 +98,8 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 	local flying = false
 	local settling = false -- a rack is tightening: no throw until the cups stand still
 	local generation = 0 -- bumped to abandon whatever is animating
+	local recording = if aiming then "CupPongAim" else "CupPong"
+	local recorder = Watch.recorder(recording) -- what the other player will see
 	local alive = true
 
 	local width, height, unit, depthScale, bottom = 358, 430, 24, 1, 424
@@ -495,7 +499,9 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 		Sound.play("tap")
 		task.spawn(function()
 			while run == sweeps do
-				showPower(frozen or swing())
+				local power = frozen or swing()
+				showPower(power)
+				recorder.add(os.clock(), { aim * 1000, power * 100 })
 				task.wait()
 			end
 		end)
@@ -741,6 +747,56 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 		end
 	end
 
+	-- Their aim, played back from the far end of the table. Yields.
+	local function watch(events: { Types.Event }): boolean
+		local run = generation
+		-- the far end is our own table turned round
+		local bx, by = shown(seat, 0, 0)
+		local hx, hy = project(bx, by, Physics.RELEASE_HEIGHT)
+		local function dotted(tx: number, ty: number)
+			for i, dot in dots do
+				local f = 0.14 + 0.86 * (i - 1) / (#dots - 1)
+				dot.Position = UDim2.fromOffset(hx + (tx - hx) * f, hy + (ty - hy) * f)
+				dot.Visible = true
+			end
+		end
+		local watched = Replay.play(recording, events, function()
+			return alive and generation == run
+		end, function(s: { number })
+			if aiming then
+				local x, y = shown(seat, s[1] / 1000 * Physics.AIM_RANGE * 0.42, 21.2 * 0.42)
+				putBall(bx, by, Physics.RELEASE_HEIGHT, 0, 0, false)
+				dotted(project(x, y, 0))
+				bar.Visible = s[2] >= 0
+				if bar.Visible then
+					marks:ClearAllChildren()
+					Theme.bind(marker, { BackgroundColor3 = "opp" })
+					Theme.bind(fill, { BackgroundColor3 = "oppSoft" })
+					showPower(math.clamp(s[2] / 100, 0, 1))
+				end
+				return
+			end
+			putBall(bx, by, Physics.RELEASE_HEIGHT, -s[1], -s[2], false)
+			local way = Vector2.new(-s[3], -s[4])
+			way = if way.Magnitude > 1 then way.Unit else Vector2.new(0, 1)
+			local from = Vector2.new(hx - s[1], hy - s[2])
+			for i, dot in dots do
+				local at = from + way * (14 + i * 14)
+				dot.Position = UDim2.fromOffset(at.X, at.Y)
+				dot.Visible = true
+			end
+		end)
+		for _, dot in dots do
+			dot.Visible = false
+		end
+		if aiming then
+			bar.Visible = false
+			Theme.bind(marker, { BackgroundColor3 = "you" })
+			Theme.bind(fill, { BackgroundColor3 = "youSoft" })
+		end
+		return watched
+	end
+
 	-- Input ---------------------------------------------------------------
 
 	local held: InputObject? = nil
@@ -795,6 +851,7 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 			way = Vector2.new(0, -1)
 		end
 		way = way.Unit
+		recorder.add(os.clock(), { ox, oy, way.X * 100, way.Y * 100 })
 		local hx, hy = ballHome()
 		for i, dot in dots do
 			local reach = 14 + i * 14
@@ -819,7 +876,8 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 		showCounter()
 		-- Start our copy of the flight before sending: the reply may be immediate.
 		task.spawn(fly, seat, x, y, ox, oy)
-		ctx.act({ x = x, y = y })
+		local last = if aiming then { x * 1000, y * 100 } else { ox, oy, x * 50, -100 }
+		ctx.act({ x = x, y = y, watch = recorder.take(last) })
 	end
 
 	local function stopBar(power: number)
@@ -830,6 +888,9 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 	local function steer(to: number)
 		aim = math.clamp(to, -AIM_LIMIT, AIM_LIMIT)
 		showGuide()
+		if phase == "aim" then
+			recorder.add(os.clock(), { aim * 1000, -100 })
+		end
 	end
 
 	local function release(at: Vector2)
@@ -890,6 +951,7 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 			return
 		end
 		anchor = press
+		recorder.clear() -- a ball picked up and put back is not part of this throw
 		samples = { { t = os.clock(), x = press.X, y = press.Y } }
 		moveHeld(press)
 	end))
@@ -1004,6 +1066,9 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 	end)
 
 	local function takeState(state: any)
+		if state.turn ~= seat then
+			recorder.clear()
+		end
 		ctx.state = state
 		turn = state.turn
 		left = state.left
@@ -1103,7 +1168,13 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 					local x, y = shown(3 - thrower, 0, 0)
 					flying = true
 					putBall(x, y, Physics.RELEASE_HEIGHT, 0, 0, false)
-					Motion.wait(0.25)
+					local run = generation
+					if not watch(events) then
+						Motion.wait(0.25)
+					end
+					if not alive or generation ~= run then
+						return
+					end
 					left -= 1
 					showCounter()
 					fly(thrower, event.x, event.y, 0, 0)

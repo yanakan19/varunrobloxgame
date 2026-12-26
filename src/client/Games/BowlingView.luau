@@ -10,11 +10,13 @@ local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
 local Pictures = require(script.Parent.Pictures)
+local Replay = require(script.Parent.Replay)
 local Sound = require(script.Parent.Parent.Ui.Sound)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 local Physics = require(ReplicatedStorage.Shared.Games.Bowling.Physics)
 local Rules = require(ReplicatedStorage.Shared.Games.Bowling.Rules)
 local Types = require(ReplicatedStorage.Shared.Types)
+local Watch = require(ReplicatedStorage.Shared.Watch)
 
 local ROW = 34 -- one player's card
 local GAIN = 0.2 -- how much of the swipe's slant the ball takes
@@ -76,6 +78,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local sent = state.balls -- balls of mine already drawn or being drawn
 	local generation = 0
 	local said = 0
+	local recorder = Watch.recorder("Bowling") -- what the other player will see
 
 	local root = maid:add(Kit.group({ Name = "Bowling", Parent = ctx.parent }))
 
@@ -274,6 +277,12 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	face.AnchorPoint = Vector2.new(0.5, 0.5)
 	face.Position = UDim2.fromScale(0.5, 0.5)
 
+	-- a coral ring marks the ball as theirs while it is watched
+	local theirRing = box(ball, "TheirRing", 33, nil, 1)
+	place(theirRing, 0.5, 0.5, 1.2, 1.2)
+	paint(Kit.new("UIStroke", { Thickness = 3, Parent = theirRing }), "Color", mix("opp", 0))
+	theirRing.Visible = false
+
 	local dots: { Frame } = {}
 	for i = 1, 7 do
 		local dot = box(lane, "Aim" .. i, 28, mix("accent", 0), 1)
@@ -371,6 +380,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			return
 		end
 		rack(state.standing[seat])
+		theirRing.Visible = false
 		ball.Visible = not state.done[seat] and not state.over
 		ballShadow.Visible = ball.Visible
 		setBall(at, 0, 0)
@@ -417,14 +427,15 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		return event.down .. (if event.down == 1 then " pin" else " pins")
 	end
 
-	-- My ball, from letting go to the deck being ready again.
-	local function bowl(standing: { number }, x: number, dir: number, spin: number)
+	-- A ball from letting go to the deck being ready again: mine, or theirs watched.
+	local function bowl(standing: { number }, x: number, dir: number, spin: number, theirs: boolean?)
 		local run = generation
 		local flight = Physics.roll(standing, x, dir, spin, true)
 		local frames = flight.frames :: { Physics.Frame }
 		rolling, flying = true, true
 		said += 1
 		banner.Visible, hint.Visible = false, false
+		theirRing.Visible = theirs == true
 		rack(standing)
 		ball.Visible, ballShadow.Visible = true, true
 		Sound.play("tap")
@@ -465,7 +476,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local spare = #standing < 10 and down_ == #standing
 		say(
 			word({ strike = strike, spare = spare, gutter = flight.gutter, down = down_ }),
-			if strike or spare then "you" else nil
+			if theirs then "opp" elseif strike or spare then "you" else nil
 		)
 		Sound.play(if strike or spare then "good" elseif down_ == 0 then "bad" else "place")
 		paintCards()
@@ -477,6 +488,41 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			banner.Visible = false
 			settle()
 		end
+	end
+
+	local function aimDots(x: number, dir: number?)
+		for i, dot in dots do
+			dot.Visible = dir ~= nil
+			if dir then
+				local y = i * 24
+				dot.Position = UDim2.fromScale(across(x + dir * y, y), down(y))
+			end
+		end
+	end
+
+	-- Once my own game is over: their aim and ball, on the lane.
+	local function watchThem(event: any, events: { Types.Event })
+		local run = generation
+		local function current(): boolean
+			return alive and generation == run
+		end
+		rolling = true
+		said += 1
+		banner.Visible = false
+		hint.Text, hint.Visible = "Their ball", true
+		rack(event.pins)
+		ball.Visible, ballShadow.Visible = true, true
+		theirRing.Visible = true
+		Replay.play("Bowling", events, current, function(s: { number })
+			local x = s[1] / 20
+			setBall(x, 0, 0)
+			aimDots(x, if s[3] > 0.5 then s[2] / 1000 else nil)
+		end)
+		if not current() then
+			return
+		end
+		aimDots(0, nil)
+		bowl(event.pins, event.x, event.dir, event.spin, true)
 	end
 
 	-- Input --------------------------------------------------------------------
@@ -521,13 +567,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local x, dir = reading()
 		at = x
 		setBall(at, 0, 0)
-		for i, dot in dots do
-			dot.Visible = dir ~= nil
-			if dir then
-				local y = i * 24
-				dot.Position = UDim2.fromScale(across(x + dir * y, y), down(y))
-			end
-		end
+		aimDots(x, dir)
+		recorder.add(os.clock(), { x * 20, (dir or 0) * 1000, if dir then 1 else 0 })
 	end
 
 	local function drop()
@@ -548,7 +589,13 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		at = x
 		local standing = table.clone(state.standing[seat])
 		sent = state.balls + 1
-		local action = { n = sent, x = x, dir = dir, spin = spin }
+		local action = {
+			n = sent,
+			x = x,
+			dir = dir,
+			spin = spin,
+			watch = recorder.take({ x * 20, dir * 1000, 1 }),
+		}
 		-- Start our ball before sending: the reply may be immediate.
 		task.spawn(bowl, standing, x, dir, spin)
 		ctx.act(action)
@@ -571,6 +618,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			return
 		end
 		held = input
+		recorder.clear()
 		add(input)
 		banner.Visible, hint.Visible = false, false
 		aim()
@@ -693,7 +741,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 					line.name.Text = "Them"
 					local e = event :: any
 					Motion.pulse(line.row, 1, 1.04)
-					if not rolling and not held and (e.strike or e.spare) then
+					if state.done[seat] and not state.over and not rolling then
+						task.spawn(watchThem, e, events)
+					elseif not rolling and not held and (e.strike or e.spare) then
 						say("They got a " .. (if e.strike then "strike" else "spare"), "opp")
 					end
 				end
