@@ -24,11 +24,39 @@ local BALLS = {
 	Color3.fromHex("8C2F3D"),
 }
 
-local RAIL = 9 -- width of the surround, in table units
+local RAIL = 11 -- width of the surround, in table units
 local BOARD_W = Physics.WIDTH + 2 * RAIL
 local BOARD_H = Physics.LENGTH + 2 * RAIL
 
 local Art = { RAIL = RAIL, BOARD_W = BOARD_W, BOARD_H = BOARD_H }
+
+-- The holes as drawn: all six one size and wholly inside the surround. Each sits
+-- over its pocket in Physics, so a ball drops where it looks as if it should.
+local HOLE = 7.6
+local CORNER_AT, SIDE_AT = 0.6, 2 -- how far outside the cloth their middles are
+Art.HOLE = HOLE
+Art.HOLES = {}
+for i, pocket in Physics.POCKETS do
+	local out = if pocket.y == Physics.LENGTH / 2 then SIDE_AT else CORNER_AT
+	Art.HOLES[i] = {
+		x = if pocket.x < 0 then -out else Physics.WIDTH + out,
+		y = if pocket.y < 0 then -out elseif pocket.y > Physics.LENGTH then Physics.LENGTH + out else pocket.y,
+	}
+end
+
+-- The table looks the same in both themes, so these are fixed colours, matching
+-- the ones on the sheet (play.js).
+local TABLE = {
+	wood = Color3.fromHex("6B2E2C"),
+	grain = Color3.fromHex("58211F"),
+	plate = Color3.fromHex("EADFC4"),
+	cloth = Color3.fromHex("3A8580"),
+	cushion = Color3.fromHex("215B58"),
+	nose = Color3.fromHex("54A59D"),
+	line = Color3.fromHex("9CCBC5"),
+	sight = Color3.fromHex("E7E4DC"),
+	hole = Color3.fromHex("050505"),
+}
 
 -- Table units to a place on the board. A `turned` table lies with its long side
 -- across the screen: a quarter turn, the head end to the right.
@@ -147,138 +175,167 @@ function Art.stroke(
 	bar.Visible = true
 end
 
--- Builds the table into `board`. Returns a function that colours it for the
--- current theme (every colour is a mix of Theme tokens), and one that lays it
--- on its side or back again.
-function Art.table(board: Frame): (() -> (), (boolean) -> ())
-	local painted: { { object: any, property: string, colour: () -> Color3 } } = {}
-	local function paint(object: any, property: string, colour: () -> Color3)
-		table.insert(painted, { object = object, property = property, colour = colour })
+-- A soft shadow round the table, whichever way it lies and however it is drawn.
+function Art.shadow(board: Frame)
+	for i = 1, 3 do
+		local out = i * 2
+		Kit.new("Frame", {
+			Name = "Shadow" .. i,
+			Position = UDim2.fromOffset(-out, 3 - out),
+			Size = UDim2.new(1, out * 2, 1, out * 2),
+			BackgroundColor3 = Color3.new(0, 0, 0),
+			BackgroundTransparency = 0.92,
+			ZIndex = 0,
+			Corner = 16,
+			Parent = board,
+		})
 	end
-	local function mix(a: Theme.Token, b: Theme.Token, t: number): () -> Color3
-		return function()
-			return Theme.color(a):Lerp(Theme.color(b), t)
-		end
-	end
+end
+
+-- Builds the table into `board`. Returns a function that lays it on its side or
+-- back again.
+function Art.table(board: Frame): (boolean) -> ()
 	local parts: { { object: GuiObject, x: number, y: number, w: number, h: number } } = {}
-	local function dark(): Color3
-		return Theme.color(if Theme.name == "dark" then "bg" else "ink")
-	end
-	local function felt(): Color3
-		local depth = if Theme.name == "dark" then 0.42 else 0.66
-		return Theme.color("well"):Lerp(Theme.color("good"), depth)
-	end
+	-- Round and square things are placed by their middle.
+	local rounds: { { object: GuiObject, x: number, y: number, w: number } } = {}
 
 	local function block(
+		name: string,
 		x: number,
 		y: number,
 		w: number,
 		h: number,
 		z: number,
-		props: { [string]: any }?
+		colour: Color3
 	): Frame
-		local all: { [string]: any } =
-			{ Position = Art.at(x, y), Size = Art.span(w, h), ZIndex = z, Parent = board }
-		for key, value in props or {} do
-			all[key] = value
-		end
-		local made = Kit.new("Frame", all)
+		local made = Kit.new("Frame", {
+			Name = name,
+			Position = Art.at(x, y),
+			Size = Art.span(w, h),
+			BackgroundColor3 = colour,
+			ZIndex = z,
+			Parent = board,
+		})
 		table.insert(parts, { object = made, x = x, y = y, w = w, h = h })
 		return made
 	end
+	local function spot(name: string, x: number, y: number, w: number, z: number, colour: Color3): Frame
+		local made = Kit.new("Frame", {
+			Name = name,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = Art.at(x, y),
+			Size = Art.span(w, w),
+			BackgroundColor3 = colour,
+			ZIndex = z,
+			Parent = board,
+		})
+		table.insert(rounds, { object = made, x = x, y = y, w = w })
+		return made
+	end
+	local function round(corner: number, object: Frame)
+		Kit.new("UICorner", { CornerRadius = UDim.new(0, corner), Parent = object })
+	end
 
-	local rail = block(-RAIL, -RAIL, BOARD_W, BOARD_H, 1, { Name = "Rail", Corner = 14 })
-	paint(rail, "BackgroundColor3", mix("line", "quiet", 0.55))
-	local cloth = block(-4, -4, Physics.WIDTH + 8, Physics.LENGTH + 8, 2, { Name = "Cloth" })
-	paint(cloth, "BackgroundColor3", felt)
+	local W, L = Physics.WIDTH, Physics.LENGTH
+	round(14, block("Rail", -RAIL, -RAIL, BOARD_W, BOARD_H, 1, TABLE.wood))
+	local cloth = block("Cloth", -4, -4, W + 8, L + 8, 2, Color3.new(1, 1, 1))
 	-- shaded towards the ends, as under a lamp over the middle
-	local shade = Color3.new(0.87, 0.87, 0.87)
+	local edge = TABLE.cloth:Lerp(Color3.new(0, 0, 0), 0.16)
 	local lamp: UIGradient = Kit.new("UIGradient", {
 		Rotation = 90,
 		Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, shade),
-			ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)),
-			ColorSequenceKeypoint.new(1, shade),
+			ColorSequenceKeypoint.new(0, edge),
+			ColorSequenceKeypoint.new(0.5, TABLE.cloth),
+			ColorSequenceKeypoint.new(1, edge),
 		}),
 		Parent = cloth,
 	})
+	block("HeadString", 0, 149.6, W, 0.8, 3, TABLE.line).BackgroundTransparency = 0.5
+	local mark = spot("FootSpot", 50, 55, 2, 3, TABLE.line)
+	Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = mark })
 
+	-- Cushions: the nose is where Physics bounces, and each end is cut back at an
+	-- angle towards its pocket. A square on its corner makes the slope; the wood,
+	-- laid over it, hides the half that sticks out behind.
 	local corner, side = Physics.CORNER, Physics.SIDE
-	local long = Physics.LENGTH / 2 - side - corner
-	for _, cushion in
+	local long = L / 2 - side - corner
+	local slope = 4 * math.sqrt(2)
+	for _, c in
 		{
-			{ corner, -4, Physics.WIDTH - 2 * corner, 4 },
-			{ corner, Physics.LENGTH, Physics.WIDTH - 2 * corner, 4 },
-			{ -4, corner, 4, long },
-			{ -4, Physics.LENGTH / 2 + side, 4, long },
-			{ Physics.WIDTH, corner, 4, long },
-			{ Physics.WIDTH, Physics.LENGTH / 2 + side, 4, long },
+			{ x = corner, y = -4, w = W - 2 * corner, h = 4, nx = 0, ny = -0.8 },
+			{ x = corner, y = L, w = W - 2 * corner, h = 4, nx = 0, ny = L },
+			{ x = -4, y = corner, w = 4, h = long, nx = -0.8, ny = 0 },
+			{ x = -4, y = L / 2 + side, w = 4, h = long, nx = -0.8, ny = 0 },
+			{ x = W, y = corner, w = 4, h = long, nx = W, ny = 0 },
+			{ x = W, y = L / 2 + side, w = 4, h = long, nx = W, ny = 0 },
 		}
 	do
-		local strip =
-			block(cushion[1], cushion[2], cushion[3], cushion[4], 3, { Name = "Cushion", Corner = 2 })
-		paint(strip, "BackgroundColor3", function()
-			return felt():Lerp(Color3.new(0, 0, 0), 0.28)
-		end)
-	end
-
-	for i, pocket in Physics.POCKETS do
-		-- drawn no wider than the rail can hold
-		local radius = pocket.r - (if pocket.y == Physics.LENGTH / 2 then 0.7 else 0.8)
-		local hole = Kit.new("Frame", {
-			Name = "Pocket" .. i,
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = Art.at(pocket.x, pocket.y),
-			Size = Art.span(radius * 2, radius * 2),
-			ZIndex = 4,
-			Corner = 1,
-			Parent = board,
-		})
-		paint(hole, "BackgroundColor3", dark)
-	end
-
-	local head =
-		block(0, 149.6, Physics.WIDTH, 0.8, 3, { Name = "HeadString", BackgroundTransparency = 0.55 })
-	paint(head, "BackgroundColor3", mix("text", "good", 0.3))
-	-- Round things are placed by their middle.
-	local rounds: { { object: GuiObject, x: number, y: number, r: number } } = {}
-	for i, pocket in Physics.POCKETS do
-		local hole = board:FindFirstChild("Pocket" .. i) :: GuiObject
-		local radius = pocket.r - (if pocket.y == Physics.LENGTH / 2 then 0.7 else 0.8)
-		table.insert(rounds, { object = hole, x = pocket.x, y = pocket.y, r = radius })
-	end
-	local spot = Kit.new("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = Art.at(50, 55),
-		Size = Art.span(2, 2),
-		BackgroundTransparency = 0.5,
-		ZIndex = 3,
-		Corner = 1,
-		Parent = board,
-	})
-	paint(spot, "BackgroundColor3", mix("text", "good", 0.3))
-	table.insert(rounds, { object = spot, x = 50, y = 55, r = 1 })
-
-	local function repaint()
-		for _, entry in painted do
-			entry.object[entry.property] = entry.colour()
+		block("Cushion", c.x, c.y, c.w, c.h, 3, TABLE.cushion)
+		local across = c.h == 4
+		for _, way in { 0, 1 } do
+			local x = if across then c.x + way * c.w else c.x + (if c.x < 0 then 0 else 4)
+			local y = if across then c.y + (if c.y < 0 then 0 else 4) else c.y + way * c.h
+			spot("CushionEnd", x, y, slope, 3, TABLE.cushion).Rotation = 45
+		end
+		if across then
+			block("Nose", c.x, c.ny, c.w, 0.8, 4, TABLE.nose)
+		else
+			block("Nose", c.nx, c.y, 0.8, c.h, 4, TABLE.nose)
 		end
 	end
-	repaint()
 
-	local function turn(turned: boolean)
+	-- the wooden rails, and a line of grain along each
+	for _, w in
+		{
+			{ -RAIL + 3, -RAIL, BOARD_W - 6, RAIL - 4 },
+			{ -RAIL + 3, L + 4, BOARD_W - 6, RAIL - 4 },
+			{ -RAIL, -RAIL + 3, RAIL - 4, BOARD_H - 6 },
+			{ W + 4, -RAIL + 3, RAIL - 4, BOARD_H - 6 },
+		}
+	do
+		block("Wood", w[1], w[2], w[3], w[4], 5, TABLE.wood)
+		if w[3] > w[4] then
+			block("Grain", w[1], w[2] + 2, w[3], 0.7, 5, TABLE.grain)
+		else
+			block("Grain", w[1] + 2, w[2], 0.7, w[4], 5, TABLE.grain)
+		end
+	end
+	for _, at in { 25, 50, 75 } do
+		spot("Sight", at, -7.5, 1.8, 6, TABLE.sight).Rotation = 45
+		spot("Sight", at, L + 7.5, 1.8, 6, TABLE.sight).Rotation = 45
+	end
+	for _, at in { 25, 50, 75, 125, 150, 175 } do
+		spot("Sight", -7.5, at, 1.8, 6, TABLE.sight).Rotation = 45
+		spot("Sight", W + 7.5, at, 1.8, 6, TABLE.sight).Rotation = 45
+	end
+
+	-- the cream pieces that hold the pockets
+	local plate = RAIL + 6
+	for _, x in { -RAIL, W - 6 } do
+		for _, y in { -RAIL, L - 6 } do
+			round(6, block("Plate", x, y, plate, plate, 6, TABLE.plate))
+		end
+	end
+	for _, x in { -RAIL, W + 4 } do
+		round(3, block("Plate", x, L / 2 - 10, RAIL - 4, 20, 6, TABLE.plate))
+	end
+	for i, hole in Art.HOLES do
+		local made = spot("Pocket" .. i, hole.x, hole.y, HOLE * 2, 7, TABLE.hole)
+		Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = made })
+	end
+
+	return function(turned: boolean)
 		for _, part in parts do
 			-- on its side, the far corner along x is the top one
 			part.object.Position = Art.at(if turned then part.x + part.w else part.x, part.y, turned)
 			part.object.Size = Art.span(part.w, part.h, turned)
 		end
-		for _, round in rounds do
-			round.object.Position = Art.at(round.x, round.y, turned)
-			round.object.Size = Art.span(round.r * 2, round.r * 2, turned)
+		for _, one in rounds do
+			one.object.Position = Art.at(one.x, one.y, turned)
+			one.object.Size = Art.span(one.w, one.w, turned)
 		end
 		lamp.Rotation = if turned then 0 else 90
 	end
-	return repaint, turn
 end
 
 return Art

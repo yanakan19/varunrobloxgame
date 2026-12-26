@@ -1,6 +1,6 @@
 --!strict
--- How Cup Pong looks: the table, the cups and the ball, built from plain frames.
--- Every shade is mixed from Theme tokens, so it is repainted when the theme changes.
+-- How Cup Pong looks: the room, the table, the cups and the ball, built from
+-- plain frames until the picture sheet is uploaded.
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Pictures = require(script.Parent.Pictures)
 local Theme = require(script.Parent.Parent.Ui.Theme)
@@ -10,43 +10,26 @@ local Art = {}
 -- A rim's height over its width.
 Art.TILT = 0.56
 
-local paints: { [Instance]: () -> () } = {}
-
-local function painted(instance: Instance, paint: () -> ())
-	paints[instance] = paint
-	instance.Destroying:Once(function()
-		paints[instance] = nil
-	end)
-	paint()
+-- The look of the room, the table and the cups. It is the same in both themes, so
+-- these are fixed colours, matching the ones on the sheet (play.js).
+local function hex(value: string): Color3
+	return Color3.fromHex(value)
 end
 
-function Art.repaint()
-	for _, paint in paints do
-		paint()
-	end
-end
-
-local function dark(): Color3
-	return Theme.color(if Theme.name == "dark" then "bg" else "text")
-end
-
-local function light(): Color3
-	return Theme.color(if Theme.name == "dark" then "text" else "card")
-end
-
-type Shade = () -> Color3
-
-local function darker(token: Theme.Token, amount: number): Shade
-	return function()
-		return Theme.color(token):Lerp(dark(), amount)
-	end
-end
-
-local function lighter(token: Theme.Token, amount: number): Shade
-	return function()
-		return Theme.color(token):Lerp(light(), amount)
-	end
-end
+local WHITE = hex("FFFFFF")
+local BLACK = hex("000000")
+local ROOM = {
+	wall = hex("A9604C"),
+	stripe = hex("C07A60"),
+	rail = hex("4A2717"),
+	wainscot = hex("7C4A2A"),
+	groove = hex("55301A"),
+	floor = hex("D9A866"),
+	seam = hex("B07F42"),
+}
+local TABLE = { top = hex("3F9A68"), edge = hex("F4F3EE"), side = hex("24603F") }
+local CUPS: { [string]: Color3 } = { you = hex("2849B8"), opp = hex("EC6354") }
+local INSIDE = { lit = hex("FFFFFF"), dim = hex("9C9CA6") }
 
 local function px(n: number): number
 	return math.floor(n + 0.5)
@@ -58,32 +41,19 @@ local function box(
 	cy: number,
 	w: number,
 	h: number,
-	shade: Shade?,
+	colour: Color3?,
 	zindex: number,
 	rounded: boolean?
 ): Frame
-	local frame = Kit.new("Frame", {
+	return Kit.new("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromOffset(cx, cy),
 		Size = UDim2.fromOffset(w, h),
+		BackgroundColor3 = colour,
 		ZIndex = zindex,
 		Corner = if rounded then 1 else nil,
 		Parent = parent,
 	})
-	if shade then
-		painted(frame, function()
-			frame.BackgroundColor3 = shade()
-		end)
-	end
-	return frame
-end
-
-local function stroke(parent: Instance, thickness: number, shade: Shade): UIStroke
-	local line = Kit.new("UIStroke", { Thickness = thickness, Parent = parent })
-	painted(line, function()
-		line.Color = shade()
-	end)
-	return line
 end
 
 -- Frames cannot be ellipses, but two pills laid over each other follow one to
@@ -94,24 +64,24 @@ local function oval(
 	cy: number,
 	rx: number,
 	ry: number,
-	shade: Shade,
+	colour: Color3,
 	zindex: number
-)
-	box(parent, cx, cy, px(rx * 0.983) * 2, px(ry * 0.773) * 2, shade, zindex, true)
-	box(parent, cx, cy, px(rx * 0.82) * 2, px(ry * 0.971) * 2, shade, zindex, true)
+): (Frame, Frame)
+	return box(parent, cx, cy, px(rx * 0.983) * 2, px(ry * 0.773) * 2, colour, zindex, true),
+		box(parent, cx, cy, px(rx * 0.82) * 2, px(ry * 0.971) * 2, colour, zindex, true)
 end
 
--- Left to right across a cup: lit side, its own colour, shaded side.
-local function roundness(frame: Frame, token: Theme.Token)
-	local gradient = Kit.new("UIGradient", { Parent = frame })
-	painted(gradient, function()
-		frame.BackgroundColor3 = Color3.new(1, 1, 1)
-		gradient.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, lighter(token, 0.3)()),
-			ColorSequenceKeypoint.new(0.45, Theme.color(token)),
-			ColorSequenceKeypoint.new(1, darker(token, 0.3)()),
-		})
-	end)
+-- A left-to-right shading, from one colour through another to a third.
+local function shaded(frame: Frame, left: Color3, middle: Color3, right: Color3)
+	frame.BackgroundColor3 = WHITE
+	Kit.new("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, left),
+			ColorSequenceKeypoint.new(0.55, middle),
+			ColorSequenceKeypoint.new(1, right),
+		}),
+		Parent = frame,
+	})
 end
 
 -- The slanted side of a trapezium: a bar turned so that its outer edge runs from
@@ -124,7 +94,7 @@ local function slant(
 	y1: number,
 	width: number,
 	inward: number,
-	shade: Shade,
+	colour: Color3,
 	zindex: number
 ): Frame
 	local dx, dy = x1 - x0, y1 - y0
@@ -136,7 +106,7 @@ local function slant(
 		(y0 + y1) / 2 + ny * width / 2,
 		px(width),
 		px(length),
-		shade,
+		colour,
 		zindex
 	)
 	bar.Rotation = math.deg(math.atan2(-dx, dy))
@@ -150,7 +120,7 @@ local function line(
 	x1: number,
 	y1: number,
 	thickness: number,
-	shade: Shade,
+	colour: Color3,
 	zindex: number
 )
 	local dx, dy = x1 - x0, y1 - y0
@@ -160,56 +130,103 @@ local function line(
 		(y0 + y1) / 2,
 		px(math.sqrt(dx * dx + dy * dy)) + 1,
 		thickness,
-		shade,
+		colour,
 		zindex
 	)
 	bar.Rotation = math.deg(math.atan2(dy, dx))
 end
 
--- The table seen from its near end: a trapezium from `top` to `low` around the
--- middle `cx`, with a visible edge all round.
-function Art.table(
-	parent: Instance,
-	cx: number,
-	top: number,
-	low: number,
-	farHalf: number,
-	nearHalf: number,
-	middle: number,
-	middleHalf: number
-)
-	local surface: Shade = function()
-		return Theme.color("well")
+-- The room behind the table: a pinstriped wall, a slatted wooden dado and a
+-- boarded floor. Returns a function that puts the foot of the wall at a height.
+function Art.room(parent: Instance): (number) -> ()
+	local function band(name: string, colour: Color3, zindex: number): Frame
+		return Kit.new("Frame", {
+			Name = name,
+			Size = UDim2.fromScale(1, 0),
+			BackgroundColor3 = colour,
+			ZIndex = zindex,
+			Parent = parent,
+		})
 	end
-	local side = darker("line", if Theme.name == "dark" then 0.1 else 0.25)
-	local edge: Shade = function()
-		return Theme.color("line"):Lerp(Theme.color("quiet"), 0.45)
+	local function upright(on: Frame, at: number, width: number, colour: Color3)
+		Kit.new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.fromScale(at, 0),
+			Size = UDim2.new(0, width, 1, 0),
+			BackgroundColor3 = colour,
+			Parent = on,
+		})
 	end
-	local marking: Shade = function()
-		return Theme.color(if Theme.name == "dark" then "line" else "card")
+	local wall = band("Wall", ROOM.wall, 1)
+	for i = 0, 6 do
+		upright(wall, (i + 0.35) / 7, 3, ROOM.stripe)
+		upright(wall, (i + 0.55) / 7, 3, ROOM.stripe)
 	end
+	local dado = band("Dado", ROOM.wainscot, 2)
+	for i = 1, 13 do
+		upright(dado, i / 14, 2, ROOM.groove)
+	end
+	local rail = band("Rail", ROOM.rail, 3)
+	local skirting = band("Skirting", ROOM.rail, 3)
+	local floor = band("Floor", ROOM.floor, 1)
+	-- boards, each seam a little further apart than the one behind it
+	local seams: { Frame } = {}
+	for i = 1, 9 do
+		seams[i] = band("Seam", ROOM.seam, 2)
+	end
+	return function(foot: number)
+		local high = px(foot)
+		local split = px(foot * 0.42)
+		wall.Size = UDim2.new(1, 0, 0, split)
+		dado.Position = UDim2.fromOffset(0, split)
+		dado.Size = UDim2.new(1, 0, 0, high - split)
+		rail.Position = UDim2.fromOffset(0, split - 3)
+		rail.Size = UDim2.new(1, 0, 0, 7)
+		skirting.Position = UDim2.fromOffset(0, high - 6)
+		skirting.Size = UDim2.new(1, 0, 0, 6)
+		floor.Position = UDim2.fromOffset(0, high)
+		floor.Size = UDim2.new(1, 0, 1, -high)
+		local y = high
+		for i, seam in seams do
+			y += 14 + i * 7
+			seam.Position = UDim2.fromOffset(0, y)
+			seam.Size = UDim2.new(1, 0, 0, 2)
+		end
+	end
+end
+
+-- The table seen from its near end: a green trapezium from `top` to `low` around
+-- the middle `cx`, with a white edge and a white line down the middle.
+function Art.table(parent: Instance, cx: number, top: number, low: number, farHalf: number, nearHalf: number)
 	local height = low - top
 	local spread = nearHalf - farHalf
 
-	-- side faces peep out from under the slanted edges
+	-- its shadow on the floor
 	for _, way in { -1, 1 } do
-		slant(parent, cx + way * (farHalf + 4), top, cx + way * (nearHalf + 6), low, 12, -way, side, 1)
+		local shadow = slant(
+			parent,
+			cx + way * farHalf,
+			top + 8,
+			cx + way * (nearHalf + 12),
+			low + 18,
+			14,
+			-way,
+			BLACK,
+			1
+		)
+		shadow.BackgroundTransparency = 0.8
 	end
-	box(parent, cx, top + height / 2, px(farHalf) * 2, px(height), surface, 2)
+	box(parent, cx, top + height / 2, px(farHalf) * 2, px(height), TABLE.top, 2)
 	for _, way in { -1, 1 } do
-		slant(parent, cx + way * farHalf, top, cx + way * nearHalf, low, spread + 8, -way, surface, 2)
-		line(parent, cx + way * farHalf, top, cx + way * nearHalf, low, 2, edge, 3)
-		line(parent, cx + way * (farHalf - 7), top + 6, cx + way * (nearHalf - 9), low - 7, 3, marking, 3)
+		slant(parent, cx + way * farHalf, top, cx + way * nearHalf, low, spread + 8, -way, TABLE.top, 2)
+		slant(parent, cx + way * farHalf, top, cx + way * nearHalf, low, 6, -way, TABLE.edge, 3)
 	end
-	line(parent, cx - farHalf, top, cx + farHalf, top, 2, edge, 3)
-	line(parent, cx - farHalf + 7, top + 6, cx + farHalf - 7, top + 6, 3, marking, 3)
-	line(parent, cx - nearHalf + 9, low - 7, cx + nearHalf - 9, low - 7, 3, marking, 3)
-	line(parent, cx - middleHalf + 8, middle, cx + middleHalf - 8, middle, 3, marking, 3)
-
-	-- the thickness of the near edge, with a lit top corner
-	local face = box(parent, cx, low + 7, px(nearHalf + 6) * 2, 14, side, 4)
+	box(parent, cx, top + 3, px(farHalf) * 2, 5, TABLE.edge, 3)
+	line(parent, cx, top + 4, cx, low - 4, 4, TABLE.edge, 3)
+	box(parent, cx, low - 3, px(nearHalf) * 2, 6, TABLE.edge, 4)
+	-- the thickness of the near edge
+	local face = box(parent, cx, low + 7, px(nearHalf) * 2, 14, TABLE.side, 4)
 	Kit.new("UICorner", { CornerRadius = UDim.new(0, 5), Parent = face })
-	box(parent, cx, low, px(nearHalf + 1) * 2, 3, edge, 5, true)
 end
 
 export type Cup = {
@@ -227,8 +244,8 @@ function Art.cup(rx: number, tall: number, token: Theme.Token, banded: boolean):
 		local root = Art.cupPiece(if token == "you" then "cupYou" else "cupOpp", rx)
 		Pictures.new("cupShadow", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.62, 0.8),
-			Size = UDim2.fromScale(0.98, 0.46),
+			Position = UDim2.fromScale(0.34, 0.78),
+			Size = UDim2.fromScale(1, 0.48),
 			ImageTransparency = 0.45,
 			ZIndex = 1,
 			Parent = root,
@@ -237,9 +254,10 @@ function Art.cup(rx: number, tall: number, token: Theme.Token, banded: boolean):
 		return { root = root, tall = tall, rx = rx }
 	end
 	local ry = rx * Art.TILT
-	local foot = px(rx * 0.72)
+	local foot = px(rx * 0.7)
 	local footRy = foot * Art.TILT
-	local edge = math.max(2, px(rx * 0.085))
+	local colour = CUPS[token]
+	local lit, dim = colour:Lerp(WHITE, 0.14), colour:Lerp(BLACK, 0.34)
 	local pad = math.ceil(rx * 0.3)
 	local w = (rx + pad) * 2
 	local cx = w / 2
@@ -252,35 +270,39 @@ function Art.cup(rx: number, tall: number, token: Theme.Token, banded: boolean):
 		BackgroundTransparency = 1,
 	})
 
+	-- soft, and falling to the left
 	local shadow =
-		box(root, cx + rx * 0.2, base + footRy * 0.4, px(foot * 2.4), px(footRy * 2), dark, 1, true)
-	shadow.BackgroundTransparency = if Theme.name == "dark" then 0.45 else 0.82
+		box(root, cx - rx * 0.5, base - footRy * 0.1, px(foot * 2.3), px(footRy * 2.2), BLACK, 1, true)
+	shadow.BackgroundTransparency = 0.78
 
-	local outline = darker(token, 0.62)
-	local waist = rx - edge
-	-- the foot first: its outline must not show across the sides
-	local bottom = box(root, cx, base, foot * 2, px(footRy) * 2, nil, 2, true)
-	roundness(bottom, token)
-	stroke(bottom, edge, outline)
+	shaded(box(root, cx, base, foot * 2, px(footRy) * 2, nil, 2, true), dim, colour, lit)
+	local waist = rx - 1
 	for _, way in { -1, 1 } do
-		local shade = if way < 0 then lighter(token, 0.3) else darker(token, 0.3)
+		local shade = if way < 0 then dim else lit
 		slant(root, cx + way * waist, rimY, cx + way * foot, base, waist - foot + 4, -way, shade, 3)
-		-- only the outer edge: a stroke would also show across the foot
-		local x0, x1 = cx + way * (waist + edge / 2), cx + way * (foot + edge / 2)
-		line(root, x0, rimY, x1, base, edge, outline, 3)
 	end
-	roundness(box(root, cx, rimY + tall / 2, foot * 2, tall, nil, 4), token)
+	shaded(box(root, cx, rimY + tall / 2, foot * 2, tall, nil, 4), dim, colour, lit)
 	if banded then
 		local y = tall * 0.66
 		local half = waist + (foot - waist) * 0.66
-		box(root, cx, rimY + y, px(half) * 2, math.max(3, px(rx * 0.17)), lighter(token, 0.62), 5)
+		box(root, cx, rimY + y, px(half) * 2, math.max(2, px(rx * 0.12)), colour:Lerp(WHITE, 0.55), 5)
 	end
 
-	-- the rim: a dark edge, a thick light lip, the far inner wall, then depth
-	oval(root, cx, rimY, rx + edge * 0.7, ry + edge * 0.7, outline, 6)
-	oval(root, cx, rimY, rx, ry, lighter(token, 0.62), 7)
-	oval(root, cx, rimY + ry * 0.03, rx * 0.8, ry * 0.72, darker(token, 0.3), 8)
-	box(root, cx, rimY + ry * 0.2, px(rx * 0.66) * 2, px(ry * 0.5) * 2, darker(token, 0.7), 9, true)
+	-- a thin white rim round a deep white inside, shaded down one side
+	oval(root, cx, rimY, rx, ry, WHITE, 6)
+	for _, piece in { oval(root, cx, rimY, rx * 0.87, ry * 0.85, WHITE, 7) } do
+		shaded(piece, INSIDE.lit, INSIDE.lit:Lerp(INSIDE.dim, 0.45), INSIDE.dim)
+	end
+	box(
+		root,
+		cx + rx * 0.14,
+		rimY + ry * 0.18,
+		px(rx * 0.6) * 2,
+		px(ry * 0.56) * 2,
+		INSIDE.lit:Lerp(INSIDE.dim, 0.75),
+		8,
+		true
+	)
 
 	return { root = root, tall = tall, rx = rx }
 end
@@ -307,14 +329,13 @@ function Art.shadow(parent: Instance): GuiObject
 			Parent = parent,
 		})
 	end
-	local shadow = box(parent, 0, 0, 0, 0, dark, 3, true)
+	local shadow = box(parent, 0, 0, 0, 0, BLACK, 3, true)
 	shadow.Name = "Shadow"
 	shadow.Visible = false
 	return shadow
 end
 
--- A white ball ringed in a darker shade of its thrower's colour. Returns the
--- ball and a function that changes the thrower.
+-- A plain white ball. Returns it and a function that changes the thrower.
 function Art.ball(parent: Instance): (GuiObject, (Theme.Token) -> ())
 	if Pictures.has("play-cup") then
 		local picture = Pictures.new("pong", {
@@ -325,40 +346,25 @@ function Art.ball(parent: Instance): (GuiObject, (Theme.Token) -> ())
 		})
 		return picture, function() end
 	end
-	local token: Theme.Token = "you"
 	local ball = Kit.new("Frame", {
 		Name = "Ball",
 		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundColor3 = WHITE,
 		Visible = false,
 		Corner = 1,
 		Parent = parent,
 	})
-	local gradient = Kit.new("UIGradient", { Rotation = 70, Parent = ball })
-	local ring = Kit.new("UIStroke", { Thickness = 2.5, Parent = ball })
-	local shine = Kit.new("Frame", {
-		Name = "Shine",
-		Position = UDim2.fromScale(0.18, 0.14),
-		Size = UDim2.fromScale(0.32, 0.26),
-		Corner = 1,
+	-- lit from the upper left
+	Kit.new("UIGradient", {
+		Rotation = 60,
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, WHITE),
+			ColorSequenceKeypoint.new(0.5, WHITE),
+			ColorSequenceKeypoint.new(1, hex("BDBDC6")),
+		}),
 		Parent = ball,
 	})
-	local function paint()
-		ball.BackgroundColor3 = light()
-		shine.BackgroundColor3 = light():Lerp(Color3.new(1, 1, 1), 0.8)
-		-- the gradient multiplies the white, so it only has to get dimmer
-		local dim = Color3.new(1, 1, 1):Lerp(Theme.color("quiet"), if Theme.name == "dark" then 0.45 else 0.3)
-		gradient.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
-			ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)),
-			ColorSequenceKeypoint.new(1, dim),
-		})
-		ring.Color = darker(token, 0.3)()
-	end
-	painted(ball, paint)
-	return ball, function(next: Theme.Token)
-		token = next
-		paint()
-	end
+	return ball, function() end
 end
 
 return Art

@@ -16,6 +16,7 @@ export type State = {
 	bonus: boolean, -- balls are already back once this turn
 	turns: number,
 	tightened: { number }, -- cup count each rack was last re-racked at
+	settled: number, -- match time before which no throw is taken: cups are moving
 	done: boolean,
 }
 
@@ -24,7 +25,9 @@ local SPACING = 2.15
 local ROW = 1.862 -- SPACING * sqrt(3) / 2
 local MIDDLE = 21.2
 local ROWS: { [number]: { number } } =
-	{ [10] = { 4, 3, 2, 1 }, [6] = { 3, 2, 1 }, [3] = { 2, 1 }, [1] = { 1 } }
+	{ [10] = { 4, 3, 2, 1 }, [6] = { 3, 2, 1 }, [3] = { 2, 1 }, [2] = { 2 }, [1] = { 1 } }
+-- Shorter than the cups take to move on screen, so an honest throw never waits on it.
+local SETTLE = 0.6
 local MAX_TURNS = 100 -- far beyond a real game; it only stops an endless one
 
 local Rules = { turnSeconds = 25, THROWS = THROWS, MAX_TURNS = MAX_TURNS }
@@ -69,6 +72,7 @@ function Rules.new(_seed: number, first: number): State
 		bonus = false,
 		turns = 1,
 		tightened = { 10, 10 },
+		settled = 0,
 		done = false,
 	}
 end
@@ -77,8 +81,8 @@ function Rules.turn(state: State): number
 	return state.turn
 end
 
-function Rules.validate(state: State, seat: number, action: unknown, _now: number): boolean
-	if state.done or state.turn ~= seat or type(action) ~= "table" then
+function Rules.validate(state: State, seat: number, action: unknown, now: number): boolean
+	if state.done or state.turn ~= seat or type(action) ~= "table" or now < state.settled then
 		return false
 	end
 	local flick = action :: any
@@ -113,7 +117,7 @@ local function rerack(state: State, owner: number): Types.Event?
 	return { kind = "rerack", rack = owner, cups = cups, pause = 0.8 }
 end
 
-function Rules.apply(state: State, seat: number, action: any, _now: number): { Types.Event }
+function Rules.apply(state: State, seat: number, action: any, now: number): { Types.Event }
 	local rack = state.racks[3 - seat]
 	local flight = Physics.simulate(action.x, action.y, rack)
 	state.thrown += 1
@@ -138,6 +142,12 @@ function Rules.apply(state: State, seat: number, action: any, _now: number): { T
 			state.done = true
 			return events
 		end
+		-- as soon as a rack is down to six, three, two or one, for either side
+		local tightened = rerack(state, 3 - seat)
+		if tightened then
+			state.settled = now + SETTLE
+			table.insert(events, tightened)
+		end
 	end
 	if state.thrown < THROWS then
 		return events
@@ -159,10 +169,6 @@ function Rules.apply(state: State, seat: number, action: any, _now: number): { T
 	end
 	state.turns += 1
 	state.turn = 3 - seat
-	local tightened = rerack(state, 3 - seat)
-	if tightened then
-		table.insert(events, tightened)
-	end
 	return events
 end
 

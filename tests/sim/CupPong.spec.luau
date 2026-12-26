@@ -6,7 +6,7 @@ local SMALL = { viewport = Vector2.new(360, 640), area = Vector2.new(328, 400) }
 local PC = { viewport = Vector2.new(1280, 800), area = Vector2.new(640, 640) }
 
 return function(t)
-	local function stage(screen, seat, first, theme, mode)
+	local function stage(screen, seat, first, theme, mode, prepare)
 		local world = t.World.new()
 		local server = world:startServer()
 		local client = server:join({ UserId = 7, Name = "Tester", viewport = screen.viewport })
@@ -23,6 +23,9 @@ return function(t)
 		local s = { world = world, client = client, Rules = Rules, Physics = Physics, sent = {} }
 		s.globals = globals
 		s.state = Rules.new(1, first or seat)
+		if prepare then
+			prepare(s.state, Rules)
+		end
 		local queue, busy = {}, false
 
 		local function pump()
@@ -56,8 +59,9 @@ return function(t)
 			if s.refuse then
 				return {}
 			end
-			t.ok(Rules.validate(s.state, who, action, 1), "view or test sent an illegal move")
-			local events = Rules.apply(s.state, who, action, 1)
+			local now = world:now() -- cups that are closing up take no throw
+			t.ok(Rules.validate(s.state, who, action, now), "view or test sent an illegal move")
+			local events = Rules.apply(s.state, who, action, now)
 			s.push(events)
 			return events
 		end
@@ -564,4 +568,124 @@ return function(t)
 		inside(s, s.find("Ball"))
 		inside(s, s.find("Throws"))
 	end)
+
+	-- Re-racking -------------------------------------------------------------
+
+	-- Leaves `count` cups in `owner`'s rack, where a rack of `shape` had them.
+	local function thin(owner: number, count: number, shape: number)
+		return function(state, Rules)
+			local spots = Rules.layout(shape)
+			for i, cup in state.racks[owner] do
+				cup.up = i <= count
+				if cup.up then
+					cup.x, cup.y = spots[i].x, spots[i].y
+				end
+			end
+			state.tightened[owner] = shape
+		end
+	end
+
+	-- The cups on screen stand where the rules have them: same order across.
+	local function matches(s, owner: number, seat: number)
+		local shown = {}
+		for i, cup in s.state.racks[owner] do
+			local art = s.find(`Cup{owner}_{i}`)
+			t.eq(art ~= nil, cup.up, `cup {owner}_{i}`)
+			if cup.up then
+				table.insert(
+					shown,
+					{ x = if owner == seat then -cup.x else cup.x, at = art.AbsolutePosition }
+				)
+			end
+		end
+		for _, a in shown do
+			for _, b in shown do
+				if a.x < b.x - 0.5 then
+					t.ok(a.at.X < b.at.X, "cups drawn in the wrong places")
+				end
+			end
+		end
+		if #shown == 2 then
+			t.near(shown[1].at.Y, shown[2].at.Y, 1, "two cups should sit side by side")
+		end
+	end
+
+	for _, seat in { 1, 2 } do
+		t.test(`seat {seat}: four to two in one turn, then one, with a quick next throw`, function()
+			local owner = 3 - seat
+			local s = stage(PHONE, seat, seat, "light", nil, thin(owner, 4, 6))
+			local home = s.centre(s.find("Ball"))
+			s.flickAt(1)
+			t.eq(#s.sent, 1)
+			-- the ball has landed and the cups are moving: nothing can be thrown
+			for _ = 1, 100 do
+				s.wait(0.05)
+				if s.find("Reracking") then
+					break
+				end
+			end
+			t.ok(s.find("Reracking"), "no re-rack after the first ball")
+			t.ok(not s.find("Ball"), "ball offered while the cups move")
+			s.client:drag({ home, home + Vector2.new(0, -140) }, 0.15)
+			t.eq(#s.sent, 1, "threw into moving cups")
+			s.wait(1.2)
+			t.eq(s.cups(owner), 3)
+			matches(s, owner, seat)
+
+			s.flickAt(firstUp(s, owner))
+			s.wait(3.5)
+			t.eq(s.cups(owner), 2)
+			matches(s, owner, seat)
+			t.eq(s.find("Left").Text, "2 throws left", "balls back")
+			s.client:shot(`cuppong_two_left_seat{seat}`)
+
+			s.flickAt(firstUp(s, owner))
+			s.wait(3.5)
+			t.eq(s.cups(owner), 1)
+			matches(s, owner, seat)
+		end)
+
+		t.test(`seat {seat}: their ball tightens my rack, and a rejoin shows it`, function()
+			local s = stage(PHONE, seat, 3 - seat, "dark", nil, thin(seat, 3, 3))
+			local function theirs()
+				local cup = s.state.racks[seat][firstUp(s, seat)]
+				local x, y = s.Physics.flickAt(cup.x, cup.y)
+				s.act(3 - seat, { x = x, y = y })
+				s.wait(4)
+			end
+			theirs()
+			t.eq(s.cups(seat), 2)
+			matches(s, seat, seat)
+			theirs() -- the second ball of their turn: balls back too
+			t.eq(s.cups(seat), 1)
+			matches(s, seat, seat)
+
+			-- joining again part way through draws the racks as they now stand
+			local again = stage(PHONE, seat, seat, "light", nil, thin(seat, 2, 2))
+			t.eq(again.cups(seat), 2)
+			matches(again, seat, seat)
+		end)
+
+		t.test(`seat {seat}: aim mode waits for the cups too`, function()
+			local owner = 3 - seat
+			local s = stage(PHONE, seat, seat, "dark", "aim", thin(owner, 4, 6))
+			local from = s.centre(s.find("Ball"))
+			local cup = s.state.racks[owner][1]
+			local x, y = s.Physics.flickAt(cup.x, cup.y)
+			s.act(seat, { x = x, y = y }) -- as the clock would
+			for _ = 1, 100 do
+				s.wait(0.05)
+				if s.find("Reracking") then
+					break
+				end
+			end
+			t.ok(s.find("Reracking"))
+			s.client:drag({ from, from }, 0.05)
+			s.client:key(s.globals.Enum.KeyCode.Space)
+			t.ok(not s.find("PowerBar"), "aiming while the cups move")
+			s.wait(1.5)
+			s.client:drag({ from, from }, 0.05)
+			t.ok(s.find("PowerBar"), "no throw once they stand still")
+		end)
+	end
 end

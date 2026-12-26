@@ -20,7 +20,23 @@ local RACK_W, SLIDER_W, GAP = 34, 44, 2 -- as narrow as they go: the table gets 
 local BALL = Physics.RADIUS * 2
 local CUE_LENGTH = 72
 local CANCEL = 0.05 -- a weaker pull than this is a change of mind
+-- The pull's colour, soft to hard.
+local PULL = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromHex("2FA35A")),
+	ColorSequenceKeypoint.new(0.5, Color3.fromHex("E8B020")),
+	ColorSequenceKeypoint.new(1, Color3.fromHex("D8382C")),
+})
+
+local function pullColour(value: number): Color3
+	local keys = PULL.Keypoints
+	local from, to = keys[1], keys[2]
+	if value > 0.5 then
+		from, to = keys[2], keys[3]
+	end
+	return from.Value:Lerp(to.Value, math.clamp((value - from.Time) / (to.Time - from.Time), 0, 1))
+end
 local ROW = 30 -- height of a rack lying above or below a turned table
+local SHADOW = 8 -- left round the table for its shadow
 
 local View = {}
 
@@ -58,8 +74,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local pictures = Pictures.has("play-pool")
 	local turned = false
 	local cloth: ImageLabel? = nil
-	local repaint: () -> () = function() end
 	local turnTable: (boolean) -> () = function() end
+	Art.shadow(board)
 	if pictures then
 		cloth = Pictures.new("poolTable", {
 			Name = "Table",
@@ -69,7 +85,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Parent = board,
 		})
 	else
-		repaint, turnTable = Art.table(board)
+		turnTable = Art.table(board)
 	end
 
 	local function at(x: number, y: number): UDim2
@@ -107,18 +123,12 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		return Kit.new("Frame", all)
 	end
-	-- on the green cloth the guide is white in both themes
-	local white = if pictures then Color3.new(1, 1, 1) else nil
-	local ink: { [string]: any }? = if pictures then nil else { BackgroundColor3 = "text" }
-	local guide = bar("Guide", 6, { BackgroundTransparency = 0.2, BackgroundColor3 = white, Theme = ink })
-	local deflect = bar("Deflect", 9, { BackgroundTransparency = 0.1, BackgroundColor3 = white, Theme = ink })
+	-- on the cloth the guide is white in both themes
+	local white = Color3.new(1, 1, 1)
+	local guide = bar("Guide", 6, { BackgroundTransparency = 0.2, BackgroundColor3 = white })
+	local deflect = bar("Deflect", 9, { BackgroundTransparency = 0.1, BackgroundColor3 = white })
 	local ghost = bar("Ghost", 7, { BackgroundTransparency = 1, Corner = 1 })
-	Kit.new("UIStroke", {
-		Thickness = 1.5,
-		Color = white,
-		Theme = if pictures then nil else { Color = "text" },
-		Parent = ghost,
-	})
+	Kit.new("UIStroke", { Thickness = 1.5, Color = white, Parent = ghost })
 	local cross = Kit.text("✕", 13, {
 		Name = "Illegal",
 		Size = UDim2.fromScale(1, 1),
@@ -128,9 +138,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		Visible = false,
 		Parent = ghost,
 	})
-	if white then
-		Theme.bind(cross, { TextColor3 = "onBrand" })
-	end
+	Theme.bind(cross, { TextColor3 = "onBrand" })
 
 	-- The cue: one picture, or shaft, butt and tip.
 	local shaft: GuiObject = if pictures
@@ -145,21 +153,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local butt = bar("Butt", 13, { Corner = 1 })
 	local tip = bar("Tip", 13, { Corner = 1, Theme = { BackgroundColor3 = "card" } })
 
-	local function colours()
-		repaint()
-		shaft.BackgroundColor3 = Theme.color("near"):Lerp(Color3.new(1, 1, 1), 0.35)
-		butt.BackgroundColor3 = Theme.color("near"):Lerp(Color3.new(0, 0, 0), 0.6)
-	end
-	colours()
-	-- Theme has no change signal, but anything bound to it changes colour.
-	local probe = Kit.new("Frame", { Visible = false, Theme = { BackgroundColor3 = "bg" }, Parent = root })
-	local painted = Theme.name
-	maid:add(probe:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
-		if painted ~= Theme.name then
-			painted = Theme.name
-			colours()
-		end
-	end))
+	shaft.BackgroundColor3 = Color3.fromHex("D9AE72")
+	butt.BackgroundColor3 = Color3.fromHex("3A1E12")
 
 	-- Side columns ------------------------------------------------------------
 
@@ -168,17 +163,10 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	type Rack = { name: TextLabel, sort: TextLabel, slots: { Frame }, shown: { Frame? } }
 	local function rackFor(owner: number): Rack
 		local me = owner == seat
-		local frame = Kit.group({
-			Name = if me then "MyRack" else "TheirRack",
-			AnchorPoint = Vector2.new(0, if me then 1 else 0),
-			Position = UDim2.fromScale(0, if me then 1 else 0),
-			Size = UDim2.new(1, 0, 0.5, -4),
-			Parent = racks,
-		})
+		local frame = Kit.group({ Name = if me then "MyRack" else "TheirRack", Parent = racks })
 		local function label(text: string, offset: number, token: Theme.Token): TextLabel
 			return Kit.text(text, 13, {
-				AnchorPoint = Vector2.new(0, if me then 1 else 0),
-				Position = UDim2.new(0, 0, if me then 1 else 0, if me then -offset else offset),
+				Position = UDim2.fromOffset(0, offset),
 				Size = UDim2.new(1, 0, 0, 16),
 				TextXAlignment = Enum.TextXAlignment.Center,
 				TextTruncate = Enum.TextTruncate.None,
@@ -261,7 +249,6 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local fill = Kit.new("Frame", {
 		Size = UDim2.fromScale(1, 0),
 		Corner = 1,
-		Theme = { BackgroundColor3 = "you" },
 		Parent = track,
 	})
 	local knob = Kit.new("Frame", {
@@ -362,7 +349,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local room = math.huge
 		if aimX > 0 then
 			room = (cue.x + Art.RAIL) / aimX
-		elseif aimX < 0 and turned then
+		elseif aimX < 0 then
 			room = (Physics.WIDTH + Art.RAIL - cue.x) / -aimX
 		end
 		local start = Physics.RADIUS + 1.5
@@ -439,6 +426,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local function setPower(value: number)
 		power = value
 		fill.Size = UDim2.fromScale(1, value)
+		fill.BackgroundColor3 = pullColour(value)
 		knob.Position = UDim2.fromScale(0.5, value)
 		sliderLabel.Text = if value >= CANCEL then `{math.floor(value * 100 + 0.5)}%` else "Pull"
 	end
@@ -486,7 +474,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	-- Animation ---------------------------------------------------------------
 
 	local function sink(index: number, pocket: number)
-		local hole = Physics.POCKETS[pocket]
+		local hole = Art.HOLES[pocket]
 		local frame = art[index]
 		balls[index].on = false
 		Motion.to(frame, 0.22, {
@@ -733,7 +721,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		-- The table sits in the middle, so each side keeps room for the wider of the two.
 		local sides = 2 * (math.max(RACK_W, SLIDER_W) + GAP)
-		local unit = math.min((size.X - sides) / Art.BOARD_W, size.Y / Art.BOARD_H)
+		local tall = size.Y - SHADOW
+		local unit = math.min((size.X - sides) / Art.BOARD_W, tall / Art.BOARD_H)
 		-- on its side only if that gives a clearly bigger table
 		local across =
 			math.min((size.X - 2 * (SLIDER_W + GAP)) / Art.BOARD_H, (size.Y - 2 * ROW) / Art.BOARD_W)
@@ -745,7 +734,6 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local short = math.floor(unit * Art.BOARD_W)
 		local w, h = if turned then long else short, if turned then short else long
 		local x = (size.X - w) // 2
-		local left = x - (if turned then 0 else RACK_W + GAP)
 		local top = (size.Y - h) // 2
 		board.Position = UDim2.fromOffset(x, top)
 		board.Size = UDim2.fromOffset(w, h)
@@ -754,35 +742,37 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			cloth.Size = UDim2.fromOffset(short, long)
 			cloth.Rotation = if turned then -90 else 0
 		end
+		-- Upright, the players sit either side of the table, the pull below theirs.
+		-- Lying down, there is only room above and below.
+		local half = h // 2
 		if turned then
-			racks.Position = UDim2.fromOffset(left, top - ROW)
-			racks.Size = UDim2.fromOffset(w, h + 2 * ROW)
+			slider.Position = UDim2.fromOffset(x + w + GAP, top + math.floor(h * 0.22))
+			slider.Size = UDim2.fromOffset(SLIDER_W, math.floor(h * 0.7))
 		else
-			racks.Position = UDim2.fromOffset(left, top)
-			racks.Size = UDim2.fromOffset(RACK_W, h)
+			slider.Position = UDim2.fromOffset(x + w + GAP, top + half)
+			slider.Size = UDim2.fromOffset(SLIDER_W, h - half)
 		end
-		slider.Position = UDim2.fromOffset(x + w + GAP, top + math.floor(h * 0.22))
-		slider.Size = UDim2.fromOffset(SLIDER_W, math.floor(h * 0.7))
 		note.Position = UDim2.fromOffset(x + w // 2, top + math.floor(h * 0.44))
 		hint.Position = UDim2.fromOffset(x + w // 2, top + math.floor(h * 0.08) + (if turned then 8 else 0))
-		local slot = if turned then 24 else math.min(26, (h // 2 - 40) // 7 - 3)
+		local slot = if turned then 24 else math.min(26, (half - 36) // 7 - 3)
 		for owner = 1, 2 do
-			local down = owner == seat
+			local mineRack = owner == seat
 			local rack = rackArt[owner]
 			local frame = rack.name.Parent :: Frame
 			if turned then
-				frame.Size = UDim2.new(1, 0, 0, ROW)
+				frame.Position = UDim2.fromOffset(x, if mineRack then top + h else top - ROW)
+				frame.Size = UDim2.fromOffset(w, ROW)
 				for index, label in { rack.name, rack.sort } do
 					label.AnchorPoint = Vector2.new(0, 0.5)
 					label.Position = UDim2.new(0, (index - 1) * 48, 0.5, 0)
 					label.Size = UDim2.fromOffset(if index == 1 then 44 else 52, 16)
 				end
 			else
-				frame.Size = UDim2.new(1, 0, 0.5, -4)
+				frame.Position = UDim2.fromOffset(if mineRack then x - GAP - RACK_W else x + w + GAP, top)
+				frame.Size = UDim2.fromOffset(if mineRack then RACK_W else SLIDER_W, half)
 				for index, label in { rack.name, rack.sort } do
-					local offset = (index - 1) * 15
-					label.AnchorPoint = Vector2.new(0, if down then 1 else 0)
-					label.Position = UDim2.new(0, 0, if down then 1 else 0, if down then -offset else offset)
+					label.AnchorPoint = Vector2.zero
+					label.Position = UDim2.fromOffset(0, (index - 1) * 15)
 					label.Size = UDim2.new(1, 0, 0, 16)
 				end
 			end
@@ -791,7 +781,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				local offset = 36 + (i - 0.5) * (slot + 3)
 				place_.Position = if turned
 					then UDim2.new(0, 72 + offset, 0.5, 0)
-					else UDim2.new(0.5, 0, if down then 1 else 0, if down then -offset else offset)
+					else UDim2.new(0.5, 0, 0, offset)
 			end
 		end
 		drawBalls()

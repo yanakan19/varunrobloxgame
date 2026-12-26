@@ -27,6 +27,11 @@ local HALF_TABLE = 5.9 -- narrower than the physics table, so the cups are big
 local CAMERA = 70 -- distance behind the near edge; smaller = stronger perspective
 local LIFT = 0.55 -- screen height per unit of z, relative to width
 local TOP_PAD = 0.11 -- headroom for the far end of the arc, as a share of height
+-- A ball of ours is drawn well above its true path while it crosses our own rack,
+-- or it would seem to drop into it. Nothing about where it lands changes.
+local CLEAR = 16 -- table distance by which it is back on the true path
+local CLEAR_RISE = 0.22 -- extra screen height at its most, as a share of the area
+local CLEAR_GROW = 0.2 -- and how much bigger, being that much nearer the eye
 
 -- Flick tuning. Speeds are in play-area heights per second.
 local MIN_FLICK = 0.35
@@ -89,6 +94,7 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 	local mine = false
 	local awaiting = false -- a throw of ours the server has not confirmed yet
 	local flying = false
+	local settling = false -- a rack is tightening: no throw until the cups stand still
 	local generation = 0 -- bumped to abandon whatever is animating
 	local alive = true
 
@@ -119,24 +125,18 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 		return if owner == seat then "you" else "opp"
 	end
 
-	-- the table picture and the floor it stands on, made once
+	-- the room, and the table picture, made once
+	local setRoom = Art.room(Kit.group({ Name = "Room", ZIndex = 0, Parent = root }))
 	local tablePicture: ImageLabel? = nil
 	if pictures then
-		Kit.new("Frame", {
-			Name = "Floor",
-			Size = UDim2.fromScale(1, 1),
-			Corner = 16,
-			Theme = { BackgroundColor3 = "well" },
-			Parent = tableLayer,
-		})
 		tablePicture = Pictures.new("cupTable", { ZIndex = 2, Parent = tableLayer })
 	end
 
 	local function drawTable()
 		local _, _, farScale, top = project(0, FAR_EDGE, 0)
 		local _, _, nearScale, low = project(0, NEAR_EDGE, 0)
-		local _, _, middleScale, middle = project(0, MIRROR / 2, 0)
 		local half = HALF_TABLE * unit
+		setRoom(top + height * 0.06)
 		if tablePicture then
 			-- on the sheet the surface runs from y 20 to 900 around x 300, and its
 			-- near end is 560 wide; the far end keeps the view's perspective
@@ -146,16 +146,7 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 			return
 		end
 		tableLayer:ClearAllChildren()
-		Art.table(
-			tableLayer,
-			width / 2,
-			top,
-			low,
-			half * farScale,
-			half * nearScale,
-			middle,
-			half * middleScale
-		)
+		Art.table(tableLayer, width / 2, top, low, half * farScale, half * nearScale)
 	end
 
 	local function cupPlace(owner: number, cup: Cup): (number, number, number)
@@ -220,32 +211,28 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 		ballFor(colour(thrower))
 	end
 
-	-- Theme has no change signal, but anything bound to it changes colour.
-	local painted = Theme.name
-	local probe = Kit.new("Frame", { Visible = false, Theme = { BackgroundColor3 = "bg" }, Parent = root })
-	maid:add(probe:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
-		if painted ~= Theme.name then
-			painted = Theme.name
-			Art.repaint()
-			drawTable() -- which shade is the edge depends on the theme
-			if not pictures then
-				clearCups()
-				drawCups()
-			end
-		end
-	end))
-
 	local function ballRadius(s: number, z: number): number
 		-- it swells towards the top of the arc, which sells the height
 		return math.max(5, unit * s * 0.45 * (1 + math.max(0, z - 3) * 0.07))
 	end
 
-	-- Draws the ball at a point already flipped into screen space.
-	local function putBall(x: number, y: number, z: number, ox: number, oy: number, inCup: boolean)
+	-- Draws the ball at a point already flipped into screen space. `over` is 0..1,
+	-- how far to lift it clear of our rack.
+	local function putBall(
+		x: number,
+		y: number,
+		z: number,
+		ox: number,
+		oy: number,
+		inCup: boolean,
+		over: number?
+	)
+		local lift = over or 0
 		-- the top of the arc is flattened, or the far end would throw off screen
 		local drawn = if z > 3 then 3 + (z - 3) * 0.5 else z
 		local sx, sy, s, ground = project(x, y, drawn)
-		local r = ballRadius(s, z)
+		local r = ballRadius(s, z) * (1 + CLEAR_GROW * lift)
+		sy -= lift * height * CLEAR_RISE
 		-- their end of the table is at the very top: never let the ball leave it
 		sy = math.max(sy, r + 3 - oy)
 		ball.Position = UDim2.fromOffset(sx + ox, sy + oy)
@@ -265,7 +252,7 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 			shadow.Size = UDim2.fromOffset(r * (3 - fade), r * (1.7 - 0.9 * fade));
 			(shadow :: ImageLabel).ImageTransparency = 0.35 + 0.3 * fade
 		else
-			shadow.BackgroundTransparency = (if Theme.name == "dark" then 0.45 else 0.78) + 0.15 * fade
+			shadow.BackgroundTransparency = 0.7 + 0.15 * fade
 		end
 		shadow.Visible = not inCup
 	end
@@ -279,7 +266,7 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 		if not alive then
 			return
 		end
-		if turn == seat and not flying and not awaiting and not ctx.state.done then
+		if turn == seat and not flying and not awaiting and not settling and not ctx.state.done then
 			paintBall(seat)
 			putBall(0, 0, Physics.RELEASE_HEIGHT, 0, 0, false)
 		elseif not flying then
@@ -311,9 +298,18 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 	local overlay = Kit.group({ Name = "Overlay", ZIndex = 10, Parent = root })
 	local counter = Kit.group({
 		Name = "Throws",
-		Position = UDim2.fromOffset(8, 4), -- the table is narrow up here, so it stays clear
-		Size = UDim2.fromOffset(100, 36),
+		Position = UDim2.fromOffset(8, 6), -- the table is narrow up here, so it stays clear
+		Size = UDim2.fromOffset(78, 36),
 		Parent = overlay,
+	})
+	Kit.new("Frame", {
+		Name = "Back",
+		Position = UDim2.fromOffset(-4, -4),
+		Size = UDim2.new(1, 8, 1, 8),
+		ZIndex = 0,
+		Corner = 8,
+		Theme = { BackgroundColor3 = "card" },
+		Parent = counter,
 	})
 	local pips: { Frame } = {}
 	for i = 1, 2 do
@@ -329,7 +325,7 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 	local counterText = Kit.text("", 13, {
 		Name = "Left",
 		Position = UDim2.fromOffset(0, 19),
-		Size = UDim2.fromOffset(100, 17),
+		Size = UDim2.fromOffset(78, 17),
 		Theme = { TextColor3 = "quiet" },
 		Parent = counter,
 	})
@@ -391,7 +387,9 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 		Position = UDim2.new(0.5, 0, 1, 6),
 		Size = UDim2.fromOffset(36, 16),
 		TextXAlignment = Enum.TextXAlignment.Center,
-		Theme = { TextColor3 = "quiet" },
+		BackgroundTransparency = 0,
+		Corner = 8,
+		Theme = { BackgroundColor3 = "card", TextColor3 = "text" },
 		Parent = bar,
 	})
 
@@ -430,7 +428,13 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 	-- A short dotted line from the ball. It stops well before the cups, so it
 	-- gives the line of the throw and not where it lands.
 	local function showGuide()
-		local on = aiming and mine and turn == seat and not flying and not awaiting and not ctx.state.done
+		local on = aiming
+			and mine
+			and turn == seat
+			and not flying
+			and not awaiting
+			and not settling
+			and not ctx.state.done
 		local hx, hy = project(0, 0, Physics.RELEASE_HEIGHT)
 		local far, farY = project(aim * Physics.AIM_RANGE * 0.42, 21.2 * 0.42, 0)
 		for i, dot in dots do
@@ -443,7 +447,12 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 	end
 
 	local function showHint()
-		local ready = mine and turn == seat and not flying and not awaiting and not ctx.state.done
+		local ready = mine
+			and turn == seat
+			and not flying
+			and not awaiting
+			and not settling
+			and not ctx.state.done
 		if not aiming then
 			hint.Visible = ready and ctx.state.score[seat] == 0
 			return
@@ -673,7 +682,11 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 				sinking = (px - cup.x) * (px - cup.x) + (py - cup.y) * (py - cup.y) < 1
 					and pz < Physics.CUP_HEIGHT
 			end
-			putBall(x, y, pz, offsetX * blend, offsetY * blend, sinking)
+			-- the root makes it rise early, while the rack is still under it
+			local over = if thrower == seat
+				then math.sqrt(math.max(0, math.sin(math.pi * math.clamp(py / CLEAR, 0, 1))))
+				else 0
+			putBall(x, y, pz, offsetX * blend, offsetY * blend, sinking, over)
 			local into = if pictures and sinking then cupArt[owner][flight.hit] else nil
 			if into then
 				if not lip then
@@ -750,7 +763,7 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 	local startAim, dragged = 0, false
 
 	local function canThrow(): boolean
-		return mine and turn == seat and not flying and not awaiting and left > 0
+		return mine and turn == seat and not flying and not awaiting and not settling and left > 0
 	end
 
 	local function ballHome(): (number, number)
@@ -994,6 +1007,7 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 		generation += 1
 		flying = false
 		awaiting = false
+		settling = false
 		dropDrag()
 		racks = copy(state.racks)
 		takeState(state)
@@ -1056,6 +1070,15 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 				return
 			end
 		end
+		-- held from the start, so nothing can be thrown between the ball landing
+		-- and the cups closing up
+		settling = false
+		for _, event in events do
+			if event.kind == "rerack" then
+				settling = true
+				dropDrag()
+			end
+		end
 		for _, event in events do
 			local thrower = event.seat or 0
 			if event.kind == "throw" then
@@ -1090,6 +1113,7 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 		if not alive then
 			return
 		end
+		settling = false
 		takeState(state)
 		if not sameRacks(racks, state.racks) then
 			racks = copy(state.racks)

@@ -119,8 +119,8 @@ return function(t)
 		-- table units to screen pixels
 		function s.screen(x, y)
 			local board = s.find("Board")
-			local unit = board.AbsoluteSize.X / 118
-			return board.AbsolutePosition + Vector2.new(x + 9, y + 9) * unit
+			local unit = board.AbsoluteSize.X / 122
+			return board.AbsolutePosition + Vector2.new(x + 11, y + 11) * unit
 		end
 		function s.tap(x, y)
 			local at = s.screen(x, y)
@@ -161,10 +161,34 @@ return function(t)
 		for _, name in { "Board", "Racks", "Power", "MyRack", "TheirRack", "Knob" } do
 			inside(s, s.find(name))
 		end
-		local board, racks, power = s.find("Board"), s.find("Racks"), s.find("Power")
+		local board, power = s.find("Board"), s.find("Power")
+		local mine, theirs = s.find("MyRack"), s.find("TheirRack")
 		t.ok(power.AbsoluteSize.X >= 44, "slider too narrow")
-		t.ok(racks.AbsolutePosition.X + racks.AbsoluteSize.X <= board.AbsolutePosition.X, "rack over table")
-		t.ok(board.AbsolutePosition.X + board.AbsoluteSize.X <= power.AbsolutePosition.X, "slider over table")
+		local left = board.AbsolutePosition.X
+		local right = left + board.AbsoluteSize.X
+		-- the players sit either side of the table, the pull under theirs
+		t.ok(mine.AbsolutePosition.X + mine.AbsoluteSize.X <= left, "my rack over the table")
+		t.ok(theirs.AbsolutePosition.X >= right, "their rack over the table")
+		t.ok(right <= power.AbsolutePosition.X, "slider over table")
+		t.ok(
+			theirs.AbsolutePosition.Y + theirs.AbsoluteSize.Y <= power.AbsolutePosition.Y + 1,
+			"rack under slider"
+		)
+		for i = 1, if s.find("Pocket1") then 6 else 0 do
+			local hole = s.find("Pocket" .. i)
+			local at, size = hole.AbsolutePosition, hole.AbsoluteSize
+			local low = board.AbsolutePosition
+			local high = low + board.AbsoluteSize
+			t.ok(
+				at.X >= low.X + 0.5
+					and at.Y >= low.Y + 0.5
+					and at.X + size.X <= high.X - 0.5
+					and at.Y + size.Y <= high.Y - 0.5,
+				`pocket {i} touches the edge of the frame`
+			)
+			t.near(size.X, s.find("Pocket1").AbsoluteSize.X, 0.5, "pockets of different sizes")
+			t.near(size.X, size.Y, 0.5)
+		end
 	end
 
 	-- a finished-looking mid game: some balls gone, groups decided

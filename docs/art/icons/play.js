@@ -24,37 +24,45 @@ const shade = grad('shade', [[0, '#000', 1], [0.45, '#000', 0.85], [1, '#000', 0
 // ---------- 8 Ball ----------
 const BC = ['#FFC400', '#1656C9', '#E12B1F', '#5E2DA3', '#FF7600', '#0D8B47', '#8C1D30'];
 function pool() {
-  const W = 100, L = 200, RAIL = 9;
-  let defs = shade + blur('b1', 0.9) + noise('felt', '1.6', [0, 0.12, 0.05], 1.3, -0.45) + noise('felt2', '1.9', [0.7, 1, 0.85], 1.1, -0.55, 9)
-    + noise('grain', '.55 .02', [0.16, 0.06, 0], 2.2, -0.8, 4)
-    + grad('cloth', [[0, '#1FA36B'], [0.55, '#148757'], [1, '#0A5C3B']], 'cx=".5" cy=".5" r=".7"', 'radial')
-    + grad('wood', [[0, '#8C4A23'], [0.5, '#6B3114'], [1, '#83431E']], 'x1="0" y1="0" x2="1" y2="1"')
-    + grad('hole', [[0, '#000'], [0.75, '#050302'], [1, '#2A1A10']], 'cx=".5" cy=".5" r=".5"', 'radial')
+  // the table as PoolArt.luau lays it out: cloth 100 x 200, surround 11
+  const W = 100, L = 200, RAIL = 11, HOLE = 7.6, H = L / 2;
+  let defs = shade + noise('felt', '1.6', [0, 0.12, 0.1], 1.2, -0.45) + noise('felt2', '1.9', [0.8, 1, 0.95], 1, -0.55, 9)
+    + noise('grain', '.5 .03', [0.1, 0.02, 0.02], 2.2, -0.8, 4) + noise('grainH', '.03 .5', [0.1, 0.02, 0.02], 2.2, -0.8, 4)
+    + noise('cream', '.9', [0.45, 0.35, 0.2], 1.2, -0.45, 6)
+    + grad('cloth', [[0, '#3F8C86'], [0.6, '#38827D'], [1, '#2E6E6B']], 'cx=".5" cy=".5" r=".7"', 'radial')
+    + grad('wood', [[0, '#7A3734'], [0.5, '#5A2422'], [1, '#70302D']])
+    + grad('plate', [[0, '#F3EAD2'], [1, '#D9CBA8']], 'x1="0" y1="0" x2="1" y2="1"')
     + grad('sphere', [[0, '#fff', 0.55], [0.22, '#fff', 0.08], [0.62, '#000', 0], [1, '#000', 0.55]], 'cx=".38" cy=".32" r=".68"', 'radial')
     + grad('shaft', [[0, '#FFF0CE'], [0.5, '#E3B878'], [1, '#9C6E3A']]);
   const rect = (x0, y0, x1, y1, r, extra) => `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" rx="${r}" ${extra}/>`;
   const all = [-RAIL, -RAIL, W + RAIL, L + RAIL];
-  let t = rect(...all, 7, 'fill="url(#wood)"') + rect(...all, 7, 'filter="url(#grain)" fill="#000"');
-  t += rect(-8.5, -8.5, W + 8.5, L + 8.5, 6.6, 'fill="none" stroke="#C98652" stroke-width=".7" opacity=".75"');
-  t += rect(-4.6, -4.6, W + 4.6, L + 4.6, 2, 'fill="#3A1B0A"');
+  let t = rect(...all, 7, 'fill="url(#wood)"');
   const cloth = [-4, -4, W + 4, L + 4];
-  t += rect(...cloth, 1.6, 'fill="url(#cloth)"') + rect(...cloth, 1.6, 'fill="#000" filter="url(#felt)" opacity=".55"') + rect(...cloth, 1.6, 'fill="#000" filter="url(#felt2)" opacity=".22"');
-  // cushions where Physics has them: from the corner to the side pocket
-  const C = 11, S = 7.6, H = L / 2, D = 4;
+  t += rect(...cloth, 0, 'fill="url(#cloth)"') + rect(...cloth, 0, 'fill="#000" filter="url(#felt)" opacity=".5"') + rect(...cloth, 0, 'fill="#000" filter="url(#felt2)" opacity=".16"');
+  // the wood's grain: up and down the long rails, along the short ones
+  [[-RAIL, -RAIL + 3, -4, L + RAIL - 3, 'grain'], [W + 4, -RAIL + 3, W + RAIL, L + RAIL - 3, 'grain'], [-RAIL + 3, -RAIL, W + RAIL - 3, -4, 'grainH'], [-RAIL + 3, L + 4, W + RAIL - 3, L + RAIL, 'grainH']]
+    .forEach(([x0, y0, x1, y1, g]) => { t += rect(x0, y0, x1, y1, 0, `filter="url(#${g})" fill="#000" opacity=".7"`); });
+  // angled cushions where Physics has them, stopping short of the pockets
+  const C = 11, S = 7.6, D = 4;
   const cush = [
-    [[C, 0], [W - C, 0], [W - C + 3, -D], [C - 3, -D]], [[C, L], [W - C, L], [W - C + 3, L + D], [C - 3, L + D]],
-    [[0, C], [0, H - S], [-D, H - S + 2], [-D, C - 3]], [[0, H + S], [0, L - C], [-D, L - C + 3], [-D, H + S - 2]],
-    [[W, C], [W, H - S], [W + D, H - S + 2], [W + D, C - 3]], [[W, H + S], [W, L - C], [W + D, L - C + 3], [W + D, H + S - 2]],
+    [[C, 0], [W - C, 0], [W - C + D, -D], [C - D, -D]], [[W - C, L], [C, L], [C - D, L + D], [W - C + D, L + D]],
+    [[0, H - S], [0, C], [-D, C - D], [-D, H - S + D]], [[0, L - C], [0, H + S], [-D, H + S - D], [-D, L - C + D]],
+    [[W, C], [W, H - S], [W + D, H - S + D], [W + D, C - D]], [[W, H + S], [W, L - C], [W + D, L - C + D], [W + D, H + S - D]],
   ];
-  cush.forEach((c) => { t += `<path d="${P(c)}Z" fill="#107348"/><path d="${P([c[0], c[1]])}" stroke="#3FC48A" stroke-width=".8" stroke-linecap="round"/>`; });
-  t += `<path d="M1 150 H99" stroke="#BFF0D6" stroke-width=".4" opacity=".45"/><circle cx="50" cy="55" r=".9" fill="#BFF0D6" opacity=".55"/>`;
-  [[-1, -1, 7.4], [W + 1, -1, 7.4], [-2.9, H, 5.6], [W + 2.9, H, 5.6], [-1, L + 1, 7.4], [W + 1, L + 1, 7.4]].forEach(([x, y, r]) => {
-    t += `<circle cx="${x}" cy="${y}" r="${r + 0.9}" fill="#B9BEC9"/><circle cx="${x}" cy="${y}" r="${r + 0.35}" fill="#2B2320"/><circle cx="${x}" cy="${y}" r="${r - 0.2}" fill="url(#hole)"/>`;
+  cush.forEach((c) => { t += `<path d="${P(c)}Z" fill="#256560"/><path d="${P([c[0], c[1]])}" stroke="#5CB0A8" stroke-width=".9"/><path d="${P([c[1], c[2]])}" stroke="#1C4F4B" stroke-width=".5"/>`; });
+  t += `<path d="M0 150 H100" stroke="#9CCBC5" stroke-width=".6" opacity=".6"/><circle cx="50" cy="55" r="1" fill="#9CCBC5"/>`;
+  // cream corner and side pieces
+  const plate = (x0, y0, x1, y1, r) => { t += rect(x0, y0, x1, y1, r, 'fill="url(#plate)"') + rect(x0, y0, x1, y1, r, 'filter="url(#cream)" fill="#000" opacity=".3"'); };
+  [-RAIL, W - 6].forEach((x) => [-RAIL, L - 6].forEach((y) => plate(x, y, x + 17, y + 17, 3)));
+  [-RAIL, W + 4].forEach((x) => plate(x, H - 10, x + 7, H + 10, 1.2));
+  [[-0.6, -0.6], [W + 0.6, -0.6], [-2, H], [W + 2, H], [-0.6, L + 0.6], [W + 0.6, L + 0.6]].forEach(([x, y]) => {
+    t += `<circle cx="${x}" cy="${y}" r="${HOLE}" fill="#050505"/>`;
   });
-  const sight = (x, y) => `<circle cx="${x}" cy="${y}" r="1" fill="#F4E9CE" stroke="#3A1B0A" stroke-width=".3"/>`;
-  [25, 50, 75].forEach((x) => { t += sight(x, -6.8) + sight(x, L + 6.8); });
-  [25, 50, 75, 125, 150, 175].forEach((y) => { t += sight(-6.8, y) + sight(W + 6.8, y); });
-  let s = cell(0, 0, 540, 998, t, `${-RAIL} ${-RAIL} ${W + 2 * RAIL} ${L + 2 * RAIL}`);
+  const sight = (x, y) => `<path d="M${x} ${y - 1.4} l1.1 1.4 l-1.1 1.4 l-1.1 -1.4 Z" fill="#E7E4DC"/>`;
+  [25, 50, 75].forEach((x) => { t += sight(x, -7.5) + sight(x, L + 7.5); });
+  [25, 50, 75, 125, 150, 175].forEach((y) => { t += sight(-7.5, y) + sight(W + 7.5, y); });
+  t += rect(...all, 7, 'fill="none" stroke="#000" stroke-width=".8" opacity=".35"');
+  let s = cell(0, 0, 540, 983, t, `${-RAIL} ${-RAIL} ${W + 2 * RAIL} ${L + 2 * RAIL}`);
   for (let n = 0; n < 16; n++) {
     const R = 52, a = 52, col = n === 0 ? '#F7F3EA' : n === 8 ? '#17141C' : BC[(n - 1) % 8], stripe = n > 8;
     let o = `<circle cx="${a}" cy="${a}" r="${R}" fill="${stripe ? '#F7F3EA' : col}"/>`;
@@ -73,59 +81,42 @@ function pool() {
 }
 
 // ---------- Cup Pong ----------
+// The room behind is drawn by CupPongArt.luau; these are the table and the cups.
 function cups() {
-  const COL = { b: ['#0E3C8C', '#1E63CE', '#4F97F5', '#C4DEFF', '#0A2A66'], r: ['#A32A20', '#E2483C', '#FF8074', '#FFD3CD', '#741B14'] };
-  let defs = shade + blur('soft', 7) + noise('speck', '.5', [0, 0, 0], 0.5, -0.2) + grad('wood', [[0, '#A8713F'], [1, '#D29A5E']]) + grad('edge', [[0, '#8A5A30'], [1, '#4E2F17']])
-    + grad('gloss', [[0, '#fff', 0.2], [0.45, '#fff', 0.04], [1, '#000', 0.1]])
-    + grad('pong', [[0, '#FFFFFF'], [0.6, '#EDEBF2'], [1, '#9C97AE']], 'cx=".36" cy=".3" r=".75"', 'radial');
-  for (const [k, [dk, md, lt, rim, deep]] of Object.entries(COL)) {
-    defs += grad('body' + k, [[0, dk], [0.12, md], [0.3, lt], [0.5, md], [0.85, dk], [1, md]], 'x1="0" y1="0" x2="1" y2="0"')
-      + grad('in' + k, [[0, deep], [0.55, dk], [1, md]]) + grad('rim' + k, [[0, rim], [0.6, lt], [1, md]], 'x1="0" y1="0" x2="1" y2="1"');
+  const COL = { b: ['#152A78', '#2849B8', '#4C6BD6'], r: ['#B23B30', '#EC6354', '#FF9082'] };
+  let defs = shade + blur('soft', 7) + noise('speck', '.8', [0, 0.08, 0.03], 1, -0.45)
+    + grad('cloth', [[0, '#3A9262'], [1, '#46A06F']])
+    + grad('inside', [[0, '#FFFFFF'], [0.45, '#E9E9EE'], [0.62, '#B8B8C2'], [1, '#8E8E9A']], 'x1="0" y1="0" x2="1" y2="1"')
+    + grad('pong', [[0, '#FFFFFF'], [0.6, '#EDEBF2'], [1, '#A5A2B0']], 'cx=".36" cy=".3" r=".75"', 'radial');
+  for (const [k, [dk, md, lt]] of Object.entries(COL)) {
+    defs += grad('body' + k, [[0, dk], [0.35, md], [0.75, lt], [1, md]], 'x1="0" y1="0" x2="1" y2="0"');
   }
   // The table: a trapezium whose far end is 70/98 as wide as its near end, as the
   // view's perspective has it. Surface: y 20 (far) to 900 (near), x 20..580.
   const cx = 300, top = 20, low = 900, near = 280, far = near * 70 / 98;
   const at = (u, v) => { const half = far + (near - far) * v; return [cx + u * half, top + (low - top) * v]; };
-  // depth along the table to screen height, in the same perspective
-  const depth = (d) => (1 - 70 / (70 + d)) / (1 - 70 / 98);
-  const vOf = (y) => 1 - depth(y + 2);
   const quad = (u0, u1, v0, v1) => P([at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)]) + 'Z';
-  let t = `<path d="${P([[cx - far - 4, top + 6], [cx + far + 20, top + 6], [cx + near + 20, low + 46], [cx - near - 6, low + 46]])}Z" fill="#000" opacity=".45" filter="url(#soft)"/>`;
-  t += `<path d="${P([[cx - near, low], [cx + near, low], [cx + near - 6, low + 38], [cx - near + 6, low + 38]])}Z" fill="url(#edge)"/>`;
-  t += `<path d="${quad(-1, 1, 0, 1)}" fill="url(#wood)"/><clipPath id="top"><path d="${quad(-1, 1, 0, 1)}"/></clipPath><g clip-path="url(#top)">`;
-  let seed = 5; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 6; i++) {
-    const u = -1 + i / 3;
-    t += `<path d="${quad(u, u + 1 / 3, 0, 1)}" fill="${['#000', '#fff', '#5a2c08', '#fff', '#000', '#7a3d10'][i]}" opacity="${[0.07, 0.06, 0.1, 0.03, 0.04, 0.12][i]}"/>`;
-    for (let j = 0; j < 9; j++) {
-      const g = u + rnd() / 3, ph = rnd() * 9, amp = 0.006 + rnd() * 0.022, a = rnd() * 0.6 - 0.05, b = a + 0.25 + rnd() * 0.6;
-      t += `<path d="${P(Array.from({ length: 30 }, (_, q) => { const v = a + (b - a) * q / 29; return at(g + Math.sin(v * 14 + ph) * amp, v); }))}" fill="none" stroke="#5C3312" stroke-width="${n2(0.8 + rnd() * 1.8)}" opacity="${n2(0.18 + rnd() * 0.22)}"/>`;
-    }
-    t += `<path d="${P([at(u, 0), at(u, 1)])}" stroke="#4A2708" stroke-width="2.5" opacity=".55"/>`;
-  }
-  t += `<rect width="600" height="960" filter="url(#speck)" opacity=".25"/></g>`;
-  t += `<path d="${quad(-0.94, 0.94, 0.014, 0.985)}" fill="none" stroke="#F6E7C8" stroke-width="4" opacity=".8"/>`;
-  const mid = vOf(14.25);
-  t += `<path d="${quad(-0.94, 0.94, mid - 0.003, mid + 0.003)}" fill="#F6E7C8" opacity=".85"/><path d="${quad(-1, 1, 0, 1)}" fill="url(#gloss)"/><path d="${P([at(-1, 1), at(1, 1)])}" stroke="#F2C48C" stroke-width="4"/>`;
+  let t = `<path d="${P([[cx - far - 14, top + 14], [cx + far + 14, top + 14], [cx + near + 20, low + 46], [cx - near - 20, low + 46]])}Z" fill="#000" opacity=".3" filter="url(#soft)"/>`;
+  t += `<path d="${P([[cx - near, low], [cx + near, low], [cx + near - 6, low + 36], [cx - near + 6, low + 36]])}Z" fill="#24603F"/>`;
+  t += `<path d="${quad(-1, 1, 0, 1)}" fill="url(#cloth)"/><path d="${quad(-1, 1, 0, 1)}" fill="#000" filter="url(#speck)" opacity=".18"/>`;
+  t += `<path d="${P([at(0, 0.01), at(0, 0.99)])}" stroke="#F4F3EE" stroke-width="5"/>`;
+  t += `<path d="${quad(-0.985, 0.985, 0.006, 0.992)}" fill="none" stroke="#F4F3EE" stroke-width="10" stroke-linejoin="round"/>`;
   let s = cell(0, 0, 600, 960, t);
   // Cups: rim radius 100, rim centre (110, 66), foot centre (110, 198).
   const cup = (k, front) => {
-    const [dk, md, lt, rim, deep] = COL[k], x = 110, R = 100, ry = 56, B = 72, rimY = 66, base = 198;
+    const [dk, md] = COL[k], x = 110, R = 100, ry = 56, B = 70, rimY = 66, base = 198;
     const el = (cy, r, a0, a1) => Array.from({ length: 41 }, (_, i) => { const a = (a0 + (a1 - a0) * i / 40) * Math.PI / 180; return [x + r * Math.cos(a), cy + r * 0.56 * Math.sin(a)]; });
-    const rad = (y) => B + (R - B) * (base - y) / (base - rimY);
     const body = [...el(rimY, R, 180, 360), ...el(base, B, 0, 180)];
-    const arc = (y, col, w, op) => `<path d="${P(el(y, rad(y), 0, 180))}" fill="none" stroke="${col}" stroke-width="${w}" opacity="${op}"/>`;
     let o = `<path d="${P(body)}Z" fill="url(#body${k})"/>`;
-    o += arc(93, dk, 9, 0.8) + arc(97, lt, 4, 0.75) + arc(176, dk, 7, 0.7) + arc(180, lt, 4, 0.6) + arc(196, deep, 6, 0.9);
-    o += `<path d="${P([[x - 63, 108], [x - 46, 116], [x - 34, 190], [x - 46, 185]])}Z" fill="#fff" opacity=".35"/>`;
-    o += `<ellipse cx="${x}" cy="${rimY}" rx="${R + 3}" ry="${ry + 2}" fill="url(#rim${k})" stroke="${dk}" stroke-width="3"/>`;
-    o += `<ellipse cx="${x}" cy="${rimY}" rx="87" ry="48.5" fill="url(#in${k})"/><clipPath id="o${k}${front ? 1 : 0}"><ellipse cx="${x}" cy="${rimY}" rx="87" ry="48.5"/></clipPath><g clip-path="url(#o${k}${front ? 1 : 0})">`;
-    o += `<ellipse cx="${x}" cy="${rimY + 45}" rx="72" ry="40" fill="${dk}"/><path d="${P(el(rimY + 45, 72, 20, 160))}" fill="none" stroke="${lt}" stroke-width="4" opacity=".6"/><path d="${P(el(rimY + 40, 80, 0, 180))}" fill="none" stroke="${lt}" stroke-width="4" opacity=".45"/></g>`;
-    o += `<path d="${P(el(rimY, 95, 190, 300))}" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".85"/><path d="${P(el(rimY, 87, 10, 170))}" fill="none" stroke="${deep}" stroke-width="3"/>`;
+    o += `<path d="${P(el(base - 3, B, 10, 170))}" fill="none" stroke="${dk}" stroke-width="5" opacity=".5"/>`;
+    o += `<ellipse cx="${x}" cy="${rimY}" rx="${R + 1}" ry="${ry + 1}" fill="#FFFFFF"/>`;
+    o += `<ellipse cx="${x}" cy="${rimY + 1}" rx="90" ry="49" fill="url(#inside)"/><clipPath id="o${k}${front ? 1 : 0}"><ellipse cx="${x}" cy="${rimY + 1}" rx="90" ry="49"/></clipPath>`;
+    o += `<g clip-path="url(#o${k}${front ? 1 : 0})"><ellipse cx="${x + 16}" cy="${rimY + 36}" rx="64" ry="34" fill="#9A9AA6"/></g>`;
+    o += `<ellipse cx="${x}" cy="${rimY}" rx="${R + 1}" ry="${ry + 1}" fill="none" stroke="${md}" stroke-width="1.5" opacity=".5"/>`;
     if (!front) return o;
     // only what is in front of a ball lying inside
     const id = 'front' + k;
-    return `<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="220" height="250"><rect y="${rimY}" width="220" height="${250 - rimY}" fill="#fff"/><ellipse cx="${x}" cy="${rimY}" rx="86" ry="47.5" fill="#000"/></mask><g mask="url(#${id})">${o}</g>`;
+    return `<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="220" height="250"><rect y="${rimY}" width="220" height="${250 - rimY}" fill="#fff"/><ellipse cx="${x}" cy="${rimY}" rx="89" ry="48.5" fill="#000"/></mask><g mask="url(#${id})">${o}</g>`;
   };
   s += cell(612, 0, 220, 244, cup('b')) + cell(804, 260, 220, 244, cup('r')) + cell(612, 520, 220, 244, cup('b', true)) + cell(804, 780, 220, 244, cup('r', true));
   s += cell(848, 4, 128, 128, `<circle cx="64" cy="64" r="63" fill="url(#pong)"/>`);

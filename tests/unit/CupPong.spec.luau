@@ -25,8 +25,9 @@ local MISS = { x = 1, y = 0 }
 
 local function throw(state, action)
 	local seat = Rules.turn(state)
-	t.ok(Rules.validate(state, seat, action, 0), "illegal throw")
-	local events = Rules.apply(state, seat, action, 0)
+	local now = state.settled -- the first moment the cups are still
+	t.ok(Rules.validate(state, seat, action, now), "illegal throw")
+	local events = Rules.apply(state, seat, action, now)
 	t.serialisable(events, "events")
 	t.serialisable(Rules.view(state, 1), "view")
 	return events
@@ -67,7 +68,7 @@ t.test("the same flick always flies the same way", function()
 end)
 
 t.test("a perfect flick sinks every cup of every rack shape", function()
-	for _, count in { 10, 6, 3, 1 } do
+	for _, count in { 10, 6, 3, 2, 1 } do
 		local cups = rack(count)
 		for i, cup in cups do
 			local x, y = Physics.flickAt(cup.x, cup.y)
@@ -200,46 +201,117 @@ t.test("two hits bring the balls back, but only once a turn", function()
 	sink(s)
 	events = sink(s)
 	t.eq(s.turn, 2)
-	t.eq(kinds(events)[2], "rerack", "six left, so it tightens")
+	t.eq(s.racks[2][1].up, false, "four cups went")
 	t.eq(Rules.view(s, 1).bonus, false)
 end)
 
-t.test("the rack tightens at six, three and one, at the start of a turn", function()
+-- A match with `seat` to throw at a rack of `count` cups, standing where the
+-- last tightening left them.
+local function down(seat: number, count: number)
+	local shape = ({ [7] = 10, [5] = 6, [4] = 6 })[count] or count
+	local s = Rules.new(1, seat)
+	local spots = Rules.layout(shape)
+	for i, cup in s.racks[3 - seat] do
+		cup.up = i <= count
+		if cup.up then
+			cup.x, cup.y = spots[i].x, spots[i].y
+		end
+	end
+	s.tightened[3 - seat] = shape
+	return s
+end
+
+local function tight(s, owner: number, count: number)
+	t.eq(Rules.count(s.racks[owner]), count)
+	local spots = Rules.layout(count)
+	local i = 1
+	for _, cup in s.racks[owner] do
+		if cup.up then
+			t.eq({ cup.x, cup.y }, { spots[i].x, spots[i].y })
+			i += 1
+		end
+	end
+end
+
+t.test("two cups sit side by side and one sits in the middle", function()
+	local two, one = Rules.layout(2), Rules.layout(1)
+	t.eq(two[1].y, two[2].y)
+	t.eq(two[1].x, -two[2].x)
+	t.ok(two[2].x - two[1].x >= 2, "cups overlap")
+	t.eq(one[1].x, 0)
+	t.eq(one[1].y, two[1].y)
+end)
+
+t.test("a rack tightens the moment it reaches 6, 3, 2 or 1, for both seats", function()
+	for seat = 1, 2 do
+		local owner = 3 - seat
+		for _, from in { 7, 4, 3, 2 } do
+			-- first ball of the turn, with a throw still left
+			local s = down(seat, from)
+			local events = sink(s)
+			t.eq(kinds(events), { "throw", "rerack" }, `seat {seat} from {from}, first ball`)
+			t.eq(events[2].rack, owner)
+			tight(s, owner, from - 1)
+			t.eq(s.turn, seat)
+
+			-- last ball of the turn
+			s = down(seat, from)
+			throw(s, MISS)
+			events = sink(s)
+			t.eq(kinds(events), { "throw", "rerack" }, `seat {seat} from {from}, last ball`)
+			tight(s, owner, from - 1)
+			t.eq(s.turn, 3 - seat)
+		end
+	end
+end)
+
+t.test("four to two in one turn tightens at two, and balls coming back change nothing", function()
+	for seat = 1, 2 do
+		local s = down(seat, 4)
+		local events = sink(s)
+		t.eq(kinds(events), { "throw", "rerack" }) -- 3
+		events = sink(s)
+		t.eq(kinds(events), { "throw", "rerack", "bonus" }) -- 2, and the balls are back
+		tight(s, 3 - seat, 2)
+		t.eq(s.turn, seat)
+		events = sink(s)
+		t.eq(kinds(events), { "throw", "rerack" }) -- 1
+		tight(s, 3 - seat, 1)
+		t.eq(kinds(sink(s)), { "throw" })
+		t.eq(Rules.result(s).winner, seat)
+	end
+end)
+
+t.test("five or four cups stay where they are", function()
+	for _, from in { 6, 5 } do
+		t.eq(kinds(sink(down(1, from))), { "throw" })
+	end
+end)
+
+t.test("no throw is taken while the cups are moving", function()
+	for seat = 1, 2 do
+		local s = down(seat, 3)
+		local x, y = Physics.flickAt(s.racks[3 - seat][1].x, s.racks[3 - seat][1].y)
+		Rules.apply(s, seat, { x = x, y = y }, 10)
+		t.ok(not Rules.validate(s, seat, MISS, 10.3), "threw into moving cups")
+		t.ok(Rules.validate(s, seat, MISS, 10.6))
+		t.ok(Rules.validate(s, seat, Rules.timeout(s, seat), 35))
+	end
+end)
+
+t.test("a whole game tightens at each step", function()
 	local s = Rules.new(1, 1)
 	local seen = {}
 	while not Rules.result(s) do
-		if s.turn == 2 then
-			throw(s, MISS)
-		else
-			local events = sink(s)
-			for _, event in events do
-				t.ok(event.kind ~= "rerack", "re-racked in the middle of a turn")
-			end
-			if s.turn == 1 and not Rules.result(s) then
-				-- leave the second throw of every turn to miss
-				events = throw(s, MISS)
-			end
-			for _, event in events do
-				if event.kind == "rerack" then
-					local count = 0
-					for _, cup in event.cups do
-						count += if cup.up then 1 else 0
-					end
-					table.insert(seen, count)
-					t.eq(event.rack, 2)
-					local spots = Rules.layout(count)
-					local i = 1
-					for _, cup in s.racks[2] do
-						if cup.up then
-							t.eq({ cup.x, cup.y }, { spots[i].x, spots[i].y })
-							i += 1
-						end
-					end
-				end
+		local events = if s.turn == 2 then throw(s, MISS) else sink(s)
+		for _, event in events do
+			if event.kind == "rerack" then
+				table.insert(seen, Rules.count(s.racks[2]))
+				tight(s, 2, Rules.count(s.racks[2]))
 			end
 		end
 	end
-	t.eq(seen, { 6, 3, 1 })
+	t.eq(seen, { 6, 3, 2, 1 })
 	t.eq(Rules.result(s), { winner = 1, reason = "cups", score = { 10, 0 } })
 end)
 
@@ -272,7 +344,7 @@ t.test("a match cannot run for ever", function()
 end)
 
 t.test("running out of time throws short", function()
-	for _, count in { 10, 6, 3, 1 } do
+	for _, count in { 10, 6, 3, 2, 1 } do
 		local s = Rules.new(1, 1)
 		local action = Rules.timeout(s, 1)
 		t.ok(Rules.validate(s, 1, action, 0))

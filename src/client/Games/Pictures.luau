@@ -13,7 +13,7 @@ local function piece(sheet: string, x: number, y: number, w: number, h: number):
 end
 
 local pieces: { [string]: Piece } = {
-	poolTable = piece("pool", 0, 0, 540, 998),
+	poolTable = piece("pool", 0, 0, 540, 983),
 	cue = piece("pool", 560, 470, 460, 18),
 	poolShadow = piece("pool", 560, 500, 128, 128),
 
