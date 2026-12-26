@@ -65,7 +65,11 @@ pieces.airTable = piece("airhockey", 0, 0, 600, 960) -- Air Hockey (play-airhock
 pieces.airMalletYou = piece("airhockey", 620, 0, 200, 200)
 pieces.airMalletOpp = piece("airhockey", 620, 220, 200, 200)
 pieces.airPuck = piece("airhockey", 620, 440, 128, 128)
--- pieces BlockTower
+-- Block Tower: three wooden block fronts and the table (play-blocktower.js)
+for n = 1, 3 do
+	pieces["wood" .. n] = piece("blocktower", 0, (n - 1) * 160, 384, 144)
+end
+pieces.towerTable = piece("blocktower", 0, 480, 1024, 96)
 pieces.worldMap = piece("map", 0, 0, 1024, 512) -- Map Pin's world (map.js)
 pieces.laneArt = piece("bowling", 0, 0, 600, 960)
 pieces.pin = piece("bowling", 620, 0, 120, 270)

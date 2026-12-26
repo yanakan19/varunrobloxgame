@@ -58,7 +58,7 @@ local PLAIN = {
 	goals = "First to seven",
 	-- reason ReactionDuel
 	-- reason Mancala
-	-- reason BlockTower
+	toppled = "The tower came down",
 	tiles = "Most tiles wins",
 	checkmate = "Checkmate",
 	stalemate = "Stalemate: no legal moves",

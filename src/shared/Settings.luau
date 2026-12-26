@@ -139,7 +139,7 @@ rounds(3, { 3, 5, 10 }, { "Archery" }) -- turns of three arrows: nine usually
 rounds(1, { 1, 3 }, { "Knockout" })
 -- rounds ReactionDuel
 -- rounds Mancala
--- rounds BlockTower
+rounds(1, { 1, 3 }, { "BlockTower" })
 
 -- Games with a choice of length. A game not listed has only one.
 Settings.rounds = byGame

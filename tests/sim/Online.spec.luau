@@ -40,10 +40,9 @@ return function(t)
 		-- group WordCross
 		-- group WordRescue
 		-- group Minesweeper
-		{ "AirHockey" },
+		{ "AirHockey", "BlockTower" },
 		-- group ReactionDuel
 		-- group Mancala
-		-- group BlockTower
 	}
 
 	local function play(IDS)

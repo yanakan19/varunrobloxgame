@@ -591,7 +591,23 @@ end
 
 -- icon Mancala
 
--- icon BlockTower
+function drawings.BlockTower(root)
+	-- three layers of blocks, one pulled out and one going back on top
+	for row, slots in { { -1, 0, 1 }, { -1, 1 }, { -1, 0, 1 } } do
+		for _, slot in slots do
+			box(
+				root,
+				50 + slot * 24,
+				90 - (row - 1) * 18,
+				22,
+				16,
+				if (row + slot) % 2 == 0 then "near" else "accent",
+				0.2
+			)
+		end
+	end
+	box(root, 56, 24, 22, 16, "you", 0.2, -12)
+end
 
 function drawings.Filler(root)
 	local rows: { { Theme.Token } } = {

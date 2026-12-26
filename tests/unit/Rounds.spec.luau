@@ -121,7 +121,7 @@ local GAMES = {
 	Knockout = { 1, 3 },
 	-- choices ReactionDuel
 	-- choices Mancala
-	-- choices BlockTower
+	BlockTower = { 1, 3 },
 }
 local COUNTED = {
 	Flags = true,
@@ -147,7 +147,6 @@ local COUNTED = {
 
 	-- counted ReactionDuel
 	-- counted Mancala
-	-- counted BlockTower
 	TicTacToe = true,
 	TwentyOne = true,
 }

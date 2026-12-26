@@ -303,9 +303,9 @@ local games: { Types.GameInfo } = {
 		category = "arcade",
 		blurb = "Pull one out, put it on top",
 		howTo = {
-			"Take turns sliding a block out of the tower.",
-			"Go gently: rough pulls make it lean.",
-			"Whoever brings it down loses.",
+			"Drag a block out slowly, then tap to drop it on top.",
+			"A layer needs its middle block, or both ends.",
+			"Whoever brings the tower down loses.",
 		},
 	},
 	{

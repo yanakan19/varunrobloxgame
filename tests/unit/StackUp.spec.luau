@@ -138,3 +138,5 @@ t.test("the three levels build very different towers", function()
 	t.ok(heights.medium > 14 and heights.medium < 23, "medium " .. heights.medium)
 	t.ok(heights.hard > 28, "hard " .. heights.hard)
 end)
+
+t.done()
