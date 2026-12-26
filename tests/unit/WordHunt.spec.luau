@@ -73,9 +73,12 @@ t.test("words stay private until the end, then the best missed ones show", funct
 	t.eq((view :: any).words, nil)
 	Rules.finish(s, 80)
 	local after = Rules.view(s, 2)
-	t.eq(after.theirs, { s.words[1] })
+	t.eq(after.theirs, Rules.shown({ s.words[1] }))
 	t.eq(#after.missed, 8)
-	t.ok(#after.missed[1] >= 6 and not table.find(after.missed, s.words[1]))
+	t.ok(#after.missed[1] >= 4 and not table.find(after.missed, s.words[1]))
+	t.eq(Rules.shown(after.missed), after.missed)
+	-- A dictionary word that is not an everyday one stays with whoever typed it.
+	t.eq(Rules.shown({ "cat", "aah" }), { "cat" })
 end)
 
 t.test("fifty boards: enough words, long ones, all traceable, nothing rude, fast", function()

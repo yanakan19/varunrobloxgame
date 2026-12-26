@@ -36,6 +36,7 @@ t.test("six letters: a six-letter word, 25 to 90 words, nothing rude", function(
 	t.ok(slowest < 0.1)
 	for seed = 1, 100 do
 		local s = Rules.new(seed, 1)
+		t.ok(not Board.rude(s.letters))
 		t.ok(#s.letters == 6 and not table.find(Board.bases, s.letters), "dealt spelled out")
 		local six = false
 		for _, word in s.words do
@@ -81,7 +82,7 @@ end)
 
 t.test("nothing of theirs or of the full list leaks before the end", function()
 	local s = fixed()
-	Rules.apply(s, 1, { word = "stroke" }, 1)
+	Rules.apply(s, 1, { word = "rot" }, 1)
 	local view = Rules.view(s, 2)
 	t.serialisable(view)
 	t.eq(view.theirCount, 1)
@@ -91,9 +92,9 @@ t.test("nothing of theirs or of the full list leaks before the end", function()
 	t.eq((view :: any).words, nil)
 	Rules.finish(s, 60)
 	local after = Rules.view(s, 2)
-	t.eq(after.theirs, { "stroke" })
+	t.eq(after.theirs, { "rot" })
 	t.eq(#after.missed, 8)
-	t.ok(not table.find(after.missed, "stroke"))
+	t.ok(not table.find(after.missed, "rot"))
 end)
 
 t.test("solo: seat 2 never acts and seat 1 wins at time up", function()

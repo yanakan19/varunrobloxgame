@@ -4,6 +4,7 @@ local Rng = require("../../Rng")
 local Dictionary = require("../../Words/Dictionary")
 local Bases = require("./Bases")
 local Common = require("./Common")
+local Unspellable = require("../../Words/Unspellable")
 
 export type Board = { letters: string, words: { string } }
 
@@ -71,12 +72,27 @@ function Board.solve(letters: string): { string }
 	return words
 end
 
+-- Do the tiles, read in a row, spell something we never want to see?
+function Board.rude(letters: string): boolean
+	for from = 1, #letters do
+		local code = 0
+		for at = from, #letters do
+			code = code * 27 + string.byte(letters, at) - 96
+			if Unspellable[code] then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 function Board.generate(rng: Rng.Rng): Board
 	local base = rng:pick(bases)
 	local faces = string.split(base, "")
 	local letters = base
-	-- Never start with the six-letter word already spelled out.
-	while table.find(bases, letters) do
+	-- Never start with the six-letter word already spelled out, or with a word
+	-- we never want to see across the tiles.
+	while table.find(bases, letters) or Board.rude(letters) do
 		letters = table.concat(rng:shuffle(faces))
 	end
 	local words = {}

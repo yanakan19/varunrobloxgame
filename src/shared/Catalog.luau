@@ -510,7 +510,6 @@ local games: { Types.GameInfo } = {
 			"Draw cards to get close to 21. J, Q and K are 10, an Ace is 1 or 11.",
 			"Go over 21 and you can't win the round.",
 			"An Ace and a 10, J, Q or K is a Perfect 21, worth 2 points.",
-			"The CPU draws to 16 and stops on 17.",
 		},
 	},
 	{

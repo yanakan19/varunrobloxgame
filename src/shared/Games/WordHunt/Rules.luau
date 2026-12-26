@@ -116,10 +116,33 @@ function Rules.best(state: State, seat: number): number?
 	return if state.score[seat] > 0 then state.score[seat] else nil
 end
 
--- The longest words neither player saw.
+-- A typed or solved word is only shown to someone else when it is one of the
+-- everyday words kept for that. The dictionary is far wider than what we print.
+local showable: { [string]: boolean } = {}
+for word in string.gmatch(require("../Anagrams/Common"), "%a+") do
+	showable[word :: string] = true
+end
+for word in string.gmatch(require("../Anagrams/Bases"), "%a+") do
+	showable[word :: string] = true
+end
+for _, word in require("../WordGuess/Answers") do
+	showable[word] = true
+end
+
+function Rules.shown(words: { string }): { string }
+	local out: { string } = {}
+	for _, word in words do
+		if showable[word] then
+			table.insert(out, word)
+		end
+	end
+	return out
+end
+
+-- The longest everyday words neither player saw.
 function Rules.missed(words: { string }, found: { { string } }): { string }
 	local rest: { string } = {}
-	for _, word in words do
+	for _, word in Rules.shown(words) do
 		if not table.find(found[1], word) and not table.find(found[2], word) then
 			table.insert(rest, word)
 		end
@@ -138,7 +161,7 @@ function Rules.view(state: State, seat: number): any
 		score = state.score,
 		theirCount = if state.solo then nil else #state.found[other],
 		done = state.done,
-		theirs = if state.done and not state.solo then state.found[other] else nil,
+		theirs = if state.done and not state.solo then Rules.shown(state.found[other]) else nil,
 		missed = if state.done then Rules.missed(state.words, state.found) else nil,
 		solo = if state.solo then true else nil,
 	}

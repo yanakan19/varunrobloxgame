@@ -34,18 +34,27 @@ function View.endLists(
 	worth: (word: string) -> number,
 	found: { string },
 	theirs: { string }?,
-	missed: { string }
+	missed: { string },
+	theirCount: number? -- all of theirs; `theirs` may hold fewer
 ): (Frame, (height: number) -> ())
 	local panel = Kit.group({ Name = "Lists", Parent = parent })
 	local both = Kit.group({ Name = "Both", Parent = panel })
 
 	-- One scrolling list; `across` words to a line.
-	local function column(x: number, wide: number, title: string, tone: Theme.Token, words: { string })
+	local function column(
+		x: number,
+		wide: number,
+		title: string,
+		tone: Theme.Token,
+		words: { string },
+		total: number?
+	)
 		local sorted = table.clone(words)
 		table.sort(sorted, function(a: string, b: string)
 			return if #a == #b then a < b else #a > #b
 		end)
-		Kit.text(`{title} · {count(#words)}`, 16, {
+		local hidden = (total or #words) - #words
+		Kit.text(`{title} · {count(total or #words)}`, 16, {
 			Position = UDim2.new(x, 8, 0, 0),
 			Size = UDim2.new(wide, -16, 0, 24),
 			FontFace = Theme.Title,
@@ -75,7 +84,15 @@ function View.endLists(
 				Parent = line,
 			})
 		end
-		if #words == 0 then
+		if hidden > 0 then
+			local line = Kit.group({ LayoutOrder = #sorted + 1, Parent = scroll })
+			Kit.text(`+ {hidden} more`, 16, {
+				Size = UDim2.fromScale(1, 1),
+				Theme = { TextColor3 = "quiet" },
+				Parent = line,
+			})
+		end
+		if #words == 0 and hidden == 0 then
 			Kit.text("No words this time", 16, {
 				Position = UDim2.new(x, 8, 0, 28),
 				Size = UDim2.new(wide, -16, 0, 22),
@@ -88,8 +105,9 @@ function View.endLists(
 	local rows: number
 	if theirs then
 		column(0, 0.5, "You", "you", found)
-		column(0.5, 0.5, "Them", "opp", theirs)
-		rows = math.max(#found, #theirs, 1)
+		column(0.5, 0.5, "Them", "opp", theirs, theirCount)
+		local listed = #theirs + if (theirCount or 0) > #theirs then 1 else 0
+		rows = math.max(#found, listed, 1)
 	else
 		column(0, 1, "Found", "you", found)
 		rows = math.max(math.ceil(#found / 2), 1)
@@ -487,7 +505,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		held = nil
 		clear()
 		board.Visible, chip.Visible, rival.Visible = false, false, false
-		lists, fit = View.endLists(root, Rules.points, found, state.theirs, state.missed)
+		lists, fit = View.endLists(root, Rules.points, found, state.theirs, state.missed, state.theirCount)
 		layout()
 	end
 

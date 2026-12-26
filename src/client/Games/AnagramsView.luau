@@ -434,7 +434,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			return
 		end
 		play.Visible = false
-		local _, fitted = WordHuntView.endLists(root, Rules.points, found, state.theirs, state.missed)
+		local _, fitted =
+			WordHuntView.endLists(root, Rules.points, found, state.theirs, state.missed, state.theirCount)
 		fit = fitted
 		layout()
 	end

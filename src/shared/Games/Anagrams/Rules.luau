@@ -79,7 +79,7 @@ function Rules.view(state: State, seat: number): any
 		score = state.score,
 		theirCount = if state.solo then nil else #state.found[other],
 		done = state.done,
-		theirs = if state.done and not state.solo then state.found[other] else nil,
+		theirs = if state.done and not state.solo then WordHunt.shown(state.found[other]) else nil,
 		missed = if state.done then WordHunt.missed(state.words, state.found) else nil,
 		solo = if state.solo then true else nil,
 	}
