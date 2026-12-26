@@ -17,8 +17,8 @@ return function(t)
 		return out
 	end
 
-	local function stage(screen, seat, first, reducedMotion)
-		local world = t.World.new()
+	local function stage(screen, seat, first, reducedMotion, pictures)
+		local world = t.World.new({ pictures = pictures })
 		local server = world:startServer()
 		local client = server:join({
 			UserId = 7,
@@ -93,6 +93,80 @@ return function(t)
 		)
 	end
 
+	-- The kick as it is seen: the ball in flight, the keeper, then what happened,
+	-- all over the pictures and still there before the next kick.
+	for _, seat in { 1, 2 } do
+		for _, saved in { false, true } do
+			t.test(`seat {seat}, {if saved then "a save" else "a goal"}: seen with pictures`, function()
+				local s = stage(PHONE, seat, seat, false, true)
+				s.Rules.apply(s.state, seat, { kick = 1, spot = 1 }, 1)
+				local events =
+					s.Rules.apply(s.state, 3 - seat, { kick = 1, spot = if saved then 1 else 2 }, 1)
+				local done = false
+				s.client:run(function()
+					local state = copy(s.Rules.view(s.state, seat))
+					s.client.ctx.globals.task.spawn(function()
+						s.view.update(state, copy(events))
+						done = true
+					end)
+				end)
+				local ball, keeper = s.find("Ball"), s.find("Keeper")
+				for _, layer in { s.find("Goal"), s.find("Turf"), keeper } do
+					t.ok(ball.ZIndex > layer.ZIndex, "the ball is under " .. layer.Name)
+				end
+				t.ok(keeper.ZIndex > s.find("Goal").ZIndex)
+				local from, dive = s.middle(ball), s.middle(keeper)
+				local places, arrived = {}, nil
+				for i = 1, 54 do
+					s.world:advance(1 / 60)
+					places[tostring(s.middle(ball))] = true
+					if i == 27 then
+						t.ok(not s.find("Banner"), "the result came before the ball")
+						s.client:shot(`penalty_flight_{seat}_{saved}`)
+					end
+				end
+				arrived = s.middle(ball)
+				local count = 0
+				for _ in places do
+					count += 1
+				end
+				t.ok(count > 40, "the ball was seen in " .. count .. " places")
+				t.ok((arrived - from).Magnitude > 80, "it did not fly")
+				t.ok((s.middle(keeper) - dive).Magnitude > 30, "the keeper did not dive")
+				s.world:advance(0.2)
+				t.ok(s.find("Banner"))
+				t.eq(s.find("Ripple") ~= nil, not saved)
+				s.world:advance(0.6)
+				t.ok((s.middle(ball) - arrived).Magnitude > 15, "nothing happened to the ball")
+				s.client:shot(`penalty_result_{seat}_{saved}`)
+				t.ok(not done, "the next kick came at once")
+				s.world:advance(1)
+				t.ok(done)
+			end)
+		end
+	end
+
+	t.test("less movement: the end is shown, and held as long", function()
+		local s = stage(PHONE, 1, 1, true, true)
+		s.Rules.apply(s.state, 1, { kick = 1, spot = 1 }, 1)
+		local events = s.Rules.apply(s.state, 2, { kick = 1, spot = 1 }, 1)
+		local done = false
+		s.client:run(function()
+			local state = copy(s.Rules.view(s.state, 1))
+			s.client.ctx.globals.task.spawn(function()
+				s.view.update(state, copy(events))
+				done = true
+			end)
+		end)
+		s.world:advance(0.1)
+		local at = s.middle(s.find("Ball"))
+		s.world:advance(1)
+		t.eq(s.middle(s.find("Ball")), at)
+		t.ok(s.find("Banner") and not done)
+		s.world:advance(0.6)
+		t.ok(done)
+	end)
+
 	for name, screen in { phone = PHONE, small = SMALL, pc = PC } do
 		t.test("pick a spot, change it, lock it, watch it: " .. name, function()
 			local s = stage(screen, 1, 1)
@@ -143,6 +217,7 @@ return function(t)
 			s.client:shot("penalty_" .. name .. "_flight")
 			s.world:advance(1)
 			t.eq(s.find("Banner").Text, "GOAL!")
+			s.world:advance(1.5)
 			inside(s, s.find("Banner"))
 			t.ok(s.find("Dot1_1:goal"))
 			s.client:shot("penalty_" .. name .. "_goal")

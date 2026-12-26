@@ -1,7 +1,8 @@
 --!strict
 -- Air Hockey from above, your end always at the bottom. Your mallet follows your
--- finger at once; the puck is worked out here from the server's last settled one
--- and eased over when the server knows better.
+-- finger at once; the puck is worked out here from the server's last settled one.
+-- When the server knows better the drawn puck glides there, never jumps, and it is
+-- never drawn inside a mallet, so every hit is seen at the mallet's edge.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -19,8 +20,12 @@ local Types = require(ReplicatedStorage.Shared.Types)
 local WIDTH, LENGTH = Physics.WIDTH, Physics.LENGTH
 local RAIL = 10 -- pixels
 local LIFT = 0.09 -- a finger's mallet sits this far above it, so it can be seen
-local EASE = 0.09 -- seconds for a correction to mostly fade
-local SNAP = 0.4 -- a correction this big is a serve, not a slip
+local GLIDE = Physics.PUCK_SPEED * 1.6 -- the drawn puck's fastest, to catch up
+local LOST = 1.2 -- this far out (back from another app) it is simply redrawn
+local REACH = Physics.PUCK + Physics.MALLET
+local NEAR = REACH + 0.05 -- close enough to a mallet to be touching it on screen
+local WAIT = 0.25 -- seconds a late hit's flash waits for the puck to get there
+local FLASH = 0.14 -- seconds it shows
 
 local View = {}
 
@@ -38,7 +43,10 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local tx, ty = x, y -- and where the finger wants it
 	local sentX, sentY, sentAt = x, y, -math.huge
 	local holding: InputObject? = nil
-	local offX, offY = 0, 0 -- what is left of the last correction
+	local dx, dy = 0, 0 -- where the puck is drawn
+	local drawn = false -- whether it was on screen last frame
+	local struck: number? = nil -- since when a hit is waiting to be flashed
+	local flashUntil = 0
 	local theirX, theirY: number? = 0, nil
 	local lastHits = predict.base.hits
 	local noteUntil = 0
@@ -150,6 +158,13 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		puck = body
 	end
 
+	local squash = Kit.new("UIScale", { Parent = puck })
+	-- one ring, shown for a moment where a mallet meets the puck
+	local impact = dot("Impact", Physics.PUCK * 0.9, "card", board, 6)
+	impact.BackgroundTransparency = 0.25
+	impact.Visible = false
+	Kit.new("UIStroke", { Thickness = 3, Theme = { Color = "accent" }, Parent = impact })
+
 	local note = Kit.text("", Theme.Size.Title, {
 		Name = "Note",
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -244,6 +259,117 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 	end
 
+	-- A point for the puck that is outside the mallet at (mx, my). Meeting it head
+	-- on with the truth at (hx, hy) behind, it slips to one side or would sit there.
+	local function clear(
+		px: number,
+		py: number,
+		mx: number,
+		my: number,
+		step: number,
+		hx: number,
+		hy: number
+	): (number, number)
+		local ax, ay = px - mx, py - my
+		local d = math.sqrt(ax * ax + ay * ay)
+		if d >= REACH then
+			return px, py
+		end
+		local nx, ny = 0, if my < LENGTH / 2 then 1 else -1
+		if d > 1e-6 then
+			nx, ny = ax / d, ay / d
+		end
+		-- the truth is past the mallet: go round, on the side it is already on
+		local side = if dx > mx + 1e-3 then 1 elseif dx < mx - 1e-3 then -1 elseif mx < WIDTH / 2 then 1 else -1
+		if step > 0 and (hx - mx) * nx + (hy - my) * ny < 0 and math.abs(nx) < 0.15 then
+			nx += side * step / REACH
+			local long = math.sqrt(nx * nx + ny * ny)
+			nx, ny = nx / long, ny / long
+		end
+		local r = Physics.PUCK
+		px, py = mx + nx * REACH, my + ny * REACH
+		-- pinned on a rail, it goes along the rail instead
+		if px < r or px > WIDTH - r then
+			px = math.clamp(px, r, WIDTH - r)
+			local rise = math.sqrt(math.max(0, REACH * REACH - (px - mx) ^ 2))
+			py = my + (if ny < 0 then -rise else rise)
+		end
+		if (py < r or py > LENGTH - r) and math.abs(px - WIDTH / 2) > Physics.GOAL / 2 then
+			py = math.clamp(py, r, LENGTH - r)
+			local run = math.sqrt(math.max(0, REACH * REACH - (py - my) ^ 2))
+			px = mx + side * run
+		end
+		return px, py
+	end
+
+	-- Squeezed between the two, it is their drawn mallet that gives way: ours is
+	-- under a finger, and the puck does not hop from side to side.
+	local function giveWay()
+		local ax, ay = theirX - dx, theirY :: number - dy
+		local d = math.sqrt(ax * ax + ay * ay)
+		if d < REACH and d > 1e-6 then
+			theirX, theirY = dx + ax * REACH / d, dy + ay * REACH / d
+		end
+	end
+
+	-- Moves the drawn puck towards `head` and keeps it off both mallets.
+	local function glide(head: Physics.Puck, delta: number)
+		local ax, ay = head.x - dx, head.y - dy
+		local far = math.sqrt(ax * ax + ay * ay)
+		-- a serve is put down where it goes; everything else is a slide
+		local served = head.vx == 0
+			and head.vy == 0
+			and head.x == 0.5
+			and (head.y == 0.5 or head.y == LENGTH - 0.5)
+		if not drawn or served or far > LOST then
+			dx, dy = head.x, head.y
+			dx, dy = clear(dx, dy, theirX, theirY :: number, 0, head.x, head.y)
+			dx, dy = clear(dx, dy, x, y, 0, head.x, head.y)
+			giveWay()
+			return
+		end
+		local most = GLIDE * delta
+		local wantX, wantY = head.x, head.y
+		if far > most then
+			wantX, wantY = dx + ax * most / far, dy + ay * most / far
+		end
+		wantX, wantY = clear(wantX, wantY, theirX, theirY :: number, most, head.x, head.y)
+		wantX, wantY = clear(wantX, wantY, x, y, most, head.x, head.y)
+		dx, dy = wantX, wantY
+		giveWay()
+	end
+
+	-- A hit is flashed once the drawn puck has reached the mallet that made it.
+	local function flash()
+		local now = os.clock()
+		if impact.Visible and now > flashUntil then
+			impact.Visible = false
+			squash.Scale = 1
+		end
+		local since = struck
+		if not since then
+			return
+		end
+		local mx, my = x, y
+		if (theirX - dx) ^ 2 + (theirY :: number - dy) ^ 2 < (x - dx) ^ 2 + (y - dy) ^ 2 then
+			mx, my = theirX, theirY :: number
+		end
+		local ax, ay = dx - mx, dy - my
+		local d = math.max(1e-6, math.sqrt(ax * ax + ay * ay))
+		if d > NEAR and now - since < WAIT then
+			return
+		end
+		struck = nil
+		Sound.play("place")
+		if Motion.reduced() then
+			return
+		end
+		impact.Position = show(mx + ax / d * Physics.MALLET, my + ay / d * Physics.MALLET)
+		impact.Visible = true
+		squash.Scale = 1.2
+		flashUntil = now + FLASH
+	end
+
 	local function frame(delta: number)
 		local now = ctx.now()
 		if note.Visible and os.clock() > noteUntil then
@@ -252,10 +378,10 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local live: Physics.Key? = nil
 		if now >= 0 and not over then
 			local step = Physics.MALLET_SPEED * delta
-			local dx, dy = tx - x, ty - y
-			local far = math.sqrt(dx * dx + dy * dy)
+			local ax, ay = tx - x, ty - y
+			local far = math.sqrt(ax * ax + ay * ay)
 			if far > step then
-				x, y = x + dx * step / far, y + dy * step / far
+				x, y = x + ax * step / far, y + ay * step / far
 			else
 				x, y = tx, ty
 			end
@@ -270,40 +396,41 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			end
 		end
 
+		-- Their mallet slides between the points they sent, no faster than it can go.
+		local ox, oy = Physics.mallet(predict.keys[them], math.max(now, 0))
+		if theirY == nil then
+			theirX, theirY = ox, oy
+		else
+			local ax, ay = ox - theirX, oy - (theirY :: number)
+			local far = math.sqrt(ax * ax + ay * ay)
+			local u = math.min(1, delta * 20)
+			if far * u > Physics.MALLET_SPEED * delta then
+				u = Physics.MALLET_SPEED * delta / far
+			end
+			theirX += ax * u
+			theirY += ay * u
+		end
+
 		local head = predict:head(math.max(now, 0), live)
-		local fade = math.exp(-delta / EASE)
-		offX, offY = offX * fade, offY * fade
-		place(puck, show(head.x + offX, head.y + offY))
-		puck.Visible = head.goalAt < 0 or head.n - head.goalAt < Physics.COUNT / 4
-		if head.hits > lastHits then
-			Sound.play("place")
+		local seen = head.goalAt < 0 or head.n - head.goalAt < Physics.COUNT / 4
+		glide(head, delta)
+		drawn = seen
+		if head.hits > lastHits and seen and os.clock() > flashUntil then
+			struck = struck or os.clock()
 		end
 		lastHits = head.hits
 
-		local ox, oy = Physics.mallet(predict.keys[them], math.max(now, 0))
-		if theirY == nil or Motion.reduced() then
-			theirX, theirY = ox, oy
-		else
-			local u = math.min(1, delta * 20)
-			theirX += (ox - theirX) * u
-			theirY += (oy - (theirY :: number)) * u
-		end
+		place(puck, show(dx, dy))
+		puck.Visible = seen
 		place(other, show(theirX, theirY :: number))
 		place(mine, show(x, y))
+		flash()
 	end
 	frame(0)
 	maid:add(RunService.Heartbeat:Connect(frame))
 
 	local function adopt(state: any)
-		local t = math.max(ctx.now(), 0)
-		local before = predict:head(t)
 		predict:adopt(state)
-		local after = predict:head(t)
-		offX += before.x - after.x
-		offY += before.y - after.y
-		if offX * offX + offY * offY > SNAP * SNAP then
-			offX, offY = 0, 0
-		end
 		over = state.done == true
 		if state.score[seat] > score[seat] then
 			say("Goal!", "you")
@@ -319,7 +446,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		update = function(state: any, events: { Types.Event })
 			for _, event in events do
 				if event.kind == "resync" then
-					offX, offY = 0, 0
+					drawn = false
 				end
 			end
 			adopt(state)

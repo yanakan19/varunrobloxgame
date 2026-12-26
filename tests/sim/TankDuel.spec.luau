@@ -16,8 +16,8 @@ return function(t)
 		return out
 	end
 
-	local function stage(screen, seat, first, reducedMotion)
-		local world = t.World.new()
+	local function stage(screen, seat, first, reducedMotion, pictures)
+		local world = t.World.new({ pictures = pictures })
 		local server = world:startServer()
 		local client = server:join({
 			UserId = 7,
@@ -102,6 +102,196 @@ return function(t)
 				and at.Y + size.Y <= high.Y + 0.5,
 			`{object.Name} sticks out: {at} {size} of {low} {high}`
 		)
+	end
+
+	-- What a player sees of a shot, frame by frame: the shell big enough to follow,
+	-- ringed in light against the night, over every layer; then where it burst.
+	local function watch(client)
+		local seen = { flights = {}, bursts = 0, faults = {} }
+		client:run(function()
+			local flying, burst = false, false
+			game:GetService("RunService").Heartbeat:Connect(function()
+				-- (the app's own frame is also called Shell)
+				local function onField(name)
+					return client:find(function(x)
+						return x.Name == name and x.Parent ~= nil and x.Parent.Name == "Field"
+					end)
+				end
+				local shell, puff = onField("Shell"), onField("Puff")
+				if shell then
+					if not flying then
+						table.insert(seen.flights, { frames = 0, from = shell.AbsolutePosition })
+					end
+					local flight = seen.flights[#seen.flights]
+					flight.frames += 1
+					flight.to = shell.AbsolutePosition
+					if shell.AbsoluteSize.X < 11 then
+						table.insert(seen.faults, "too small: " .. shell.AbsoluteSize.X)
+					end
+					if shell.BackgroundTransparency > 0.2 then
+						table.insert(seen.faults, "no light rim")
+					end
+					for _, other in shell.Parent:GetChildren() do
+						if
+							other ~= shell
+							and other:IsA("GuiObject")
+							and other.Visible
+							and other.Name ~= "AimZone"
+							and other.Name ~= "Puff"
+							and other.Name ~= "Burst"
+							and other.ZIndex >= shell.ZIndex
+						then
+							table.insert(seen.faults, "under " .. other.Name)
+						end
+					end
+				end
+				flying = shell ~= nil
+				if puff and not burst then
+					seen.bursts += 1
+				end
+				burst = puff ~= nil
+			end)
+		end)
+		return seen
+	end
+
+	local function sound(seen, flights)
+		t.ok(#seen.flights >= flights, "shells seen: " .. #seen.flights)
+		t.eq(seen.faults[1], nil)
+		for _, flight in seen.flights do
+			t.ok(flight.frames > 20, "seen for only " .. flight.frames)
+			t.ok((flight.to - flight.from).Magnitude > 40, "it did not travel")
+		end
+	end
+
+	for _, seat in { 1, 2 } do
+		t.test("the shell is seen to fly and burst, with pictures, seat " .. seat, function()
+			local s = stage(PHONE, seat, seat, false, true)
+			local seen = watch(s.client)
+			local done = false
+			s.client:run(function()
+				local globals = s.client.ctx.globals
+				local events = s.Rules.apply(s.state, seat, { shot = 1, angle = 60, power = 55 }, 1)
+				globals.task.spawn(function()
+					s.view.update(copy(s.Rules.view(s.state, seat)), copy(events))
+					done = true
+				end)
+			end)
+			s.world:advance(0.2)
+			s.client:shot("tanks_shell_seat" .. seat)
+			local waited = 0
+			while not s.find("Puff") and waited < 12 do
+				s.world:advance(0.05)
+				waited += 0.05
+			end
+			sound(seen, 1)
+			t.ok(s.find("Puff"), "no burst")
+			s.client:shot("tanks_burst_seat" .. seat)
+			s.world:advance(0.6)
+			t.ok(not done, "the next turn came before the burst was seen")
+			t.ok(s.find("Burst"), "the mark is gone too soon")
+			t.ok(not s.find("Fire").Active)
+			s.world:advance(1)
+			t.ok(done)
+			t.ok(not s.find("Puff") and not s.find("Burst"))
+		end)
+	end
+
+	t.test("less movement: no shell, but where it burst is marked before the turn passes", function()
+		local s = stage(PHONE, 1, 1, true, true)
+		local done = false
+		s.client:run(function()
+			local events = s.Rules.apply(s.state, 1, { shot = 1, angle = 60, power = 55 }, 1)
+			s.client.ctx.globals.task.spawn(function()
+				s.view.update(copy(s.Rules.view(s.state, 1)), copy(events))
+				done = true
+			end)
+		end)
+		s.world:advance(0.4)
+		t.ok(not s.find("Shell"))
+		local burst = s.find("Burst")
+		t.ok(burst, "no mark")
+		local at = burst.AbsolutePosition
+		t.ok(not done)
+		s.world:advance(0.2)
+		t.eq(burst.AbsolutePosition, at)
+		s.world:advance(1)
+		t.ok(done)
+	end)
+
+	for _, mode in { "computer", "online" } do
+		t.test(`{mode}: every shot is seen on every screen`, function()
+			local world = t.World.new({ pictures = true, latency = 0.15 })
+			local server = world:startServer()
+			local clients = { server:join({ UserId = 1, Name = "Robin", viewport = Vector2.new(390, 844) }) }
+			if mode == "online" then
+				clients[2] = server:join({ UserId = 2, Name = "Sam", viewport = Vector2.new(320, 568) })
+			end
+			world:advance(3)
+			local seen, sessions = {}, {}
+			for i, c in clients do
+				c:run(function()
+					local scripts = c.ctx.playerScripts.Client
+					local Store = c:require(scripts.Core.Store)
+					local settings = table.clone(Store.get("settings"))
+					settings.howToSeen = { TankDuel = true }
+					Store.set("settings", settings)
+				end)
+				seen[i] = watch(c)
+			end
+			if mode == "online" then
+				local room
+				clients[1]:run(function()
+					room = game:GetService("ReplicatedStorage").Remotes.Call
+						:InvokeServer("RoomCreate", { gameId = "TankDuel" }).data
+				end)
+				clients[2]:run(function()
+					game:GetService("ReplicatedStorage").Remotes.Call
+						:InvokeServer("RoomJoin", { code = room.code })
+				end)
+			else
+				local c = clients[1]
+				c:run(function()
+					local scripts = c.ctx.playerScripts.Client
+					local Session = c:require(scripts.Core.Session)
+					local Match = c:require(scripts.Screens.Match)
+					local app = { overlay = c.gui, versus = {} }
+					function app.warmupKind()
+						return nil
+					end
+					function app.roomCode()
+						return nil
+					end
+					for _, name in
+						{ "mainMenu", "closeMatch", "react", "rematch", "changeGame", "changeOpponent" }
+					do
+						app[name] = function() end
+					end
+					Match.open(app, Session.cpu("TankDuel", "medium"), nil)
+				end)
+			end
+			world:advance(5)
+			local shots = 0
+			for _ = 1, 300 do
+				for _, c in clients do
+					local button = c:find({ Name = "Fire" })
+					if shots < 4 and button and button.Active then
+						c:tap(button)
+						shots += 1
+					end
+				end
+				world:advance(0.25)
+				if shots >= 4 then
+					break
+				end
+			end
+			world:advance(8)
+			t.ok(shots >= 4 or mode == "computer" and shots >= 2, "fired " .. shots)
+			for i in clients do
+				sound(seen[i], 4)
+				t.ok(seen[i].bursts >= 1, "no burst")
+			end
+		end)
 	end
 
 	for name, screen in { phone = PHONE, small = SMALL, pc = PC } do

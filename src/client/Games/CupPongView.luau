@@ -18,6 +18,7 @@ local Replay = require(script.Parent.Replay)
 local Sound = require(script.Parent.Parent.Ui.Sound)
 local Theme = require(script.Parent.Parent.Ui.Theme)
 local Physics = require(ReplicatedStorage.Shared.Games.CupPong.Physics)
+local Rules = require(ReplicatedStorage.Shared.Games.CupPong.Rules)
 local Types = require(ReplicatedStorage.Shared.Types)
 local Watch = require(ReplicatedStorage.Shared.Watch)
 
@@ -662,8 +663,8 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 		hint.Visible = false
 		showGuide()
 		paintBall(thrower)
-		-- long rattles play faster so nobody waits on them
-		local rate = math.max(1, flight.time / 1.6)
+		-- slow enough to follow; long rattles play faster so nobody waits on them
+		local rate = flight.time / Rules.playTime(flight.time)
 		if Motion.reduced() then
 			rate = 3
 		end
@@ -732,14 +733,15 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 			Sound.play(if thrower == seat then "good" else "bad")
 			hideBall()
 			removeCup(owner, flight.hit)
-			Motion.wait(0.3)
+			-- the cup is seen to go before anything else happens
+			task.wait(Rules.BEAT)
 		else
 			if thrower == seat then
 				local word = ({ short = "Short", long = "Long", side = "Wide", rim = "Rim out" })[flight.miss or "rim"]
 				local bx = math.clamp(ball.Position.X.Offset, 50, width - 50)
-				note(word, "bad", bx, math.max(20, ball.Position.Y.Offset - 30), 0.6)
+				note(word, "bad", bx, math.max(20, ball.Position.Y.Offset - 30), Rules.BEAT)
 			end
-			Motion.wait(0.15)
+			task.wait(Rules.BEAT)
 			hideBall()
 		end
 		if generation == run then
@@ -1089,7 +1091,7 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 
 	-- The cups that are left move to their new places, with the old places marked.
 	local function slide(owner: number, cups: { Cup })
-		local message = Kit.text("Reracking...", 16, {
+		local message = Kit.text("Re-rack", 16, {
 			Name = "Reracking",
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.fromOffset(width / 2, middleY()),
@@ -1117,16 +1119,35 @@ function View.mount(ctx: Types.ViewContext, mode: Mode?): Types.GameView
 				)
 			end
 		end
+		-- the note first, so the eye is on the cups before they move
+		local times = Rules.RERACK
+		local run = generation
+		task.wait(times.note)
+		if not alive or generation ~= run then
+			message:Destroy()
+			return
+		end
 		for index, cup in cups do
 			racks[owner][index] = { x = cup.x, y = cup.y, up = cup.up }
 			local art = cupArt[owner][index]
 			if art and cup.up then
 				local sx, ground = cupPlace(owner, racks[owner][index])
-				Motion.to(art.root, 0.45, { Position = UDim2.fromOffset(sx, ground) }, Enum.EasingStyle.Quad)
+				local place = UDim2.fromOffset(sx, ground)
+				if Motion.reduced() then
+					art.root.Position = place
+				else
+					Motion.to(
+						art.root,
+						times.slide,
+						{ Position = place },
+						Enum.EasingStyle.Sine,
+						Enum.EasingDirection.InOut
+					)
+				end
 			end
 		end
 		Sound.play("place")
-		Motion.wait(0.8)
+		task.wait(times.slide + times.hold)
 		message:Destroy()
 		for _, mark in marks do
 			mark:Destroy()

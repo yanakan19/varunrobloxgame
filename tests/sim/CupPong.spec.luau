@@ -6,10 +6,15 @@ local SMALL = { viewport = Vector2.new(360, 640), area = Vector2.new(328, 400) }
 local PC = { viewport = Vector2.new(1280, 800), area = Vector2.new(640, 640) }
 
 return function(t)
-	local function stage(screen, seat, first, theme, mode, prepare)
+	local function stage(screen, seat, first, theme, mode, prepare, reducedMotion)
 		local world = t.World.new()
 		local server = world:startServer()
-		local client = server:join({ UserId = 7, Name = "Tester", viewport = screen.viewport })
+		local client = server:join({
+			UserId = 7,
+			Name = "Tester",
+			viewport = screen.viewport,
+			reducedMotion = reducedMotion,
+		})
 		world:advance(1)
 
 		local globals = client.ctx.globals
@@ -229,20 +234,20 @@ return function(t)
 		t.eq(#s.sent, 1, "threw twice")
 		s.wait(0.65)
 		s.client:shot("cuppong_phone_splash")
-		s.wait(1.5)
+		s.wait(4)
 		t.eq(s.cups(2), 9)
 
 		s.flickAt(firstUp(s, 2))
-		s.wait(3)
+		s.wait(5.5)
 		t.eq(s.cups(2), 8)
 		t.eq(s.state.turn, 1, "two hits bring the balls back")
 		t.eq(s.find("Left").Text, "2 throws left")
 		s.flickAt(firstUp(s, 2))
-		s.wait(3)
+		s.wait(5.5)
 		s.flickAt(firstUp(s, 2))
 		s.wait(1.6)
 		s.client:shot("cuppong_phone_rerack_moving")
-		s.wait(2)
+		s.wait(4.5)
 		t.eq(s.state.turn, 2)
 		t.eq(s.cups(2), 6)
 		s.client:shot("cuppong_phone_rerack")
@@ -259,11 +264,11 @@ return function(t)
 		s.wait(0.5)
 		t.ok(s.centre(s.find("Ball")).Y > early, "their ball should come towards me")
 		s.client:shot("cuppong_phone_flight_theirs")
-		s.wait(2)
+		s.wait(4.5)
 		t.eq(s.cups(1), 9)
 		t.eq(s.find("Left").Text, "1 throw left")
 		s.act(2, MISS)
-		s.wait(3)
+		s.wait(5.5)
 		t.eq(s.state.turn, 1)
 		t.ok(s.find("Ball"), "no ball for my turn")
 		s.client:shot("cuppong_phone_after_hits")
@@ -280,7 +285,7 @@ return function(t)
 			else
 				s.act(2, MISS)
 			end
-			s.wait(3.2)
+			s.wait(7.5)
 		end
 		t.ok(s.Rules.result(s.state), "match did not end")
 		t.eq(s.cups(2), 0)
@@ -303,7 +308,7 @@ return function(t)
 		t.near(s.sent[1].x, 0.09, 0.02)
 		s.wait(0.5)
 		s.client:shot("cuppong_pc_flight")
-		s.wait(3)
+		s.wait(5.5)
 		t.eq(s.find("Left").Text, "1 throw left")
 
 		-- the server refuses the next one while the ball is in the air
@@ -317,7 +322,7 @@ return function(t)
 		t.eq(s.cups(1), cups)
 		t.eq(s.find("Left").Text, "1 throw left")
 		t.ok(s.find("Ball"), "input should come back after a resync")
-		s.wait(2)
+		s.wait(4.5)
 		t.eq(s.cups(1), cups, "the abandoned throw still took a cup")
 		s.refuse = false
 
@@ -326,13 +331,13 @@ return function(t)
 		s.wait(0.5)
 		t.eq(s.cups(1), 10)
 		s.flickAt(1)
-		s.wait(3)
+		s.wait(5.5)
 		t.eq(#s.sent, 3)
 		t.eq(s.cups(1), 9)
 
 		-- the clock ran out: the server throws for us
 		s.act(2, s.Rules.timeout(s.state, 2))
-		s.wait(3)
+		s.wait(5.5)
 		t.eq(s.state.turn, 1)
 		t.ok(not s.find("Ball"))
 		s.theme("light")
@@ -347,7 +352,7 @@ return function(t)
 				inside(s, ball)
 			end
 		end
-		s.wait(1.5)
+		s.wait(4)
 		s.client:shot("cuppong_pc_after_light")
 	end)
 
@@ -441,7 +446,7 @@ return function(t)
 		t.ok(not s.find("PowerBar"))
 		s.wait(0.4)
 		s.client:shot("cuppong_aim_phone_flight")
-		s.wait(2.5)
+		s.wait(5)
 
 		-- a measured throw goes in
 		s.aim = s.sent[1].x
@@ -454,7 +459,7 @@ return function(t)
 		t.near(s.sent[2].y, y, 0.05)
 		s.wait(0.9)
 		s.client:shot("cuppong_aim_phone_hit")
-		s.wait(2.5)
+		s.wait(5)
 		t.ok(s.cups(2) <= before)
 
 		-- their turn: no guide, no bar, presses do nothing
@@ -471,15 +476,15 @@ return function(t)
 		s.wait(0.2)
 		t.eq(#s.sent, sent)
 		s.act(2, MISS)
-		s.wait(3)
+		s.wait(5.5)
 		s.act(2, MISS)
-		s.wait(3)
+		s.wait(5.5)
 
 		-- the clock runs out with the bar running
 		press(s, from)
 		t.ok(s.find("PowerBar"))
 		s.act(1, s.Rules.timeout(s.state, 1))
-		s.wait(3)
+		s.wait(5.5)
 		t.eq(s.find("Left").Text, "1 throw left")
 
 		s.push({ { kind = "resync" } })
@@ -505,7 +510,7 @@ return function(t)
 		s.client:key(s.globals.Enum.KeyCode.Space)
 		t.eq(#s.sent, 1)
 		t.near(s.sent[1].x, 0.075, 0.001)
-		s.wait(3)
+		s.wait(5.5)
 		s.theme("light")
 		s.client:key(s.globals.Enum.KeyCode.Space)
 		s.wait(0.4)
@@ -533,7 +538,7 @@ return function(t)
 		end
 		t.ok(at[1] > 0.3 and at[1] < 0.7 and at[2] > 0.95 and at[4] < 0.05, "not a sweep")
 		press(s, from)
-		s.wait(3)
+		s.wait(5.5)
 		press(s, from)
 		local _, y = aimOf(s, 9)
 		-- wait for the marker to come up past the row, then stop it
@@ -542,7 +547,7 @@ return function(t)
 		local cups = s.cups(2)
 		s.wait(1.75)
 		s.client:shot("cuppong_aim_phone_sinking")
-		s.wait(2)
+		s.wait(4.5)
 		t.eq(s.cups(2), cups - 1, "a throw down the middle missed")
 	end)
 
@@ -556,7 +561,7 @@ return function(t)
 		end)
 		s.wait(0.3)
 		s.client:shot("cuppong_resized_flight")
-		s.wait(2.5)
+		s.wait(5)
 		t.eq(s.cups(2), 9)
 		for _, child in
 			s.client:findAll(function(x)
@@ -611,6 +616,55 @@ return function(t)
 	end
 
 	for _, seat in { 1, 2 } do
+		for _, still in { false, true } do
+			local how = if still then "less movement" else "moving"
+			t.test(`the ball and the re-rack can be followed, {how}`, function()
+				local s = stage(PHONE, 1, 2, "dark", nil, thin(1, 4, 6), still)
+				local cup = s.state.racks[1][firstUp(s, 1)]
+				local x, y = s.Physics.flickAt(cup.x, cup.y)
+				local events = s.act(2, { x = x, y = y })
+				t.ok(
+					events[1].pause >= s.Rules.playTime(events[1].time) + 0.7,
+					"the clock runs during the flight"
+				)
+				t.ok(events[2].pause >= 1.8, "the clock runs during the re-rack")
+				local flying, noted, places = 0, 0, {}
+				for _ = 1, 140 do
+					s.wait(0.05)
+					if s.find("Ball") and noted == 0 then
+						flying += 0.05
+					end
+					if s.find("Reracking") then
+						noted += 0.05
+						local where = {}
+						for i = 1, 10 do
+							local art = s.find(`Cup1_{i}`)
+							if art then
+								table.insert(where, tostring(art.AbsolutePosition))
+							end
+						end
+						places[table.concat(where, " ")] = true
+					end
+				end
+				if not still then
+					t.ok(
+						flying >= events[1].time / 0.65,
+						`the ball was in the air {flying}s of {events[1].time}s`
+					)
+				end
+				t.ok(noted >= 1.8, "the note lasted " .. noted)
+				local seen = 0
+				for _ in places do
+					seen += 1
+				end
+				if still then
+					t.ok(seen <= 3, "cups moved with less movement: " .. seen)
+				else
+					t.ok(seen >= 10, "cups jumped to their places: " .. seen)
+				end
+			end)
+		end
+
 		t.test(`seat {seat}: four to two in one turn, then one, with a quick next throw`, function()
 			local owner = 3 - seat
 			local s = stage(PHONE, seat, seat, "light", nil, thin(owner, 4, 6))
@@ -628,19 +682,19 @@ return function(t)
 			t.ok(not s.find("Ball"), "ball offered while the cups move")
 			s.client:drag({ home, home + Vector2.new(0, -140) }, 0.15)
 			t.eq(#s.sent, 1, "threw into moving cups")
-			s.wait(1.2)
+			s.wait(2.4)
 			t.eq(s.cups(owner), 3)
 			matches(s, owner, seat)
 
 			s.flickAt(firstUp(s, owner))
-			s.wait(3.5)
+			s.wait(6)
 			t.eq(s.cups(owner), 2)
 			matches(s, owner, seat)
 			t.eq(s.find("Left").Text, "2 throws left", "balls back")
 			s.client:shot(`cuppong_two_left_seat{seat}`)
 
 			s.flickAt(firstUp(s, owner))
-			s.wait(3.5)
+			s.wait(6)
 			t.eq(s.cups(owner), 1)
 			matches(s, owner, seat)
 		end)
@@ -651,7 +705,7 @@ return function(t)
 				local cup = s.state.racks[seat][firstUp(s, seat)]
 				local x, y = s.Physics.flickAt(cup.x, cup.y)
 				s.act(3 - seat, { x = x, y = y })
-				s.wait(4)
+				s.wait(6.5)
 			end
 			theirs()
 			t.eq(s.cups(seat), 2)
@@ -683,7 +737,7 @@ return function(t)
 			s.client:drag({ from, from }, 0.05)
 			s.client:key(s.globals.Enum.KeyCode.Space)
 			t.ok(not s.find("PowerBar"), "aiming while the cups move")
-			s.wait(1.5)
+			s.wait(2.4)
 			s.client:drag({ from, from }, 0.05)
 			t.ok(s.find("PowerBar"), "no throw once they stand still")
 		end)

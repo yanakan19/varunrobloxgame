@@ -157,6 +157,151 @@ return function(t)
 		end)
 	end
 
+	-- What a player sees of a go: every puck that moves does so bit by bit, above
+	-- the water and the ice, and one that leaves shrinks away.
+	local function watch(client)
+		local seen = { moved = 0, worst = 0, sinking = 0, collided = 0, faults = {} }
+		client:run(function()
+			local last = {}
+			game:GetService("RunService").Heartbeat:Connect(function()
+				local board = client:find(function(x)
+					return x.Name == "Board" and x:FindFirstChild("Puck1") ~= nil
+				end)
+				local status = client:find({ Name = "Status" })
+				if not board then
+					last = {}
+					return
+				end
+				local unit = board.AbsoluteSize.X
+				for i = 1, 8 do
+					local puck = board:FindFirstChild("Puck" .. i)
+					if puck and puck.Visible then
+						local at = (puck.AbsolutePosition + puck.AbsoluteSize / 2 - board.AbsolutePosition)
+							/ unit
+						local before = last[i]
+						if before and status and status.Text == "Here they go!" then
+							local step = (at - before).Magnitude
+							if step > 0.001 then
+								seen.moved += 1
+								seen.worst = math.max(seen.worst, step)
+								-- one of the other side's moving was hit or sent
+								if i > 4 then
+									seen.collided += 1
+								end
+								for _, other in board:GetChildren() do
+									if
+										other:IsA("GuiObject")
+										and other.Visible
+										and (other.Name == "Water" or other.Name == "Ice")
+										and other.ZIndex >= puck.ZIndex
+									then
+										table.insert(seen.faults, "under " .. other.Name)
+									end
+								end
+							end
+						end
+						local scale = puck:FindFirstChildOfClass("UIScale")
+						if scale and scale.Scale < 0.95 and scale.Scale > 0.05 then
+							seen.sinking += 1
+						end
+						last[i] = at
+					else
+						last[i] = nil
+					end
+				end
+			end)
+		end)
+		return seen
+	end
+
+	for _, mode in { "computer", "online" } do
+		t.test(`{mode}: pucks are seen to slide, hit and drop off, with pictures`, function()
+			local world = t.World.new({ pictures = true, latency = 0.15 })
+			local server = world:startServer()
+			local clients = { server:join({ UserId = 1, Name = "Robin", viewport = Vector2.new(390, 844) }) }
+			if mode == "online" then
+				clients[2] = server:join({ UserId = 2, Name = "Sam", viewport = Vector2.new(320, 568) })
+			end
+			world:advance(3)
+			local seen = {}
+			for i, c in clients do
+				c:run(function()
+					local scripts = c.ctx.playerScripts.Client
+					local Store = c:require(scripts.Core.Store)
+					local settings = table.clone(Store.get("settings"))
+					settings.howToSeen = { Knockout = true }
+					Store.set("settings", settings)
+				end)
+				seen[i] = watch(c)
+			end
+			if mode == "online" then
+				local room
+				clients[1]:run(function()
+					room = game:GetService("ReplicatedStorage").Remotes.Call
+						:InvokeServer("RoomCreate", { gameId = "Knockout" }).data
+				end)
+				clients[2]:run(function()
+					game:GetService("ReplicatedStorage").Remotes.Call
+						:InvokeServer("RoomJoin", { code = room.code })
+				end)
+			else
+				local c = clients[1]
+				c:run(function()
+					local scripts = c.ctx.playerScripts.Client
+					local Session = c:require(scripts.Core.Session)
+					local Match = c:require(scripts.Screens.Match)
+					local app = { overlay = c.gui, versus = {} }
+					function app.warmupKind()
+						return nil
+					end
+					function app.roomCode()
+						return nil
+					end
+					for _, name in
+						{ "mainMenu", "closeMatch", "react", "rematch", "changeGame", "changeOpponent" }
+					do
+						app[name] = function() end
+					end
+					Match.open(app, Session.cpu("Knockout", "hard"), nil)
+				end)
+			end
+			world:advance(5)
+			-- three goes, everyone flicking hard at the other side, fanned out
+			for go = 1, 3 do
+				for i, c in clients do
+					local board = c:find(function(x)
+						return x.Name == "Board" and x:FindFirstChild("Puck1") ~= nil
+					end)
+					local ready = c:find({ Name = "Ready" })
+					if board and ready then
+						for n = 1, 4 do
+							local puck = board:FindFirstChild("Puck" .. ((i - 1) * 4 + n))
+							if puck.Visible then
+								local from = puck.AbsolutePosition + puck.AbsoluteSize / 2
+								local fan = Vector2.new((n - 2.5) * (if i == 1 then 0.2 else 0.05), -0.45)
+								c:drag({ from, from + fan * board.AbsoluteSize.Y }, 0.3)
+							end
+						end
+						c:tap(ready)
+					end
+				end
+				world:advance(1.8)
+				if go == 1 then
+					clients[1]:shot("knockout_slide_" .. mode)
+				end
+				world:advance(12)
+			end
+			for i in clients do
+				local s = seen[i]
+				t.eq(s.faults[1], nil)
+				t.ok(s.moved > 60, `seat {i} saw {s.moved} moving frames`)
+				t.ok(s.worst < 0.05, `seat {i} saw a jump of {s.worst}`)
+				t.ok(s.collided > 0, `seat {i} never saw a puck of seat 2 move`)
+				t.ok(s.sinking > 0, `seat {i} saw none drop off`)
+			end
+		end)
+	end
+
 	t.test("aimed but not pressed still goes; less movement; resync", function()
 		local s = stage(Vector2.new(390, 844), Vector2.new(358, 520), 1, true, false)
 		local from = s.middle("Puck1")

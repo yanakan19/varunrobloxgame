@@ -26,6 +26,8 @@ local BELOW = LIVES + BAR + 12
 local TRAIL = 30 -- dots along the other side's last shot
 local AIM = 5 -- dots showing where the barrel points
 local CHEVRON = 12 -- the wind bar holds five each way
+local TRACER = 6 -- fading dots behind a shell in the air
+local SHOWN = 0.8 -- seconds the burst is looked at before the next turn
 local TALLEST = 34 -- field units of obstacle on the picture sheet
 local SOIL = 9 -- field units a soil tile covers
 -- where the clouds start, across and up, and how big
@@ -67,6 +69,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local mine = false
 	local sent = 0 -- the shot fired here and already flown
 	local flying = false
+	local landing = false -- the burst is still being looked at
 	local angle: number, power: number = state.aims[seat][1], state.aims[seat][2]
 	local run = 0
 	local width, height, unit = 0, 0, 1
@@ -388,21 +391,37 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		tanks[side] = { body = body, barrel = barrel }
 	end
 
-	local shell: GuiObject
+	-- A dark ball is lost against the night, so it rides in a pale ring, over the
+	-- words too: it is held at the top edge while above the picture.
+	local shell = box(scene, "Shell", 30, white, 1)
+	Kit.new("UIStroke", { Thickness = 2, Theme = { Color = "accent" }, Parent = shell })
 	if pictures then
-		shell = Pictures.new("tankShell", { Name = "Shell", ZIndex = 15, Parent = scene })
-		shell.AnchorPoint = Vector2.new(0.5, 0.5)
+		local ball = Pictures.new("tankShell", { Name = "Art", ZIndex = 30, Parent = shell })
+		ball.AnchorPoint = Vector2.new(0.5, 0.5)
+		ball.Position, ball.Size = UDim2.fromScale(0.5, 0.5), UDim2.fromScale(0.8, 0.8)
 	else
-		shell = box(scene, "Shell", 15, mix("edge", "text", 0, 1), 1)
-		Kit.new("UIStroke", { Thickness = 1.5, Theme = { Color = "card" }, Parent = shell })
+		local ball = box(shell, "Art", 30, mix("edge", "text", 0, 1), 1)
+		ball.Position, ball.Size = UDim2.fromScale(0.5, 0.5), UDim2.fromScale(0.65, 0.65)
 	end
 	shell.Visible = false
+	local tracer: { Frame } = {}
+	for i = 1, TRACER do
+		tracer[i] = box(scene, "Tracer", 28, white, 1)
+		tracer[i].BackgroundTransparency = 0.2 + 0.11 * i
+		tracer[i].Visible = false
+	end
+	local muzzle = box(scene, "Muzzle", 29, plain("accent"), 1)
+	muzzle.Visible = false
+	-- where it burst: a ring that stays put, and dust that spreads and fades
+	local burst = box(scene, "Burst", 31, nil, 1)
+	Kit.new("UIStroke", { Thickness = 3, Theme = { Color = "accent" }, Parent = burst })
+	burst.Visible = false
 	local puff: GuiObject
 	if pictures then
-		puff = Pictures.new("tankPuff", { Name = "Puff", ZIndex = 16, Parent = scene })
+		puff = Pictures.new("tankPuff", { Name = "Puff", ZIndex = 32, Parent = scene })
 		puff.AnchorPoint = Vector2.new(0.5, 0.5)
 	else
-		puff = box(scene, "Puff", 16, mix("near", "card", 0.6, 0.45), 1)
+		puff = box(scene, "Puff", 32, mix("near", "card", 0.6, 0.45), 1)
 	end
 	puff.Visible = false
 
@@ -603,7 +622,12 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	-- Painting ----------------------------------------------------------------
 
 	local function canFire(): boolean
-		return mine and not flying and not state.done and state.turn == seat and sent <= state.count
+		return mine
+			and not flying
+			and not landing
+			and not state.done
+			and state.turn == seat
+			and sent <= state.count
 	end
 
 	local function tankPoint(owner: number): (number, number)
@@ -725,6 +749,14 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	-- Flying and landing --------------------------------------------------------
 
+	local function hideShell()
+		shell.Visible = false
+		muzzle.Visible = false
+		for _, dot in tracer do
+			dot.Visible = false
+		end
+	end
+
 	-- The shell along its path, in real time. Yields.
 	local function fly(path: { number }, time: number)
 		flying = true
@@ -732,16 +764,16 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		for _, dot in guide do
 			dot.Visible = false
 		end
+		burst.Visible, puff.Visible = false, false
 		paintTrail()
 		Sound.play("place")
 		if not Motion.reduced() then
 			local points = #path // 2
 			local gap = Physics.SAMPLE * Physics.STEP
 			local started = os.clock()
-			local size = math.max(6, unit * 1.8)
-			shell.Visible = true
-			while alive and flying do
-				local t = math.min(time, os.clock() - started)
+			local size = math.max(13, unit * 3.4)
+			-- where it is `t` seconds after firing, held at the top edge above the picture
+			local function where(t: number): (number, number)
 				local i = math.min(points - 1, math.floor(t / gap) + 1)
 				local from = (i - 1) * gap
 				local to = if i + 1 == points then time else i * gap
@@ -750,15 +782,32 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 					path[i * 2 - 1] + (path[i * 2 + 1] - path[i * 2 - 1]) * f,
 					path[i * 2] + (path[i * 2 + 2] - path[i * 2]) * f
 				)
-				-- held at the top edge while it is above the picture
-				at(shell, x, math.max(size / 2, y), size)
+				return x, math.max(size / 2, y)
+			end
+			local mx, my = where(0)
+			at(muzzle, mx, my, size * 1.8)
+			muzzle.Visible = true
+			shell.Visible = true
+			while alive and flying do
+				local t = math.min(time, os.clock() - started)
+				local x, y = where(t)
+				at(shell, x, y, size)
+				muzzle.Visible = t < 0.15
+				for i, dot in tracer do
+					local past = t - i * 0.045
+					dot.Visible = past > 0
+					if past > 0 then
+						local tx, ty = where(past)
+						at(dot, tx, ty, size * (0.75 - 0.07 * i))
+					end
+				end
 				if t >= time then
 					break
 				end
 				task.wait()
 			end
 		end
-		shell.Visible = false
+		hideShell()
 		flying = false
 	end
 
@@ -786,19 +835,29 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		fit(banner, 34)
 		at(banner, width / 2, 92)
 		Sound.play(if them > 0 then "good" elseif me > 0 then "bad" else "tap")
-		if event.hit ~= "out" and not Motion.reduced() then
+		if event.hit ~= "out" then
 			local x, y = pixel(event.x, event.y)
 			local big = unit * Physics.BLAST * 2
-			at(puff, x, y, big * 0.4)
-			puff.Visible = true
-			local fade = if pictures then "ImageTransparency" else "BackgroundTransparency"
-			(puff :: any)[fade] = 0
-			Motion.to(puff, 0.5, { Size = UDim2.fromOffset(big, big), [fade] = 1 })
+			at(burst, x, y, big)
+			burst.Visible = true
+			if not Motion.reduced() then
+				at(puff, x, y, big * 0.5)
+				puff.Visible = true
+				local fade = if pictures then "ImageTransparency" else "BackgroundTransparency"
+				(puff :: any)[fade] = 0
+				Motion.to(puff, 0.25, { Size = UDim2.fromOffset(big * 1.15, big * 1.15) })
+				task.delay(0.4, function()
+					if alive and run == this then
+						Motion.to(puff, 0.5, { [fade] = 1 })
+					end
+				end)
+			end
 		end
 		task.delay(1.2, function()
 			if alive and run == this then
 				banner.Visible = false
 				puff.Visible = false
+				burst.Visible = false
 			end
 		end)
 	end
@@ -930,8 +989,9 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		for _, event in events do
 			if event.kind == "resync" then
 				state, ctx.state = value, value
-				sent, flying, held = 0, false, nil
-				banner.Visible = false
+				sent, flying, landing, held = 0, false, false, nil
+				banner.Visible, burst.Visible, puff.Visible = false, false, false
+				hideShell()
 				draw()
 				return
 			end
@@ -952,8 +1012,15 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 					return
 				end
 				state, ctx.state = value, value
+				landing = true
 				draw()
 				land(event)
+				-- the burst is seen before the next turn starts
+				task.wait(SHOWN)
+				if alive then
+					landing = false
+					paintAim()
+				end
 				return
 			elseif event.kind == "pass" then
 				banner.Text = "Out of time"

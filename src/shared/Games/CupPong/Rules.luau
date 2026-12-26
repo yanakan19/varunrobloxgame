@@ -27,10 +27,20 @@ local MIDDLE = 21.2
 local ROWS: { [number]: { number } } =
 	{ [10] = { 4, 3, 2, 1 }, [6] = { 3, 2, 1 }, [3] = { 2, 1 }, [2] = { 2 }, [1] = { 1 } }
 -- Shorter than the cups take to move on screen, so an honest throw never waits on it.
-local SETTLE = 0.6
+local SETTLE = 1.2
 local MAX_TURNS = 100 -- far beyond a real game; it only stops an endless one
 
 local Rules = { turnSeconds = 25, THROWS = THROWS, MAX_TURNS = MAX_TURNS }
+
+-- How long the screens take, which the turn clock must not count.
+Rules.PACE = 0.6 -- the ball is shown at this share of real speed, to be followed
+Rules.BEAT = 0.7 -- the sink or the miss, looked at
+Rules.RERACK = { note = 0.5, slide = 0.9, hold = 0.5 }
+
+-- Seconds a flight of `time` is shown for. Long rattles are not drawn out.
+function Rules.playTime(time: number): number
+	return math.min(time / Rules.PACE, 2.6)
+end
 
 -- A centred triangle pointing at the thrower, back row first, left to right.
 function Rules.layout(count: number): { { x: number, y: number } }
@@ -114,7 +124,8 @@ local function rerack(state: State, owner: number): Types.Event?
 	for i, cup in rack do
 		cups[i] = { x = cup.x, y = cup.y, up = cup.up }
 	end
-	return { kind = "rerack", rack = owner, cups = cups, pause = 0.8 }
+	local shown = Rules.RERACK
+	return { kind = "rerack", rack = owner, cups = cups, pause = shown.note + shown.slide + shown.hold }
 end
 
 function Rules.apply(state: State, seat: number, action: any, now: number): { Types.Event }
@@ -132,7 +143,7 @@ function Rules.apply(state: State, seat: number, action: any, now: number): { Ty
 			hit = flight.hit,
 			miss = flight.miss,
 			time = flight.time,
-			pause = flight.time + 0.5,
+			pause = Rules.playTime(flight.time) + Rules.BEAT,
 		},
 	}
 	if flight.hit > 0 then

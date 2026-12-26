@@ -14,7 +14,9 @@ local Rules = require(ReplicatedStorage.Shared.Games.PenaltyShootout.Rules)
 local Types = require(ReplicatedStorage.Shared.Types)
 
 local STRIP, BAR = 54, 48 -- the strip equals the button and its gap, so the board is centred
-local KICK = 0.7
+local KICK = 0.9 -- the ball's flight, slow enough to follow
+local REBOUND = 0.55 -- and a saved ball coming back off the gloves
+local BEAT = 0.8 -- the result, looked at before the next kick
 local DOTS = 10 -- shots shown for each side; older ones drop off in sudden death
 
 -- The five spots across the goal (0 to 1) and up it, and how the keeper leans.
@@ -504,6 +506,18 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		return if mine then "Saved by them" else "You saved it!"
 	end
 
+	-- Where the ball lies once it is all over: in the net, or bounced out from the
+	-- keeper on to the grass in front.
+	local function rest(record: any): (Vector2, number)
+		local target = spotPoint(record.spot)
+		if record.outcome == "goal" then
+			return Vector2.new(target.X, math.min(ground - 2, target.Y + gh * 0.3)), ballSize * 0.55
+		end
+		local way = if SPOTS[record.spot].x < 0.5 then -1 else 1
+		local x = math.clamp(target.X + way * gw * 0.14, ballSize, scene.Size.X.Offset - ballSize)
+		return Vector2.new(x, ground + (ballHome.Y - ground) * 0.55), ballSize * 0.75
+	end
+
 	-- Shows one kick: the same numbers for both players. Yields.
 	local function playKick(record: any)
 		run += 1
@@ -546,8 +560,11 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 
 		ball.Visible, shadow.Visible = true, true
+		ripple.Visible = false
 		if Motion.reduced() then
 			frame(1)
+			local p, size = rest(record)
+			placeBall(p, size, if record.outcome == "goal" then floor else p.Y + size * 0.45)
 		else
 			Sound.play("place")
 			local started = os.clock()
@@ -563,20 +580,6 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if not current() then
 			return
 		end
-		if record.outcome == "goal" and not Motion.reduced() then
-			ripple.Visible = true
-			at(ripple, target.X, target.Y, small, small)
-			rippleRim.Transparency = 0
-			Motion.to(ripple, 0.45, { Size = UDim2.fromOffset(small * 3.5, small * 3.5) })
-			Motion.to(rippleRim, 0.45, { Transparency = 1 }, Enum.EasingStyle.Linear)
-			Motion.to(
-				ball,
-				0.35,
-				{ Position = UDim2.fromOffset(target.X, math.min(floor, target.Y + gh * 0.3)) }
-			)
-		elseif record.outcome == "save" and not Motion.reduced() then
-			Motion.pulse(keeper, 1, 1.12)
-		end
 		local good = (record.outcome == "goal") == mine
 		Sound.play(if good then "good" else "bad")
 		banner.Text = words(record.outcome, mine)
@@ -584,6 +587,45 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		banner.Size = UDim2.fromOffset(math.min(scene.Size.X.Offset - 8, banner.TextBounds.X + 44), 44)
 		banner.Visible = true
 		Motion.pop(banner, 0.7)
+		paintScore(#state.history)
+		if Motion.reduced() then
+			-- the same pause, with everything where it ended
+			task.wait(REBOUND + BEAT)
+			return
+		end
+
+		local p, size = rest(record)
+		if record.outcome == "goal" then
+			-- the net takes it: a ring spreads and the ball drops to the ground
+			ripple.Visible = true
+			at(ripple, target.X, target.Y, small, small)
+			rippleRim.Transparency = 0
+			Motion.to(ripple, REBOUND, { Size = UDim2.fromOffset(small * 4, small * 4) })
+			Motion.to(rippleRim, REBOUND, { Transparency = 1 }, Enum.EasingStyle.Linear)
+		end
+		local started = os.clock()
+		while current() do
+			local t = math.min(1, (os.clock() - started) / REBOUND)
+			if record.outcome == "save" then
+				-- off the gloves, one hop, on to the grass
+				local hop = math.sin(math.pi * t) * gh * 0.3
+				local b = target:Lerp(p, t)
+				placeBall(
+					b - Vector2.new(0, hop),
+					small + (size - small) * t,
+					floor + (p.Y + size * 0.45 - floor) * t
+				)
+			else
+				placeBall(target:Lerp(p, t * t), size, floor)
+			end
+			if t >= 1 then
+				break
+			end
+			task.wait()
+		end
+		if current() then
+			task.wait(BEAT)
+		end
 	end
 
 	-- Updates -------------------------------------------------------------------
@@ -620,7 +662,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			end
 			keeperArt[side].Rotation = if pictures then SPOTS[record.dive].tilt else 0
 			placeKeeper(spotPoint(record.dive))
-			placeBall(spotPoint(record.spot), ballSize * 0.55, ground - 2)
+			local p, size = rest(record)
+			placeBall(p, size, if record.outcome == "goal" then ground - 2 else p.Y + size * 0.45)
 			button.Visible = not state.done
 			button.Active = false
 			button.BackgroundTransparency = 0.5
@@ -702,14 +745,14 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				paintScore(#state.history - 1)
 				playKick(event.record)
 				playing = false
-				if alive then
-					paintScore(#state.history)
-				end
 				return
 			end
 		end
 		-- The other side locking in changes nothing here.
 		if #events > 0 or before.kick ~= state.kick or (state.mine ~= nil) ~= locked then
+			-- the next kick is here: whatever was still being shown is over
+			run += 1
+			playing = false
 			settle()
 		end
 	end
