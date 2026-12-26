@@ -2,10 +2,10 @@
 
 Rules from the owner: **one Sonnet agent at a time** (usage is tight). Carry on after a usage limit. Unfinished work is in `ui.patch` and `fix.patch` here; both apply to commit 1d8076a (`git apply`). Common rules: RULES.md.
 
-## 1. Games (running now)
+## 1. Games (DONE, merged in e9c57ce; full check run after)
 In order: Air Hockey (puck visibly slides and hits), Tank Duel (shots seen firing and landing), Knockout (same check as Air Hockey), Cup Pong flick and Aim (slower shots, visible re-rack, clock not charged), Penalty Shootout (kick, dive, goal or save animations).
 
-## 2. UI (paused, part done: ui.patch)
+## 2. UI (running now, agent a3af340d429d6d73c, worktree w/ui; saved copy: ui.patch)
 - Game popup: difficulty only selects (yellow, one preselected); a "Play" arrow button starts.
 - Remove the fake shadow/lip on buttons and cards: plain rounded shapes like the "1 3 5" buttons.
 - All small text (tile sublines, "No games against people yet", end screen lines, settings, What's New, in games) in the button font at about 75% weight.
