@@ -37,7 +37,7 @@ return function(t)
 		-- group EmojiRiddles
 		-- group MysteryAnimal
 		-- group WordBits
-		-- group WordCross
+		{ "WordCross" },
 		-- group WordRescue
 		-- group Minesweeper
 		{ "AirHockey", "BlockTower" },

@@ -49,7 +49,7 @@ const games = {
   // tile emoji: EmojiRiddles
   // tile animal: MysteryAnimal
   // tile bits: WordBits
-  // tile wordcross: WordCross
+  wordcross: ['#e86a9a', () => [['C', 40, 34], ['A', 76, 34], ['T', 112, 34], ['R', 76, 70]].map(([l, x, y]) => tilec(x, y, 34, l, '#fff')).join('') + C(120, 134, 54, '#fff3df', 7) + `<path d="M120 102 L90 152 L150 152" fill="none" stroke="#4b93ff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>` + [['A', 120, 102], ['C', 90, 152], ['T', 150, 152]].map(([l, x, y]) => ball(x, y, 19, '#4b93ff', 5) + T(x, y + 2, 26, l, '#fff')).join('')],
   // tile rescue: WordRescue
   // tile mines: Minesweeper
   knockout: ['#1f8fb8', () => R(22, 46, 140, 130, 18, '#7fc4ec', 7) + R(22, 36, 140, 122, 18, '#e8f8ff', 7) + `<circle cx="92" cy="97" r="30" fill="none" stroke="#9fd2ee" stroke-width="6"/>` + `<path d="M76 118 L122 76" stroke="${K}" stroke-width="9" stroke-linecap="round" stroke-dasharray="1 18"/>` + ball(62, 128, 27, '#4b93ff') + C(62, 128, 10, '#fff', 4) + ball(152, 56, 27, '#ff5d5d') + P('M152 44 L164 56 L152 68 L140 56 Z', '#fff', 4) + `<path d="M166 96 L190 108 M158 108 L174 130" stroke="#fff" stroke-width="7" stroke-linecap="round"/>`],

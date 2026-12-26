@@ -106,8 +106,11 @@ return function(t)
 				local between = (top.AbsolutePosition.Y + top.AbsoluteSize.Y + mine.AbsolutePosition.Y) / 2
 				t.near(middle(area).Y, between, 1, id .. " area")
 
-				-- A keyboard stays close under its rows, and the two are centred together.
-				local board = if id == "WordGuess" or id == "Backwords"
+				-- A keyboard stays close under its rows, and the two are centred together
+				-- (so does the letter wheel under a crossword).
+				local board = if id == "WordGuess"
+						or id == "Backwords"
+						or id == "WordCross"
 					then nil
 					else holder:FindFirstChild("Board", true)
 				local low, high

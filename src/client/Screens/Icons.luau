@@ -557,7 +557,16 @@ end
 
 -- icon WordBits
 
--- icon WordCross
+function drawings.WordCross(root)
+	-- a little crossword, and the wheel of letters it is filled from
+	for _, at in { { 20, 20 }, { 35, 20 }, { 50, 20 }, { 65, 20 }, { 35, 35 }, { 35, 50 } } do
+		box(root, at[1], at[2], 13, 13, "card", 0.2)
+	end
+	dot(root, 68, 68, 48, "well")
+	for _, at in { { 68, 56 }, { 58, 75 }, { 78, 75 } } do
+		dot(root, at[1], at[2], 14, "you")
+	end
+end
 
 -- icon WordRescue
 

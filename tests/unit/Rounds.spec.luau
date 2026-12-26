@@ -115,7 +115,7 @@ local GAMES = {
 	-- choices EmojiRiddles
 	-- choices MysteryAnimal
 	-- choices WordBits
-	-- choices WordCross
+	WordCross = { 1, 3 },
 	-- choices WordRescue
 	-- choices Minesweeper
 	Knockout = { 1, 3 },
@@ -141,7 +141,6 @@ local COUNTED = {
 	-- counted EmojiRiddles
 	-- counted MysteryAnimal
 	-- counted WordBits
-	-- counted WordCross
 	-- counted WordRescue
 	-- counted Minesweeper
 
