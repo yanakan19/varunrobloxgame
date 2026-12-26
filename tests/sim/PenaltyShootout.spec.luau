@@ -78,12 +78,6 @@ return function(t)
 		function s.middle(object)
 			return object.AbsolutePosition + object.AbsoluteSize / 2
 		end
-		-- A point of the goal: x -1..1 across, y 0..1 up.
-		function s.point(x, y)
-			local goal = s.find("Goal")
-			local low, size = goal.AbsolutePosition, goal.AbsoluteSize
-			return Vector2.new(low.X + (x + 1) / 2 * size.X, low.Y + (1 - y) * size.Y)
-		end
 		return s
 	end
 
@@ -100,50 +94,52 @@ return function(t)
 	end
 
 	for name, screen in { phone = PHONE, small = SMALL, pc = PC } do
-		t.test("aim, set the power, shoot, watch it: " .. name, function()
+		t.test("pick a spot, change it, lock it, watch it: " .. name, function()
 			local s = stage(screen, 1, 1)
 			t.eq(s.find("Cue").Text, "SHOOT")
-			for _, id in { "Goal", "Ball", "Slider", "Lock", "Cue", "Hint", "Keeper" } do
+			for _, id in { "Goal", "Ball", "Lock", "Cue", "Hint", "Keeper" } do
 				inside(s, s.find(id))
 			end
-			t.ok(s.find("Lock").AbsoluteSize.Y >= 44 and s.find("Slider").AbsoluteSize.Y >= 44)
+			local spots = {}
+			for i = 1, 5 do
+				spots[i] = s.find("Spot" .. i)
+				inside(s, spots[i])
+				t.ok(spots[i].AbsoluteSize.X >= 44 and spots[i].AbsoluteSize.Y >= 44, "spot too small")
+				for j = 1, i - 1 do
+					local a, b = spots[j], spots[i]
+					local apart = a.AbsolutePosition.X + a.AbsoluteSize.X <= b.AbsolutePosition.X + 0.5
+						or b.AbsolutePosition.X + b.AbsoluteSize.X <= a.AbsolutePosition.X + 0.5
+						or a.AbsolutePosition.Y + a.AbsoluteSize.Y <= b.AbsolutePosition.Y + 0.5
+						or b.AbsolutePosition.Y + b.AbsoluteSize.Y <= a.AbsolutePosition.Y + 0.5
+					t.ok(apart, `spots {j} and {i} overlap`)
+				end
+			end
+			t.eq(s.find("Lock").Text, "Pick a spot")
+			t.ok(not s.find("Lock").Active)
 
-			-- drag from the ball into the top corner
-			local ball = s.middle(s.find("Ball"))
-			s.client:drag({ ball, s.point(0.9, 0.8) }, 0.6)
-			t.eq(#s.sent, 0, "aiming is not shooting")
-			t.near(s.middle(s.find("Aim")).X, s.point(0.9, 0.8).X, 2)
-			local slider = s.find("Slider")
-			local low, width = slider.AbsolutePosition, slider.AbsoluteSize.X
-			local y = s.middle(slider).Y
-			s.client:drag({ Vector2.new(low.X + width / 2, y), Vector2.new(low.X + width - 2, y) }, 0.3)
-			t.eq(s.find("Reading").Text, "Power 100%")
-			t.eq(s.find("Hint").Text, "Too hard: misses!")
-			local lands = s.find("Lands")
-			t.ok(lands, "where it really goes is shown")
-			inside(s, lands)
-			s.client:shot("penalty_" .. name .. "_too_hard")
-			s.client:drag({ Vector2.new(low.X + width - 2, y), Vector2.new(low.X + width * 0.62, y) }, 0.3)
-
+			s.client:tap(spots[3])
+			t.eq(#s.sent, 0, "a tap does not shoot")
+			s.client:tap(spots[2])
+			t.eq(s.find("Lock").Text, "Shoot")
+			t.ok(spots[2]:FindFirstChild("Ring"):FindFirstChild("Pip").Visible)
+			t.ok(not spots[3]:FindFirstChild("Ring"):FindFirstChild("Pip").Visible)
+			s.client:shot("penalty_" .. name .. "_picked")
 			s.client:tap(s.find("Lock"))
-			t.eq(#s.sent, 1)
-			local sent = s.sent[1]
-			t.near(sent.x, 0.9, 0.03)
-			t.near(sent.y, 0.8, 0.04)
-			t.eq(sent.kick, 1)
+			t.eq(s.sent, { { kick = 1, spot = 2 } })
 			t.eq(s.find("Cue").Text, "Locked in")
 			-- locked: nothing moves and nothing more is sent
-			s.client:drag({ ball, s.point(-0.5, 0.5) }, 0.3)
-			t.near(s.middle(s.find("Aim")).X, s.point(0.9, 0.8).X, 2)
-			t.ok(s.Rules.validate(s.state, 1, sent, 1))
-			s.Rules.apply(s.state, 1, sent, 1)
+			t.ok(not spots[1].Active and not s.find("Lock").Active)
+			t.eq(#s.sent, 1)
+			t.ok(spots[2]:FindFirstChild("Ring"):FindFirstChild("Pip").Visible)
+			t.ok(s.Rules.validate(s.state, 1, s.sent[1], 1))
+			s.Rules.apply(s.state, 1, s.sent[1], 1)
 			s.push({})
 			t.eq(s.find("Cue").Text, "Locked in")
 
-			local events = s.Rules.apply(s.state, 2, { kick = 1, x = -0.7, y = 0.3, early = 1 }, 2)
+			local events = s.Rules.apply(s.state, 2, { kick = 1, spot = 3 }, 2)
 			s.push(events)
 			s.world:advance(0.25)
-			t.ok(not s.find("Aim") and not s.find("Banner"))
+			t.ok(not s.find("Spot1") and not s.find("Banner"))
 			s.client:shot("penalty_" .. name .. "_flight")
 			s.world:advance(1)
 			t.eq(s.find("Banner").Text, "GOAL!")
@@ -155,16 +151,12 @@ return function(t)
 			s.push(s.Rules.tick(s.state, 2.1 + s.Rules.SHOW))
 			t.eq(s.find("Cue").Text, "SAVE")
 			t.ok(not s.find("Banner"))
-			s.client:drag({ s.middle(s.find("Keeper")), s.point(-0.6, 0.4) }, 0.4)
-			t.near(s.middle(s.find("Reach")).X, s.point(-0.6, 0.4).X, 3)
-			inside(s, s.find("Reach"))
-			s.client:shot("penalty_" .. name .. "_save_aim")
+			s.client:tap(s.find("Spot4"))
+			t.eq(s.find("Lock").Text, "Dive")
 			s.client:tap(s.find("Lock"))
-			local mine = s.sent[2]
-			t.near(mine.x, -0.6, 0.03)
-			t.eq({ mine.kick, mine.early }, { 2, 0.5 })
-			s.Rules.apply(s.state, 1, mine, 6)
-			s.push(s.Rules.apply(s.state, 2, { kick = 2, x = -0.6, y = 0.4, power = 0.6 }, 6))
+			t.eq(s.sent[2], { kick = 2, spot = 4 })
+			s.Rules.apply(s.state, 1, s.sent[2], 6)
+			s.push(s.Rules.apply(s.state, 2, { kick = 2, spot = 4 }, 6))
 			s.world:advance(1.2)
 			t.eq(s.find("Banner").Text, "You saved it!")
 			t.ok(s.find("Dot2_1:save"), "their kick is marked as saved")
@@ -174,28 +166,26 @@ return function(t)
 		end)
 	end
 
-	t.test("a choice not locked goes when time is nearly up; resync; less movement", function()
+	t.test("an unlocked pick is never sent; resync; less movement", function()
 		local s = stage(PHONE, 1, 1, true)
-		s.client:drag({ s.middle(s.find("Ball")), s.point(0.5, 0.4) }, 0.3)
-		s.world:advance(9.7)
+		s.client:tap(s.find("Spot1"))
+		s.world:advance(11)
+		t.eq(#s.sent, 0, "the server picks for someone out of time")
+		s.client:tap(s.find("Lock"))
 		t.eq(#s.sent, 1)
 		-- refused: the choice can be made again
 		s.push({ { kind = "resync" } })
 		t.eq(s.find("Cue").Text, "SHOOT")
 		t.eq(s.find("Lock").Text, "Shoot")
-		-- a quick flick carries on to the goal
-		local ball = s.middle(s.find("Ball"))
-		local goal = s.point(0, 0)
-		s.client:drag({ ball, Vector2.new(ball.X + 20, goal.Y + 10) }, 0.1)
+		s.client:tap(s.find("Spot5"))
 		s.client:tap(s.find("Lock"))
-		t.ok(s.sent[2].y > 0.3 and s.sent[2].x > 0, `flick went to {s.sent[2].x} {s.sent[2].y}`)
 		s.Rules.apply(s.state, 1, s.sent[2], 1)
-		s.push(s.Rules.apply(s.state, 2, { kick = 1, x = -0.8, y = 0.5, early = 1 }, 1))
+		s.push(s.Rules.apply(s.state, 2, { kick = 1, spot = 1 }, 1))
 		s.world:advance(0.2)
 		t.ok(s.find("Banner"), "with less movement the result is there at once")
-		-- a drag that ran over the end of the kick is dropped
 		s.push(s.Rules.tick(s.state, 1.1 + s.Rules.SHOW))
 		t.eq(s.find("Cue").Text, "SAVE")
+		t.eq(s.find("Lock").Text, "Pick a spot")
 		t.eq(#s.sent, 2)
 	end)
 
@@ -233,23 +223,21 @@ return function(t)
 		world:advance(7)
 		t.ok(starts[1] and starts[2])
 
-		-- Every number and key in what was sent, looking for the secret ones.
-		local function holds(value, secret)
-			if type(value) ~= "table" then
-				return value == secret
-			end
-			for _, v in value do
-				if holds(v, secret) then
-					return true
-				end
-			end
-			return false
-		end
 		local function act(i, action)
 			clients[i]:run(function()
 				remotes[i].Act:FireServer(starts[i].matchId, action)
 			end)
 			world:advance(0.5)
+		end
+		-- Every key and value in what was sent, to see no spot slips out.
+		local function keys(value, found)
+			if type(value) == "table" then
+				for k, v in value do
+					found[k] = true
+					keys(v, found)
+				end
+			end
+			return found
 		end
 
 		for kick = 1, 2 do
@@ -257,27 +245,26 @@ return function(t)
 			-- the shooter goes first on one kick, the keeper on the other
 			local first = if kick == 1 then shooter else 3 - shooter
 			local other = 3 - first
-			-- numbers of its own each kick: the last one is in the history by now
-			local a, b, c = 0.123456 + kick / 100, 0.234567 + kick / 100, 0.345678 + kick / 100
-			local secret = { kick = kick, x = a, y = b }
-			secret[if first == shooter then "power" else "early"] = c
 			table.clear(pushes[1])
 			table.clear(pushes[2])
-			act(first, secret)
+			act(first, { kick = kick, spot = 4 })
 			for _, update in pushes[other] do
 				t.eq(update.events, {})
 				t.eq(update.state.mine, nil)
-				for _, n in { a, b, c } do
-					t.ok(not holds(update, n), "the choice was sent early")
-				end
+				t.eq(update.state.picks, nil)
+				t.eq(update.state.seed, nil)
+				-- only the kicks already taken may name a spot
+				local now = table.clone(update.state)
+				now.history = nil
+				local found = keys(now, {})
+				t.ok(not found.spot and not found.dive and not found.mine, "the choice was sent early")
 			end
-			t.ok(holds(pushes[first], a), "my own choice comes back to me")
-			local reply = { kick = kick, x = -0.5, y = 0.5 }
-			reply[if other == shooter then "power" else "early"] = 0.5
-			act(other, reply)
+			t.eq(pushes[first][#pushes[first]].state.mine, 4)
+			act(other, { kick = kick, spot = 5 })
 			for i = 1, 2 do
-				t.ok(holds(pushes[i], a), "both see the kick")
-				t.eq(pushes[i][#pushes[i]].events[1].kind, "kick")
+				local last = pushes[i][#pushes[i]]
+				t.eq(last.events[1].kind, "kick")
+				t.eq(last.events[1].record.outcome, "goal")
 			end
 			t.eq(pushes[1][#pushes[1]].state.history, pushes[2][#pushes[2]].state.history)
 			world:advance(3.5)
@@ -328,12 +315,14 @@ return function(t)
 					world:advance(5)
 					c:shot("penalty_match_" .. tag)
 					-- play it out: lock whatever is set, every kick
-					for _ = 1, 200 do
+					for i = 1, 400 do
 						local lock = c:find({ Name = "Lock" })
 						if not lock or session.state.done then
 							break
 						end
-						if session.state.phase == "aim" and lock.Active then
+						local spot = c:find({ Name = "Spot" .. (1 + i % 5) })
+						if session.state.phase == "aim" and spot and spot.Active then
+							c:tap(spot)
 							c:tap(lock)
 						end
 						world:advance(1)

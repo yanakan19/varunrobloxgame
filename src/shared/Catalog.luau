@@ -353,9 +353,9 @@ local games: { Types.GameInfo } = {
 		category = "arcade",
 		blurb = "Shoot, then save",
 		howTo = {
-			"Shooting: drag from the ball, set the power, lock in.",
-			"Saving: drag your gloves and choose how early to dive.",
-			"Most goals wins. Level? Sudden death.",
+			"Tap one of five spots to kick to, or to dive to.",
+			"Press the button to lock it in. You both pick at once.",
+			"Same spot is a save. Level at the end? Sudden death.",
 		},
 	},
 	{
@@ -364,9 +364,9 @@ local games: { Types.GameInfo } = {
 		category = "arcade",
 		blurb = "Angle, power, fire",
 		howTo = {
-			"Drag or use the sliders to set angle and power.",
-			"Watch the wind. Shots blast holes in the hills.",
-			"Run them out of health to win.",
+			"Drag to aim the barrel, set the power, then Fire.",
+			"Mind the wind. Turns go you, them, them, you.",
+			"A hit or a close burst costs a life. Three and out.",
 		},
 	},
 	{

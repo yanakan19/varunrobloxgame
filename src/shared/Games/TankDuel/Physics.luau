@@ -1,16 +1,19 @@
 --!strict
--- The land, the flight of a shell and what it does. Only + - * / and math.sqrt with
+-- The land, the obstacle, the flight of a shell and what it does. Only + - * / and math.sqrt with
 -- a fixed step, so every device gets the same path. x is right and y is up.
 -- `heights[i]` is the ground at x = i - 1; straight lines between.
 local Rng = require("../../Rng")
 
 export type Point = { x: number, y: number }
+-- What stands between the tanks. Shells burst on the rectangle from the ground up
+-- to `top`, `half` wide each side of `x`; `kind` only says how it is drawn.
+export type Block = { kind: string, x: number, half: number, base: number, top: number }
 export type Flight = {
 	path: { number }, -- x, y, x, y... one point every SAMPLE steps, then the end
 	time: number,
 	x: number,
 	y: number,
-	hit: string, -- "ground", "tank" or "out"
+	hit: string, -- "ground", "block", "tank" or "out"
 	tank: number, -- the tank struck, or 0
 }
 
@@ -19,16 +22,14 @@ local Physics = {
 	STEP = 1 / 60,
 	SAMPLE = 4,
 	GRAVITY = 30,
-	SPEED = 0.62, -- units a second for each point of power
-	PUSH = 0.6, -- sideways pull of one point of wind
+	SPEED = 0.68, -- units a second for each point of power
+	PUSH = 0.5, -- sideways pull of one point of wind
 	BODY = 2.6, -- a tank's middle above the ground under it
 	BARREL = 4.5,
 	HIT = 3.2, -- this close to a tank's middle is a direct hit
-	BLAST = 9, -- and this close still does some damage
-	DIRECT = 50,
-	CRATER = 6,
-	FLOOR = 2,
-	LONGEST = 480, -- steps
+	BLAST = 6.5, -- and a burst this close still costs a life
+	LONGEST = 600, -- steps
+	KINDS = { "tower", "windmill", "rocks" },
 }
 
 -- Unit vectors for whole degrees, by turning one degree at a time.
@@ -55,38 +56,36 @@ function Physics.height(heights: { number }, x: number): number
 	return heights[i + 1] * (1 - f) + heights[i + 2] * f
 end
 
-local function bump(x: number, middle: number, half: number, tall: number): number
-	local d = (x - middle) / half
-	local k = 1 - d * d
-	return if k > 0 then tall * k * k else 0
-end
+local SLOPE = 6 -- across the step between the two sides
 
--- Two hills with a tank on each, and something in between.
-function Physics.land(seed: number): ({ number }, { number })
+-- Two flat sides, perhaps at different heights, with the obstacle on the higher
+-- one and the step down just past it.
+function Physics.land(seed: number): ({ number }, { number }, Block)
 	local rng = Rng.new(seed)
-	local tanks = { 12 + rng:int(0, 6), Physics.WIDTH - 12 - rng:int(0, 6) }
-	local base = rng:range(13, 17)
-	local hills = {
-		{ tanks[1], rng:range(14, 20), rng:range(6, 14) },
-		{ tanks[2], rng:range(14, 20), rng:range(6, 14) },
-		{ rng:range(40, 60), rng:range(13, 22), rng:range(2, 24) },
-		{ rng:range(25, 75), rng:range(5, 9), rng:range(-4, 5) },
+	rng:float()
+	local tanks = { 11 + rng:int(0, 6), Physics.WIDTH - 11 - rng:int(0, 6) }
+	local left = rng:int(14, 19)
+	local right = math.clamp(left + rng:int(-7, 7), 10, 24)
+	local middle = 50 + rng:int(-5, 5)
+	local half = 5
+	local high = math.max(left, right)
+	local block: Block = {
+		kind = Physics.KINDS[rng:int(1, #Physics.KINDS)],
+		x = middle,
+		half = half,
+		base = high,
+		top = high + rng:int(13, 27),
 	}
+	-- where the step starts, and which way it goes
+	local way = if left >= right then 1 else -1
+	local edge = middle + way * half
 	local heights = {}
 	for i = 0, Physics.WIDTH do
-		local h = base
-		for _, hill in hills do
-			h += bump(i, hill[1], hill[2], hill[3])
-		end
-		heights[i + 1] = h
+		local k = math.clamp((i - edge) * way / SLOPE, 0, 1)
+		local low = math.min(left, right)
+		heights[i + 1] = high + (low - high) * k * k * (3 - 2 * k)
 	end
-	for _, x in tanks do
-		local level = heights[x + 1]
-		for d = -4, 4 do
-			heights[x + d + 1] = level
-		end
-	end
-	return heights, tanks
+	return heights, tanks, block
 end
 
 -- The middle of the tank standing at `x`.
@@ -100,7 +99,8 @@ function Physics.fly(
 	seat: number,
 	angle: number,
 	power: number,
-	wind: number
+	wind: number,
+	block: Block
 ): Flight
 	local from = Physics.tank(heights, tanks[seat])
 	local marks = { Physics.tank(heights, tanks[1]), Physics.tank(heights, tanks[2]) }
@@ -126,6 +126,9 @@ function Physics.fly(
 		if tank > 0 then
 			hit = "tank"
 			break
+		elseif math.abs(x - block.x) <= block.half and y <= block.top and y > Physics.height(heights, x) then
+			hit = "block"
+			break
 		elseif x >= 0 and x <= Physics.WIDTH and y <= Physics.height(heights, x) then
 			hit = "ground"
 			y = Physics.height(heights, x)
@@ -143,7 +146,7 @@ function Physics.fly(
 	return { path = path, time = steps * dt, x = x, y = y, hit = hit, tank = tank }
 end
 
--- Health each tank loses to this shell.
+-- Whether each tank loses a life to this shell (0 or 1).
 function Physics.damage(heights: { number }, tanks: { number }, flight: Flight): { number }
 	local out = { 0, 0 }
 	if flight.hit == "out" then
@@ -152,29 +155,11 @@ function Physics.damage(heights: { number }, tanks: { number }, flight: Flight):
 	for side = 1, 2 do
 		local mark = Physics.tank(heights, tanks[side])
 		local dx, dy = flight.x - mark.x, flight.y - mark.y
-		local d = math.sqrt(dx * dx + dy * dy)
-		if flight.tank == side then
-			out[side] = Physics.DIRECT
-		elseif d < Physics.BLAST then
-			local near = (Physics.BLAST - math.max(d, Physics.HIT)) / (Physics.BLAST - Physics.HIT)
-			out[side] = math.floor((Physics.DIRECT - 5) * near + 0.5)
+		if flight.tank == side or dx * dx + dy * dy < Physics.BLAST * Physics.BLAST then
+			out[side] = 1
 		end
 	end
 	return out
-end
-
--- Takes a round bite out of the land; what was above it falls in.
-function Physics.crater(heights: { number }, x: number, y: number)
-	local r = Physics.CRATER
-	for i = math.max(0, math.ceil(x - r)), math.min(Physics.WIDTH, math.floor(x + r)) do
-		local d = i - x
-		local half = math.sqrt(math.max(0, r * r - d * d))
-		local h = heights[i + 1]
-		local cut = math.min(h, y + half) - math.max(Physics.FLOOR, y - half)
-		if cut > 0 then
-			heights[i + 1] = h - cut
-		end
-	end
 end
 
 return Physics

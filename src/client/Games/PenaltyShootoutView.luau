@@ -1,9 +1,8 @@
 --!strict
--- Penalty Shootout, seen from behind the ball by both players. The shooter drags
--- to a spot and sets the power; the keeper drags the gloves and sets how early to
--- go. Each locks in, and the server's kick is played back the same to both.
+-- Penalty Shootout, seen from behind the ball by both players. Five spots on the
+-- goal: the shooter taps where to kick, the keeper where to dive, and a second
+-- button locks it in. The server's kick is played back the same to both.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local UserInputService = game:GetService("UserInputService")
 
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
@@ -14,9 +13,18 @@ local Theme = require(script.Parent.Parent.Ui.Theme)
 local Rules = require(ReplicatedStorage.Shared.Games.PenaltyShootout.Rules)
 local Types = require(ReplicatedStorage.Shared.Types)
 
-local STRIP, BAR = 58, 52 -- equal with the gap, so the board is centred
+local STRIP, BAR = 54, 48 -- the strip equals the button and its gap, so the board is centred
 local KICK = 0.7
-local MAX = Rules.CAP
+local DOTS = 10 -- shots shown for each side; older ones drop off in sudden death
+
+-- The five spots across the goal (0 to 1) and up it, and how the keeper leans.
+local SPOTS = {
+	{ x = 1 / 6, y = 0.75, tilt = -55 },
+	{ x = 5 / 6, y = 0.75, tilt = 55 },
+	{ x = 1 / 6, y = 0.25, tilt = -82 },
+	{ x = 5 / 6, y = 0.25, tilt = 82 },
+	{ x = 1 / 2, y = 0.5, tilt = 0 },
+}
 
 type Shade = () -> Color3
 type Mark = { root: Frame, disc: Frame, rim: UIStroke, crossA: Frame, crossB: Frame }
@@ -48,10 +56,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local alive = true
 	local pictures = Pictures.has("play-goal")
 
-	-- What I am choosing for this kick.
-	local shot = { x = 0, y = 0.45, power = 0.6 }
-	local dive = { x = 0, y = 0.35, early = 0.5 }
-	local touched = false -- something to send if the clock runs out
+	local choice: number? = nil -- the spot I have tapped for this kick
 	local locked = false
 	local playing = false -- the kick is being shown
 	local chosenFor = 0 -- the kick the above belongs to
@@ -67,9 +72,13 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		table.insert(paints, apply)
 		apply()
 	end
+	local repaint: (() -> ())? = nil
 	Theme.watch(root, function()
 		for _, apply in paints do
 			apply()
+		end
+		if repaint then
+			repaint()
 		end
 	end)
 
@@ -117,7 +126,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			Parent = strip,
 		})
 		rows[row] = {}
-		for i = 1, MAX do
+		for i = 1, DOTS do
 			local holder = Kit.group({
 				Name = `Dot{row}_{i}`,
 				AnchorPoint = Vector2.new(0.5, 0.5),
@@ -163,26 +172,28 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	end
 
 	local function paintScore(upTo: number)
-		local slots = math.max(state.shots, state.taken[1], state.taken[2])
-		if state.phase == "aim" and state.taken[state.shooter] >= slots then
-			slots += 1 -- sudden death: room for the pair being taken
-		end
-		slots = math.min(slots, state.cap)
 		local taken: { { string } } = { {}, {} }
 		for i = 1, upTo do
 			local kick = state.history[i]
 			table.insert(taken[if kick.shooter == seat then 1 else 2], kick.outcome)
 		end
+		local most = math.max(#taken[1], #taken[2])
+		local slots = math.max(state.shots, most)
+		if state.phase == "aim" and state.taken[state.shooter] >= slots then
+			slots += 1 -- sudden death: room for the pair being taken
+		end
+		local first = math.max(0, slots - DOTS)
+		slots = math.min(slots, DOTS)
 		local width = root.AbsoluteSize.X
 		local step = math.min(22, (width - 60) / math.max(slots, 1))
 		local left = math.floor((width - 48 - step * slots) / 2)
 		for row = 1, 2 do
-			local y = 17 + (row - 1) * 23
+			local y = 14 + (row - 1) * 22
 			at(names[row], left, y - 10)
 			for i, mark in rows[row] do
 				mark.root.Visible = i <= slots
 				at(mark.root, left + 48 + (i - 0.5) * step, y)
-				dot(mark, taken[row][i])
+				dot(mark, taken[row][first + i])
 			end
 		end
 	end
@@ -220,8 +231,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	if pictures then
 		Pictures.new("goal", {
 			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.fromScale(0.5, -0.1),
-			Size = UDim2.fromScale(1.1, 340 / 300),
+			Position = UDim2.fromScale(0.5, -30 / 375),
+			Size = UDim2.fromScale(1.1, 420 / 375),
 			ZIndex = 4,
 			Parent = goal,
 		})
@@ -251,17 +262,6 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	ripple.Visible = false
 	Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = ripple })
 	local rippleRim = outline(ripple, 2, white)
-
-	-- The catch circle, and the wider one a keeper who waits can shift to.
-	local function circle(name: string, thick: number, fade: number): Frame
-		local frame = box(scene, name, 8, white)
-		Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = frame })
-		frame.BackgroundTransparency = fade
-		outline(frame, thick, white).Transparency = if fade < 1 then 0 else 0.6
-		return frame
-	end
-	local readRing = circle("Read", 1, 1)
-	local catchRing = circle("Reach", 2, 0.82)
 
 	-- The keeper: the gloves are at its position, the shirt hangs below.
 	local keeper = box(scene, "Keeper", 10)
@@ -327,19 +327,23 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 	end
 
-	-- Where the shot is aimed, and where it will really go.
-	local aimMark = box(scene, "Aim", 16)
-	Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = aimMark })
-	outline(aimMark, 3, mix("accent", 0))
-	local aimDot = box(aimMark, "Centre", 17, mix("accent", 0), 1)
-	aimDot.Position, aimDot.Size = UDim2.fromScale(0.5, 0.5), UDim2.fromOffset(6, 6)
-	local lands = box(scene, "Lands", 18)
-	Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = lands })
-	local landsRim = outline(lands, 3, white)
-	local drift: { Frame } = {}
-	for i = 1, 3 do
-		drift[i] = box(scene, "Drift", 16, white, 1)
-		drift[i].Size = UDim2.fromOffset(5, 5)
+	-- The five spots: a big ring on the goal in a touch area a third of it wide.
+	-- The chosen one is filled and thicker, with a dot in it.
+	local spots: { { button: TextButton, ring: Frame, rim: UIStroke, pip: Frame } } = {}
+	for i = 1, Rules.SPOTS do
+		local button = Kit.new("TextButton", {
+			Name = "Spot" .. i,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			BackgroundTransparency = 1,
+			ZIndex = 20,
+			Parent = scene,
+		})
+		local ring = box(button, "Ring", 20, white, 1)
+		ring.Position = UDim2.fromScale(0.5, 0.5)
+		local rim = outline(ring, 3, white)
+		local pip = box(ring, "Pip", 21, mix("edge", 0), 1)
+		pip.Position, pip.Size = UDim2.fromScale(0.5, 0.5), UDim2.fromScale(0.34, 0.34)
+		spots[i] = { button = button, ring = ring, rim = rim, pip = pip }
 	end
 
 	local function pill(name: string, z: number, size: number): TextLabel
@@ -364,58 +368,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local banner = pill("Banner", 40, Theme.Size.Title)
 	banner.Visible = false
 
-	local zone = Kit.new("TextButton", {
-		Name = "AimZone",
-		BackgroundTransparency = 1,
-		Size = UDim2.fromScale(1, 1),
-		ZIndex = 50,
-		Parent = scene,
-	})
-
 	-- Controls -----------------------------------------------------------------
 
-	local slider = Kit.new("TextButton", {
-		Name = "Slider",
-		BackgroundTransparency = 0,
-		Corner = 12,
-		Theme = { BackgroundColor3 = "well" },
-		Parent = root,
-	})
-	local fill = Kit.new("Frame", {
-		Name = "Fill",
-		Position = UDim2.new(0, 8, 1, -16),
-		Corner = 1,
-		ZIndex = 2,
-		Theme = { BackgroundColor3 = "you" },
-		Parent = slider,
-	})
-	local knob = Kit.new("Frame", {
-		Name = "Knob",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Size = UDim2.fromOffset(16, 16),
-		Corner = 1,
-		ZIndex = 3,
-		Theme = { BackgroundColor3 = "you" },
-		Parent = slider,
-	})
-	local reading = Kit.text("", Theme.Size.Label, {
-		Name = "Reading",
-		Position = UDim2.fromOffset(0, 3),
-		Size = UDim2.new(1, 0, 0, 20),
-		FontFace = Theme.Bold,
-		TextXAlignment = Enum.TextXAlignment.Center,
-		ZIndex = 4,
-		Parent = slider,
-	})
-	local track = Kit.new("Frame", {
-		Name = "Track",
-		Position = UDim2.new(0, 8, 1, -14),
-		Size = UDim2.new(1, -16, 0, 6),
-		Corner = 1,
-		Theme = { BackgroundColor3 = "line" },
-		Parent = slider,
-	})
-	track.ZIndex = 1
 	local lockIt: () -> ()
 	local button = Kit.button("Shoot", "main", function()
 		lockIt()
@@ -430,16 +384,16 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		return Vector2.new(mid + x * gw / 2, ground - y * gh)
 	end
 
-	local function metres(n: number): number
-		return n * gw / (2 * Rules.HALF)
+	local function spotPoint(i: number): Vector2
+		local spot = SPOTS[i]
+		return Vector2.new(mid + (spot.x - 0.5) * gw, ground - spot.y * gh)
 	end
 
 	local function shooting(): boolean
 		return state.shooter == seat
 	end
 
-	local function placeKeeper(x: number, y: number)
-		local p = pointOf(x, y)
+	local function placeKeeper(p: Vector2)
 		at(keeper, p.X, p.Y)
 	end
 
@@ -448,12 +402,20 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		at(shadow, p.X, floor, size * 1.2, size * 0.45)
 	end
 
-	local function ring(frame: Frame, p: Vector2, radius: number)
-		at(frame, p.X, p.Y, radius * 2, radius * 2)
-	end
-
 	local function canChoose(): boolean
 		return state.phase == "aim" and not playing and not locked and not state.over and not state.done
+	end
+
+	local function paintSpots(shown: boolean)
+		for i, spot in spots do
+			local picked = choice == i
+			spot.button.Visible = shown
+			spot.button.Active = canChoose()
+			spot.ring.BackgroundColor3 = if picked then Theme.color("accent") else white()
+			spot.ring.BackgroundTransparency = if picked then 0.1 else 0.78
+			spot.rim.Thickness = if picked then 5 else 2.5
+			spot.pip.Visible = picked
+		end
 	end
 
 	-- Draws everything that shows my choice.
@@ -468,60 +430,19 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			keeperArt[side].Rotation = 0
 			placeBall(ballHome, ballSize, ballHome.Y + ballSize * 0.45)
 			ball.Visible, shadow.Visible = true, true
+			placeKeeper(Vector2.new(mid, ground - gh * 0.55))
 		end
-
-		aimMark.Visible = aiming and mine
-		lands.Visible = false
-		for _, part in drift do
-			part.Visible = false
-		end
-		catchRing.Visible = aiming and not mine
-		readRing.Visible = false
-		if aiming and mine then
-			placeKeeper(Rules.HOME.x, Rules.HOME.y)
-			local from = pointOf(shot.x, shot.y)
-			at(aimMark, from.X, from.Y, 34, 34)
-			local bx, by = Rules.landing(shot.x, shot.y, shot.power)
-			local to = pointOf(bx, by)
-			local missed = Rules.missed(bx, by)
-			if (to - from).Magnitude > 3 then
-				lands.Visible = true
-				at(lands, to.X, to.Y, ballSize * 0.55, ballSize * 0.55)
-				landsRim.Color = if missed then Theme.color("opp") else white()
-				for i, part in drift do
-					part.Visible = (to - from).Magnitude > 20
-					local p = from:Lerp(to, i / 4)
-					at(part, p.X, p.Y)
-				end
-			end
-			hint.Text = if missed
-				then "Too hard: misses!"
-				elseif lands.Visible then "Hard: carries to the white ring"
-				else "Drag from the ball to aim"
-		elseif aiming then
-			local x, y = Rules.stretch(dive.x, dive.y, dive.early)
-			placeKeeper(x, y)
-			local p = pointOf(x, y)
-			local reach = Rules.reach(x, y)
-			ring(catchRing, p, metres(reach))
-			local shift = Rules.reading(dive.early, 0.2)
-			readRing.Visible = shift > 0.2
-			ring(readRing, p, metres(reach + shift))
-			hint.Text = if dive.early > 0.66
-				then "Early: reaches far corners"
-				elseif dive.early < 0.34 then "Late: follows a soft shot"
-				else "Drag your gloves"
-		elseif not playing then
-			placeKeeper(Rules.HOME.x, Rules.HOME.y)
-		end
+		paintSpots(aiming)
 
 		cue.Visible = aiming
 		cue.Text = if locked then "Locked in" elseif mine then "SHOOT" else "SAVE"
 		cue.TextColor3 = Theme.color("you")
 		hint.Visible = aiming
-		if locked then
-			hint.Text = "Waiting for them"
-		end
+		hint.Text = if locked
+			then "Ready. Waiting for them"
+			elseif choice then "Lock it in, or tap another"
+			elseif mine then "Tap where to kick"
+			else "Tap where to dive"
 		for _, frame in { cue, hint } do
 			frame.Size = UDim2.fromOffset(
 				math.min(scene.Size.X.Offset - 8, frame.TextBounds.X + 28),
@@ -529,155 +450,48 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			)
 		end
 
-		local value = if mine then shot.power else dive.early
-		local room = math.max(1, slider.Size.X.Offset - 16)
-		fill.Position = UDim2.new(0, 8, 1, -14)
-		fill.Size = UDim2.fromOffset(value * room, 6)
-		knob.Position = UDim2.new(0, 8 + value * room, 1, -11)
-		reading.Text = if mine
-			then `Power {math.round(value * 100)}%`
-			elseif value > 0.66 then "Dive early"
-			elseif value < 0.34 then "Dive late"
-			else "Dive: in between"
-		button.Text = if locked then "Locked" elseif mine then "Shoot" else "Dive"
-		button.Active = canChoose()
-		button.BackgroundTransparency = if canChoose() then 0 else 0.5
-		slider.Visible = not state.done
+		local ready = canChoose() and choice ~= nil
+		button.Text = if locked
+			then "Locked"
+			elseif not choice then "Pick a spot"
+			elseif mine then "Shoot"
+			else "Dive"
+		button.Active = ready
+		button.AutoButtonColor = ready
+		button.BackgroundTransparency = if ready then 0 else 0.5
 		button.Visible = not state.done
 	end
 
 	-- Choosing -----------------------------------------------------------------
 
-	local function send()
-		if not canChoose() then
+	-- Nothing is sent until the button: a tap only marks the spot.
+	for i, spot in spots do
+		maid:add(spot.button.Activated:Connect(function()
+			if not canChoose() then
+				return
+			end
+			choice = i
+			Sound.play("tap")
+			paintAim()
+		end))
+	end
+
+	repaint = function()
+		if not playing and state.phase == "aim" then
+			paintAim()
+		end
+	end
+
+	lockIt = function()
+		if not canChoose() or not choice then
 			return
 		end
 		locked = true
 		Sound.play("tap")
-		local action = if shooting()
-			then { kick = state.kick, x = shot.x, y = shot.y, power = shot.power }
-			else { kick = state.kick, x = dive.x, y = dive.y, early = dive.early }
+		local action = { kick = state.kick, spot = choice }
 		paintAim()
 		ctx.act(action)
 	end
-	lockIt = send
-
-	-- A choice made but not locked still counts when the time is up.
-	local function touch()
-		if touched then
-			return
-		end
-		touched = true
-		local kick = state.kick
-		task.delay(math.max(0, state.endsAt - ctx.now() - 0.35), function()
-			if alive and state.kick == kick then
-				send()
-			end
-		end)
-	end
-
-	local held: InputObject? = nil
-	local holding: "aim" | "slider" = "aim"
-	local pressedAt = 0
-	local press: Vector2 = Vector2.zero
-
-	local function screenPoint(input: InputObject): Vector2
-		return Vector2.new(input.Position.X, input.Position.Y)
-	end
-
-	local function move(point: Vector2)
-		if not canChoose() then
-			return
-		end
-		if holding == "slider" then
-			local value = math.clamp(
-				(point.X - slider.AbsolutePosition.X - 8) / math.max(1, slider.AbsoluteSize.X - 16),
-				0,
-				1
-			)
-			if shooting() then
-				shot.power = value
-			else
-				dive.early = value
-			end
-		else
-			local p = point - scene.AbsolutePosition
-			local x = math.clamp((p.X - mid) / (gw / 2), -1, 1)
-			local y = math.clamp((ground - p.Y) / gh, 0, 1)
-			if shooting() then
-				shot.x, shot.y = x, y
-			else
-				dive.x, dive.y = x, y
-			end
-		end
-		touch()
-		paintAim()
-	end
-
-	-- A quick flick that stops short of the goal carries on along its line.
-	local function release(point: Vector2)
-		local p, from = point - scene.AbsolutePosition, press - scene.AbsolutePosition
-		local rise = from.Y - p.Y
-		if
-			holding == "aim"
-			and shooting()
-			and os.clock() - pressedAt < 0.3
-			and p.Y > ground
-			and rise > 24
-		then
-			local reach = (from.Y - (ground - gh * 0.55)) / rise
-			move(press:Lerp(point, reach))
-		end
-		held = nil
-	end
-
-	local function begin(what: "aim" | "slider", input: InputObject)
-		local kind = input.UserInputType
-		if held or not canChoose() then
-			return
-		end
-		if kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch then
-			return
-		end
-		held, holding = input, what
-		local point = screenPoint(input)
-		pressedAt, press = os.clock(), point
-		-- A press on the ball is the start of a drag, not yet an aim.
-		if
-			what == "slider"
-			or (point - ball.AbsolutePosition - ball.AbsoluteSize / 2).Magnitude > ballSize
-		then
-			move(point)
-		end
-	end
-	maid:add(zone.InputBegan:Connect(function(input: InputObject)
-		begin("aim", input)
-	end))
-	maid:add(slider.InputBegan:Connect(function(input: InputObject)
-		begin("slider", input)
-	end))
-
-	local function follows(input: InputObject): boolean
-		local current = held
-		if not current then
-			return false
-		end
-		if current.UserInputType == Enum.UserInputType.Touch then
-			return input == current
-		end
-		return input.UserInputType == Enum.UserInputType.MouseMovement
-			or input.UserInputType == Enum.UserInputType.MouseButton1
-	end
-	maid:add(UserInputService.InputChanged:Connect(function(input: InputObject)
-		if follows(input) then
-			move(screenPoint(input))
-		end
-	end))
-	maid:add(UserInputService.InputEnded:Connect(function(input: InputObject)
-		if follows(input) then
-			release(screenPoint(input))
-		end
-	end))
 
 	-- The kick ------------------------------------------------------------------
 
@@ -686,10 +500,8 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local function words(outcome: string, mine: boolean): string
 		if outcome == "goal" then
 			return "GOAL!"
-		elseif outcome == "save" then
-			return if mine then "Saved by them" else "You saved it!"
 		end
-		return if mine then "You missed" else "They missed"
+		return if mine then "Saved by them" else "You saved it!"
 	end
 
 	-- Shows one kick: the same numbers for both players. Yields.
@@ -704,26 +516,22 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		for i, art in keeperArt do
 			art.Visible = i == side
 		end
-		for _, frame in { aimMark, lands, catchRing, readRing, cue, hint, banner } :: { GuiObject } do
+		for _, frame in { cue, hint, banner } :: { GuiObject } do
 			frame.Visible = false
 		end
-		for _, part in drift do
-			part.Visible = false
-		end
+		paintSpots(false)
+		button.Active = false
+		button.BackgroundTransparency = 0.5
 
-		local target = pointOf(record.bx, record.by)
-		-- On a save the gloves are drawn right onto the ball.
-		local reach = if record.outcome == "save" then 0.75 else 0
-		local hands = pointOf(record.kx, record.ky):Lerp(target, reach)
-		local home = pointOf(Rules.HOME.x, Rules.HOME.y)
-		local tilt = math.clamp(record.kx * 70, -70, 70)
-		local small = ballSize * (if record.outcome == "miss" then 0.45 else 0.55)
+		local target = spotPoint(record.spot)
+		local hands = spotPoint(record.dive)
+		local home = Vector2.new(mid, ground - gh * 0.55)
+		local tilt = SPOTS[record.dive].tilt
+		local small = ballSize * 0.55
 		local floor = ground - 2
 
 		local function frame(t: number)
-			-- the earlier the dive, the sooner the keeper moves
-			local start = 0.35 * (1 - record.dive.early)
-			local k = math.clamp((t - start) / (0.85 - start), 0, 1)
+			local k = math.clamp((t - 0.15) / 0.7, 0, 1)
 			k = 1 - (1 - k) * (1 - k)
 			local g = home:Lerp(hands, k)
 			at(keeper, g.X, g.Y)
@@ -784,18 +592,11 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	local function adopt()
 		if chosenFor ~= state.kick then
 			chosenFor = state.kick
-			shot = { x = 0, y = 0.45, power = 0.6 }
-			dive = { x = Rules.HOME.x, y = Rules.HOME.y, early = 0.5 }
-			touched, held = false, nil
+			choice = nil
 		end
 		locked = state.mine ~= nil
 		if locked then
-			local mine = table.clone(state.mine)
-			if shooting() then
-				shot = mine
-			else
-				dive = mine
-			end
+			choice = state.mine
 		end
 	end
 
@@ -811,20 +612,16 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			paintAim()
 		else
 			local record = state.history[#state.history]
-			for _, frame in { aimMark, lands, catchRing, readRing, cue, hint } :: { GuiObject } do
-				frame.Visible = false
-			end
+			cue.Visible, hint.Visible = false, false
+			paintSpots(false)
 			local side = if record.shooter == seat then 2 else 1
 			for i, art in keeperArt do
 				art.Visible = i == side
 			end
-			local hands = pointOf(record.kx, record.ky)
-			if record.outcome == "save" then
-				hands = hands:Lerp(pointOf(record.bx, record.by), 0.75)
-			end
-			at(keeper, hands.X, hands.Y)
-			placeBall(pointOf(record.bx, record.by), ballSize * 0.55, ground - 2)
-			slider.Visible, button.Visible = not state.done, not state.done
+			keeperArt[side].Rotation = if pictures then SPOTS[record.dive].tilt else 0
+			placeKeeper(spotPoint(record.dive))
+			placeBall(spotPoint(record.spot), ballSize * 0.55, ground - 2)
+			button.Visible = not state.done
 			button.Active = false
 			button.BackgroundTransparency = 0.5
 		end
@@ -838,32 +635,39 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local width, height = math.floor(size.X - 4), math.floor(size.Y - STRIP - BAR - 6)
 		scene.Position = UDim2.fromOffset(2, STRIP)
 		scene.Size = UDim2.fromOffset(width, height)
-		-- room for a miss wide of the posts, and one over the bar
-		gw = math.floor(math.min(width * 0.78, (height - 76) * 1.2))
-		gh = gw / 3
+		-- as wide as fits with room for the cue above and the ball below
+		gw = math.floor(math.max(100, math.min(width * 0.9, (height - 96) * 2.4)))
+		gh = gw / 2.4
 		mid = width / 2
-		ballSize = math.max(28, gw * 0.12)
-		local group = gh * 2.55
-		local top = math.max(32, (height - group) / 2)
-		ground = math.floor(top + gh * 1.35)
-		ballHome = Vector2.new(mid, math.min(height - ballSize / 2 - 34, ground + gh * 1.1))
+		ballSize = math.max(26, gw * 0.1)
+		local top = math.max(36, (height - gh - ballSize - 70) / 2)
+		ground = math.floor(top + gh)
+		ballHome = Vector2.new(mid, math.min(height - ballSize / 2 - 30, ground + gh * 0.7))
 
 		at(goal, mid, ground - gh / 2, gw, gh)
 		at(turf, mid, (ground + height) / 2, width, height - ground)
 		at(goalLine, mid, ground, width, 2)
 		at(spotMark, mid, ballHome.Y + ballSize * 0.45, ballSize * 0.5, ballSize * 0.18)
-		at(cue, mid, 19)
-		at(hint, mid, height - 17)
+		at(cue, mid, 18)
+		at(hint, mid, height - 15)
 		at(banner, mid, ground + (ballHome.Y - ground) * 0.5)
-		local tall = gw * 1.4 / (2 * Rules.HALF) * 250 / 180
+		local tall = gh * 0.85
 		keeper.Size = UDim2.fromOffset(tall * 180 / 250, tall)
 		keeper.AnchorPoint = Vector2.new(0.5, 0.22)
 
-		local bar = math.min(width, 440)
-		local left = math.floor((size.X - bar) / 2)
-		local y = STRIP + height + 6
-		at(slider, left, y, bar - 116, 44)
-		at(button, left + bar - 108, y, 108, 44)
+		-- a corner's touch area is half the goal high, but never too small to tap
+		local high = math.max(44, gh / 2)
+		local across = math.max(30, math.min(gh * 0.46, gw / 3 * 0.8))
+		for i, spot in spots do
+			local p = spotPoint(i)
+			local shift = (high - gh / 2) / 2
+			local y = if i <= 2 then p.Y - shift elseif i <= 4 then p.Y + shift else p.Y
+			at(spot.button, p.X, y, math.max(44, gw / 3), high)
+			spot.ring.Size = UDim2.fromOffset(across, across)
+		end
+
+		local bar = math.min(width, 320)
+		at(button, math.floor((size.X - bar) / 2), STRIP + height + 6, bar, 48)
 		settle()
 	end
 
@@ -895,7 +699,6 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		for _, event in events do
 			if event.kind == "kick" then
 				playing = true
-				held = nil
 				paintScore(#state.history - 1)
 				playKick(event.record)
 				playing = false
@@ -913,11 +716,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	return {
 		update = update,
-		setTurn = function(value: boolean)
-			if not value then
-				held = nil
-			end
-		end,
+		setTurn = function(_value: boolean) end,
 		destroy = function()
 			alive = false
 			run += 1

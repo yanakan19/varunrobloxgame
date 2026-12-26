@@ -17,16 +17,22 @@ return function<T>(view: T): T
 		local mine: boolean? = nil
 		local function mount(state: any): Types.GameView
 			local at: number = state.series.at
-			return base.mount({
-				parent = ctx.parent,
-				seat = ctx.seat,
-				state = state,
-				act = ctx.act,
-				colourBlind = ctx.colourBlind,
-				now = function()
-					return ctx.now() - at
-				end,
-			}, extra)
+			return base.mount(
+				(
+						{
+							parent = ctx.parent,
+							seat = ctx.seat,
+							state = state,
+							act = ctx.act,
+							colourBlind = ctx.colourBlind,
+							opponent = (ctx :: any).opponent,
+							now = function()
+								return ctx.now() - at
+							end,
+						} :: any
+					) :: Types.ViewContext,
+				extra
+			)
 		end
 		local round: number = ctx.state.series.round
 		local inner = mount(ctx.state)

@@ -38,6 +38,7 @@ return function(t)
 				"play-map",
 				"play-darts",
 				"play-tanks",
+				"play-soil",
 				"play-bowling",
 				-- sheet Shuffleboard
 				-- sheet Archery

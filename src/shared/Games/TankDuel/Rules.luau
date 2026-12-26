@@ -1,7 +1,9 @@
 --!strict
--- Tank Duel. Two tanks on hills take turns: an angle, a power, and a wind that
--- changes each turn. Shells bite holes in the land and hurt by closeness.
--- Out of health loses; after CAP turns each, more health wins.
+-- Tank Duel. Two tanks take turns over an obstacle: an angle, a power, and a wind
+-- that changes each turn. A hit or a close burst costs a life, your own included.
+-- Turns go first, second, second, first and round again, so shooting first is no
+-- edge (equal computer players then win as often from either place).
+-- Out of lives loses at once; after CAP turns each, more lives wins.
 -- Action: { shot = n, angle = 5..89, power = 10..100 }  whole numbers
 --         { shot = n, pass = true }  out of time: the turn is lost
 -- The wind to come stays on the server.
@@ -15,10 +17,12 @@ export type State = {
 	seed: number,
 	heights: { number },
 	tanks: { number }, -- x of each
-	hp: { number },
+	block: Physics.Block,
+	hp: { number }, -- lives
 	turn: number,
 	turns: { number }, -- taken, by seat
 	count: number,
+	last: number, -- who fired last, 0 if nobody or the last turn was lost
 	wind: number, -- this turn's
 	paths: { { number } }, -- each seat's last shot
 	aims: { { number } }, -- each seat's last angle and power
@@ -28,7 +32,7 @@ export type State = {
 
 local Rules = {
 	turnSeconds = 25,
-	HEALTH = 100,
+	LIVES = 3,
 	CAP = 12, -- turns each
 	WIND = 10,
 }
@@ -42,15 +46,17 @@ local function windFor(seed: number, turn: number): number
 end
 
 function Rules.new(seed: number, first: number, _options: Types.Options?): State
-	local heights, tanks = Physics.land(seed)
+	local heights, tanks, block = Physics.land(seed)
 	return {
 		seed = seed,
 		heights = heights,
 		tanks = tanks,
-		hp = { Rules.HEALTH, Rules.HEALTH },
+		block = block,
+		hp = { Rules.LIVES, Rules.LIVES },
 		turn = first,
 		turns = { 0, 0 },
 		count = 0,
+		last = 0,
 		wind = windFor(seed, 0),
 		paths = { {}, {} },
 		aims = { { 45, 60 }, { 45, 60 } },
@@ -85,25 +91,28 @@ local function handOver(state: State)
 		state.winner = if a == b then 0 elseif a > b then 1 else 2
 		return
 	end
-	state.turn = 3 - state.turn
+	-- first, second, second, first: the side changes after every odd turn
+	if (state.turns[1] + state.turns[2]) % 2 == 1 then
+		state.turn = 3 - state.turn
+	end
 	state.wind = windFor(state.seed, state.count)
 end
 
 function Rules.apply(state: State, seat: number, action: any, _now: number): { Types.Event }
 	state.count += 1
 	if action.pass then
+		state.last = 0
 		handOver(state)
 		return { { kind = "pass", seat = seat } }
 	end
-	local flight = Physics.fly(state.heights, state.tanks, seat, action.angle, action.power, state.wind)
+	local flight =
+		Physics.fly(state.heights, state.tanks, seat, action.angle, action.power, state.wind, state.block)
 	local damage = Physics.damage(state.heights, state.tanks, flight)
 	for side = 1, 2 do
 		state.hp[side] = math.max(0, state.hp[side] - damage[side])
 	end
-	if flight.hit ~= "out" then
-		Physics.crater(state.heights, flight.x, flight.y)
-	end
 	state.paths[seat] = flight.path
+	state.last = seat
 	state.aims[seat] = { action.angle, action.power }
 	local event: Types.Event = {
 		kind = "shot",
@@ -141,6 +150,7 @@ function Rules.view(state: State, _seat: number): any
 	return {
 		heights = table.clone(state.heights),
 		tanks = table.clone(state.tanks),
+		block = table.clone(state.block),
 		score = table.clone(state.hp),
 		turn = state.turn,
 		left = { Rules.CAP - state.turns[1], Rules.CAP - state.turns[2] },

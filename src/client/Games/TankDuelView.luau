@@ -1,10 +1,13 @@
 --!strict
--- Tank Duel. Drag on the field (or use the two sliders) to set the angle and power,
--- then Fire. Your tank is always drawn on the left, so the second seat sees the
--- field mirrored. The flight is worked out with the server's own physics.
+-- Tank Duel. Drag on the field to set the angle (the barrel shows it), set the
+-- power on the slider, then Fire. Your tank is always drawn on the left, so the
+-- second seat sees the field mirrored. The flight is worked out with the server's
+-- own physics. It is always night; the clouds drift the way the wind blows.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
+local Images = require(script.Parent.Parent.Ui.Images)
 local Kit = require(script.Parent.Parent.Ui.Kit)
 local Maid = require(script.Parent.Parent.Ui.Maid)
 local Motion = require(script.Parent.Parent.Ui.Motion)
@@ -17,9 +20,16 @@ local Rules = require(ReplicatedStorage.Shared.Games.TankDuel.Rules)
 local Types = require(ReplicatedStorage.Shared.Types)
 
 local TALL = 0.8 -- the field's usual height, as a share of its width
-local CONTROLS = 100 -- two sliders side by side, a gap and the Fire button
+local LIVES = 24 -- the row with each side's lives
+local BAR = 48 -- the power slider and Fire
+local BELOW = LIVES + BAR + 12
 local TRAIL = 30 -- dots along the other side's last shot
 local AIM = 5 -- dots showing where the barrel points
+local CHEVRON = 12 -- the wind bar holds five each way
+local TALLEST = 34 -- field units of obstacle on the picture sheet
+local SOIL = 9 -- field units a soil tile covers
+-- where the clouds start, across and up, and how big
+local CLOUDS = { { 0.12, 0.2, 0.3 }, { 0.46, 0.34, 0.22 }, { 0.74, 0.16, 0.26 }, { 0.92, 0.42, 0.18 } }
 
 type Shade = () -> Color3
 type Slider = { button: TextButton, show: (share: number, text: string) -> () }
@@ -38,6 +48,14 @@ end
 
 local function white(): Color3
 	return Theme.color(if Theme.name == "dark" then "text" else "card")
+end
+
+-- A colour of the night: `token` sunk towards the theme's darkest.
+local function night(token: Theme.Token, amount: number): Shade
+	return function()
+		local dark = Theme.color(if Theme.name == "dark" then "bg" else "text")
+		return Theme.color(token):Lerp(dark, amount)
+	end
 end
 
 function View.mount(ctx: Types.ViewContext): Types.GameView
@@ -109,62 +127,214 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		return mirrored(x) * unit, height - y * unit
 	end
 
-	-- The sky and the land ----------------------------------------------------
+	-- The sky ---------------------------------------------------------------
 
-	paint(scene, "BackgroundColor3", plain("youSoft"))
+	paint(scene, "BackgroundColor3", night("you", 0.82))
 	local sky: ImageLabel? = nil
-	local decor: { { frame: Frame, x: number, y: number, w: number, h: number } } = {}
+	local moon: GuiObject
 	if pictures then
 		sky = Pictures.new("tankSky", { Name = "Sky", Parent = scene })
-		paint(sky :: ImageLabel, "ImageColor3", function()
-			return if Theme.name == "dark"
-				then Theme.color("quiet"):Lerp(Theme.color("brand"), 0.4)
-				else Theme.color("card")
-		end)
+		moon = Pictures.new("tankMoon", { Name = "Moon", ZIndex = 1, Parent = scene })
+		moon.AnchorPoint = Vector2.new(0.5, 0.5)
 	else
-		local function shape(name: string, shade: Shade, x: number, y: number, w: number, h: number)
-			table.insert(decor, { frame = box(scene, name, 1, shade, 1), x = x, y = y, w = w, h = h })
+		moon = box(scene, "Moon", 1, night("card", 0.15), 1)
+		local bite = box(moon, "Bite", 1, night("you", 0.82), 1)
+		bite.Position, bite.Size = UDim2.fromScale(0.68, 0.4), UDim2.fromScale(0.9, 0.9)
+	end
+
+	local clouds: { GuiObject } = {}
+	local drift: { number } = {}
+	for i, c in CLOUDS do
+		local cloud: GuiObject
+		if pictures then
+			cloud = Pictures.new("tankCloud", { Name = "Cloud" .. i, ZIndex = 1, Parent = scene })
+			local label = cloud :: ImageLabel
+			label.ImageTransparency = 0.35
+		else
+			cloud = box(scene, "Cloud" .. i, 1)
+			for _, puffed in { { 0.5, 0.7, 1, 0.55 }, { 0.36, 0.48, 0.4, 0.8 }, { 0.64, 0.56, 0.34, 0.66 } } do
+				local part = box(cloud, "Puff", 1, night("you", 0.64), 1)
+				part.Position = UDim2.fromScale(puffed[1], puffed[2])
+				part.Size = UDim2.fromScale(puffed[3], puffed[4])
+			end
 		end
-		local cloud = mix("card", "line", 0, 1)
-		shape("Sun", plain("accent"), 80, 66, 9, 9)
-		for _, c in { { 20, 62 }, { 56, 70 }, { 88, 48 } } do
-			shape("Cloud", cloud, c[1], c[2], 14, 5)
-			shape("Cloud", cloud, c[1] - 2, c[2] + 2, 7, 6)
+		cloud.AnchorPoint = Vector2.new(0.5, 0.5)
+		clouds[i], drift[i] = cloud, c[1]
+	end
+	local function placeClouds()
+		for i, cloud in clouds do
+			cloud.Position = UDim2.fromScale(drift[i], CLOUDS[i][2])
+		end
+	end
+	placeClouds()
+
+	local hills: { Frame } = {}
+	if not pictures then
+		for i = 1, 4 do
+			hills[i] = box(scene, "Hill", 1, night("you", 0.88), 1)
 		end
 	end
 
-	local columns: { Frame } = {}
-	local grass: { Frame } = {}
-	local earth = mix("near", "edge", 0.15, 0.6)
-	local green = mix("good", "edge", 0, 0.3)
-	for i = 1, Physics.WIDTH do
-		local column = box(scene, "Ground", 3, earth)
-		column.AnchorPoint = Vector2.zero
-		columns[i] = column
-		grass[i] = box(scene, "Grass", 4, green, 1)
+	-- The land ----------------------------------------------------------------
+
+	-- Flat stretches are one frame each; the step between the sides is one a unit.
+	-- The strip on top is a dark frame with a lighter one inside its edges, drawn
+	-- in two layers so that no joins show.
+	local ground: { Frame } = {}
+	local soils: { ImageLabel } = {}
+	local edges: { Frame } = {}
+	local strips: { Frame } = {}
+	local blocks: { Frame } = {}
+	local tiled = Pictures.has("play-soil")
+	if not tiled then
+		for i = 1, 60 do
+			local shade = night("accent", if i % 3 == 0 then 0.55 else 0.8)
+			blocks[i] = box(scene, "Block", 4, shade, 3)
+			blocks[i].AnchorPoint = Vector2.zero
+		end
+	end
+
+	local function piece(n: number)
+		if ground[n] then
+			return
+		end
+		local frame = box(scene, "Ground", 3, night("accent", 0.7))
+		frame.AnchorPoint = Vector2.zero
+		ground[n] = frame
+		if tiled then
+			frame.ClipsDescendants = true
+			soils[n] = Kit.new("ImageLabel", {
+				Name = "Soil",
+				BackgroundTransparency = 1,
+				Image = Images.sheets["play-soil"],
+				ScaleType = Enum.ScaleType.Tile,
+				ZIndex = 3,
+				Parent = frame,
+			}) :: ImageLabel
+		end
+		edges[n] = box(scene, "Edge", 5, night("good", 0.75))
+		strips[n] = box(scene, "Strip", 6, night("good", 0.1))
 	end
 
 	local function drawLand()
 		local heights: { number } = state.heights
-		for i = 1, Physics.WIDTH do
-			local a = heights[if seat == 1 then i else Physics.WIDTH + 2 - i]
-			local b = heights[if seat == 1 then i + 1 else Physics.WIDTH + 1 - i]
-			local x0, x1 = math.floor((i - 1) * unit), math.floor(i * unit)
+		local function tall(i: number): number -- at field x = i, as this seat sees it
+			return heights[if seat == 1 then i + 1 else Physics.WIDTH + 1 - i]
+		end
+		local n, from = 0, 0
+		local thick = math.max(7, unit * 2)
+		while from < Physics.WIDTH do
+			local to = from + 1
+			if tall(from) == tall(to) then
+				while to < Physics.WIDTH and tall(to + 1) == tall(from) do
+					to += 1
+				end
+			end
+			n += 1
+			piece(n)
+			local a, b = tall(from), tall(to)
+			local x0, x1 = math.floor(from * unit), math.floor(to * unit)
 			local top = math.floor(height - math.min(a, b) * unit)
-			at(columns[i], x0, top, x1 - x0 + 1, math.max(0, height - top))
-			-- a strip along the slope, just under it, hides the steps
-			local dx, dy = unit, (a - b) * unit
+			at(ground[n], x0, top, x1 - x0 + 1, math.max(0, height - top))
+			if tiled then
+				-- every frame shows its own part of one tiling of the whole field
+				local tile = math.max(24, math.floor(unit * SOIL))
+				soils[n].TileSize = UDim2.fromOffset(tile, tile)
+				at(soils[n], -x0, -top, width, height)
+			end
+			local dx, dy = (to - from) * unit, (a - b) * unit
 			local long = math.sqrt(dx * dx + dy * dy)
-			local thick = math.max(3, unit * 1.5)
-			local half = thick / 2
-			at(
-				grass[i],
-				(i - 0.5) * unit - dy / long * half,
-				height - (a + b) / 2 * unit + dx / long * half,
-				long + thick * 0.7,
-				thick
+			local turn = math.deg(math.atan2(dy, dx))
+			-- just under the surface, along the slope
+			local mx = (from + to) / 2 * unit - dy / long * thick / 2
+			local my = height - (a + b) / 2 * unit + dx / long * thick / 2
+			local overlap = if a == b then 1 else thick * 0.5
+			at(edges[n], mx, my, long + overlap, thick)
+			at(strips[n], mx, my - 0.5, long + overlap, thick - 4)
+			edges[n].Rotation, strips[n].Rotation = turn, turn
+			from = to
+		end
+		for i = n + 1, #ground do
+			ground[i].Size, edges[i].Size, strips[i].Size = UDim2.new(), UDim2.new(), UDim2.new()
+		end
+		-- a fixed scatter of blocks under the surface
+		local size = unit * 3
+		for i, block in blocks do
+			local x = ((i * 37) % 60) / 60 * Physics.WIDTH
+			local surface = height - tall(math.floor(x)) * unit + thick
+			local down = surface + ((i * 23) % 17) / 17 * math.max(0, height - surface)
+			block.Visible = down + size * 0.8 < height
+			at(block, x * unit, down, size * (1 + (i % 3) * 0.4), size * 0.8)
+		end
+	end
+
+	-- The obstacle ------------------------------------------------------------
+
+	local kind: string = state.block.kind
+	local obstacle = box(scene, "Obstacle", 2)
+	obstacle.AnchorPoint = Vector2.new(0.5, 1)
+	obstacle:SetAttribute("Kind", kind)
+	local art: ImageLabel? = nil
+	if pictures then
+		art = Pictures.new(
+			if kind == "tower" then "tankTower" elseif kind == "windmill" then "tankMill" else "tankRocks",
+			{ Name = "Art", ZIndex = 2, Parent = obstacle }
+		)
+	else
+		local stone, pale = night("quiet", 0.45), night("quiet", 0.2)
+		local canvas = night("card", 0.25) -- the sails
+		local function part(x: number, y: number, w: number, h: number, shade: Shade, corner: number?): Frame
+			local frame = box(obstacle, "Part", 2, shade, corner)
+			frame.Position, frame.Size = UDim2.fromScale(x, y), UDim2.fromScale(w, h)
+			return frame
+		end
+		if kind == "tower" then
+			part(0.5, 0.54, 0.9, 0.92, stone)
+			part(0.5, 0.1, 1, 0.05, pale)
+			for _, x in { 0.1, 0.5, 0.9 } do
+				part(x, 0.04, 0.2, 0.08, pale)
+			end
+			for _, w in { { 0.34, 0.24 }, { 0.66, 0.4 }, { 0.4, 0.62 } } do
+				part(w[1], w[2], 0.16, 0.08, night("edge", 0.7), 4)
+			end
+		elseif kind == "windmill" then
+			part(0.5, 0.66, 1, 0.68, stone)
+			part(0.5, 0.24, 0.82, 0.3, stone)
+			part(0.5, 0.06, 0.86, 0.12, night("opp", 0.45), 8)
+			part(0.5, 0.92, 0.3, 0.14, night("edge", 0.7), 4)
+			for _, turn in { 45, -45 } do
+				local sail = box(obstacle, "Sail", 2, canvas, 3)
+				sail.Position = UDim2.new(0.5, 0, 0, 0)
+				sail.Name = "Sail" .. turn
+				sail.Rotation = turn
+			end
+		else
+			for i = 0, 5 do
+				local shift = if i % 2 == 0 then 0.03 else -0.03
+				part(0.5 + shift, (i + 0.5) / 6, 0.94, 0.19, if i % 2 == 0 then stone else pale, 10)
+			end
+		end
+	end
+
+	local function placeObstacle()
+		local block: Physics.Block = state.block
+		local x, y = pixel(block.x, block.base)
+		local w, h = block.half * 2 * unit, (block.top - block.base) * unit
+		at(obstacle, x, y, w, h)
+		if art then
+			Pictures.show(
+				art,
+				if kind == "tower" then "tankTower" elseif kind == "windmill" then "tankMill" else "tankRocks",
+				1,
+				math.min(1, (block.top - block.base) / TALLEST)
 			)
-			grass[i].Rotation = math.deg(math.atan2(dy, dx))
+		else
+			for _, child in obstacle:GetChildren() do
+				if child:IsA("Frame") and string.sub(child.Name, 1, 4) == "Sail" then
+					child.Position = UDim2.fromOffset(w / 2, w * 0.55)
+					child.Size = UDim2.fromOffset(w * 1.3, math.max(3, unit * 1.2))
+				end
+			end
 		end
 	end
 
@@ -184,7 +354,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	end
 
 	-- `side` 1 is yours (left, blue, round turret), 2 theirs (right, coral, square).
-	local tanks: { { body: Frame, barrel: GuiObject, bar: Frame, fill: Frame } } = {}
+	local tanks: { { body: Frame, barrel: GuiObject } } = {}
 	for side = 1, 2 do
 		local token: Theme.Token = if side == 1 then "you" else "opp"
 		local barrel: GuiObject
@@ -205,7 +375,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			local function part(x: number, y: number, w: number, h: number, shade: Shade, corner: number?)
 				local p = box(body, "Part", 7, shade, corner)
 				p.Position, p.Size = UDim2.fromScale(x, y), UDim2.fromScale(w, h)
-				Kit.new("UIStroke", { Thickness = 1, Theme = { Color = "edge" }, Parent = p })
+				Kit.new("UIStroke", { Thickness = 1, Theme = { Color = "quiet" }, Parent = p })
 				return p
 			end
 			part(0.5, 0.52, 0.34, 0.45, plain(token), if side == 1 then 1 else 2)
@@ -215,11 +385,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				part(0.5 + n * 0.27, 0.82, 0.1, 0.14, white, 1)
 			end
 		end
-		local bar = box(scene, "Health" .. side, 12, mix("card", "well", 0, 0), 1)
-		Kit.new("UIStroke", { Thickness = 1.5, Theme = { Color = "edge" }, Parent = bar })
-		local fill = box(bar, "Fill", 13, plain(token), 1)
-		fill.AnchorPoint = Vector2.zero
-		tanks[side] = { body = body, barrel = barrel, bar = bar, fill = fill }
+		tanks[side] = { body = body, barrel = barrel }
 	end
 
 	local shell: GuiObject
@@ -258,8 +424,27 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		Kit.new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = text })
 		return text
 	end
-	local wind = pill("Wind", Theme.Size.Body, 20)
+	local wind = pill("Wind", Theme.Size.Label, 20)
+	wind.FontFace = Theme.Bold
+	local windBar = box(scene, "WindBar", 20, night("you", 0.55), 8)
+	windBar.Size = UDim2.fromOffset(CHEVRON * 10 + 8, 16)
+	Kit.new("UIStroke", { Thickness = 1.5, Theme = { Color = "line" }, Parent = windBar })
+	local chevrons: { TextLabel } = {}
+	for i = 1, 5 do
+		chevrons[i] = Kit.text("", Theme.Size.Label, {
+			Name = "Arrow" .. i,
+			Size = UDim2.fromOffset(CHEVRON, 16),
+			FontFace = Theme.Title,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			TextTruncate = Enum.TextTruncate.None,
+			ZIndex = 21,
+			Parent = windBar,
+		})
+		paint(chevrons[i], "TextColor3", white)
+	end
 	local shots = pill("Shots", Theme.Size.Tag, 20)
+	local degrees = pill("Degrees", Theme.Size.Label, 18)
+	degrees.FontFace = Theme.Bold
 	local hint = pill("Hint", Theme.Size.Label, 20)
 	hint.Text = "Drag to aim, then Fire"
 	hint.FontFace = Theme.Bold
@@ -280,27 +465,88 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 
 	-- Controls ----------------------------------------------------------------
 
-	local controls = Kit.group({
-		Name = "Controls",
+	-- Lives: a block for each, by the name it belongs to. A lost one is an empty
+	-- outline with a line through it, so colour is not needed to read them.
+	local lives = Kit.group({
+		Name = "Lives",
 		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.fromScale(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -(BAR + 6)),
+		Size = UDim2.new(1, 0, 0, LIVES),
 		Parent = block,
 	})
+	local pips: { { { frame: Frame, gone: Frame, had: boolean } } } = {}
+	for side = 1, 2 do
+		local token: Theme.Token = if side == 1 then "you" else "opp"
+		local them: string = (ctx :: any).opponent or "Them"
+		local from = if side == 1 then 0 else 1
+		local way = if side == 1 then 1 else -1
+		Kit.text(if side == 1 then "You" else them, Theme.Size.Label, {
+			Name = "Name" .. side,
+			AnchorPoint = Vector2.new(from, 0),
+			Position = UDim2.fromScale(from, 0),
+			Size = UDim2.new(0.5, -82, 1, 0),
+			FontFace = Theme.Bold,
+			TextXAlignment = if side == 1 then Enum.TextXAlignment.Left else Enum.TextXAlignment.Right,
+			Theme = { TextColor3 = token },
+			Parent = lives,
+		})
+		pips[side] = {}
+		for i = 1, Rules.LIVES do
+			-- counted from the outside of the row, beside the name
+			local x = 74 - (i - 1) * 23
+			local frame = Kit.new("Frame", {
+				Name = `Life{side}_{i}`,
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Size = UDim2.fromOffset(19, 15),
+				Corner = 4,
+				Theme = { BackgroundColor3 = token },
+				Parent = lives,
+			})
+			Kit.new("UIStroke", { Thickness = 2, Theme = { Color = token }, Parent = frame })
+			local gone = Kit.new("Frame", {
+				Name = "Gone",
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromScale(0.5, 0.5),
+				Size = UDim2.fromOffset(20, 2),
+				Rotation = -36,
+				Theme = { BackgroundColor3 = token },
+				Visible = false,
+				Parent = frame,
+			})
+			pips[side][i] = { frame = frame, gone = gone, had = true }
+			frame.Position = UDim2.new(0.5, -way * x, 0.5, 0)
+		end
+	end
 
-	local function slider(name: string, x: number): Slider
+	local function paintLives()
+		for side = 1, 2 do
+			local left: number = state.score[if side == 1 then seat else 3 - seat]
+			for i, pip in pips[side] do
+				local have = i <= left
+				pip.frame.BackgroundTransparency = if have then 0 else 1
+				pip.gone.Visible = not have
+				if pip.had and not have then
+					Motion.pulse(pip.frame, 1, 1.5)
+				end
+				pip.had = have
+			end
+		end
+	end
+
+	local function powerSlider(): Slider
 		local button = Kit.new("TextButton", {
-			Name = name,
-			AnchorPoint = Vector2.new(x, 0),
-			Position = UDim2.fromScale(x, 0),
-			Size = UDim2.new(0.5, -4, 0, 44),
+			Name = "PowerSlider",
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.fromScale(0, 1),
+			Size = UDim2.new(1, -112, 0, BAR),
 			BackgroundTransparency = 0,
 			Corner = 12,
 			Theme = { BackgroundColor3 = "well" },
-			Parent = controls,
+			Parent = block,
 		})
 		local reading = Kit.text("", Theme.Size.Label, {
 			Name = "Reading",
-			Position = UDim2.fromOffset(0, 3),
+			Position = UDim2.fromOffset(0, 5),
 			Size = UDim2.new(1, 0, 0, 20),
 			FontFace = Theme.Bold,
 			TextXAlignment = Enum.TextXAlignment.Center,
@@ -326,7 +572,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local knob = Kit.new("Frame", {
 			Name = "Knob",
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Size = UDim2.fromOffset(16, 16),
+			Size = UDim2.fromOffset(18, 18),
 			Corner = 1,
 			ZIndex = 3,
 			Theme = { BackgroundColor3 = "you" },
@@ -341,18 +587,17 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			end,
 		}
 	end
-	local angles = slider("AngleSlider", 0)
-	local powers = slider("PowerSlider", 1)
+	local powers = powerSlider()
 
 	local fire: () -> ()
 	local button = Kit.button("Fire", "main", function()
 		fire()
 	end, {
 		Name = "Fire",
-		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.fromScale(0.5, 1),
-		Size = UDim2.new(1, 0, 0, 48),
-		Parent = controls,
+		AnchorPoint = Vector2.new(1, 1),
+		Position = UDim2.fromScale(1, 1),
+		Size = UDim2.fromOffset(104, BAR),
+		Parent = block,
 	})
 
 	-- Painting ----------------------------------------------------------------
@@ -387,10 +632,18 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local r = math.rad(angle)
 		for i, dot in guide do
 			dot.Visible = ready
-			local d = unit * (Physics.BARREL + 1 + power / 100 * 16 * i / AIM)
+			local d = unit * (Physics.BARREL + 1 + 11 * i / AIM)
 			at(dot, px + math.cos(r) * d, py - math.sin(r) * d, math.max(4, unit * (1.4 - i * 0.12)))
 		end
-		angles.show((angle - 5) / 84, `Angle {angle}°`)
+		degrees.Visible = ready
+		degrees.Text = `{angle}°`
+		fit(degrees, 22)
+		local far = unit * (Physics.BARREL + 17)
+		at(
+			degrees,
+			math.clamp(px + math.cos(r) * far, 24, math.max(24, width - 24)),
+			math.clamp(py - math.sin(r) * far, 56, math.max(56, height - 12))
+		)
 		powers.show((power - 10) / 90, `Power {power}`)
 		button.Active = ready
 		button.AutoButtonColor = ready
@@ -415,25 +668,35 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 	end
 
+	local function paintWind()
+		local w: number = if seat == 1 then state.wind else -state.wind
+		wind.Text = if w == 0 then "No wind" else `Wind {math.abs(w)}`
+		fit(wind, 20)
+		local count = math.ceil(math.abs(w) / 2)
+		for i, arrow in chevrons do
+			-- out from the middle, the way it blows
+			local slot = if w > 0 then 4 + i else 5 - i
+			arrow.Position = UDim2.fromOffset(4 + slot * CHEVRON, 0)
+			arrow.Text = if i <= count then (if w > 0 then ">" else "<") else ""
+		end
+	end
+
 	local function draw()
 		drawLand()
+		placeObstacle()
 		for side = 1, 2 do
 			local owner = if side == 1 then seat else 3 - seat
-			local tank = tanks[side]
 			local px, py = tankPoint(owner)
-			at(tank.body, px, py, unit * 10, unit * 20 / 3)
-			local wide = math.max(30, unit * 10)
-			-- on the ground under the tank, clear of the barrel and the aim dots
-			at(tank.bar, px, py + unit * 3 + 14, wide, 8)
-			tank.fill.Size = UDim2.fromOffset(wide * state.score[owner] / 100, 8)
-			tank.fill.Visible = state.score[owner] > 0
+			at(tanks[side].body, px, py, unit * 10, unit * 20 / 3)
 		end
 		placeBarrel(2, state.aims[3 - seat][1])
-		local w: number = if seat == 1 then state.wind else -state.wind
-		wind.Text = if w == 0 then "No wind" elseif w > 0 then `Wind {w}  >>` else `<<  Wind {-w}`
-		fit(wind, 26)
+		paintWind()
+		paintLives()
 		local left: number = state.left[seat]
-		shots.Text = if left == 1 then "Last shot" else `{left} shots left`
+		-- turns go first, second, second, first: every other pair is one player's
+		local double = mine and (2 * Rules.CAP - state.left[1] - state.left[2]) % 2 == 1
+		shots.Text = (if left == 1 then "Last shot" else `{left} shots left`)
+			.. (if double then ", 2 in a row" else "")
 		shots.Visible = not state.done
 		fit(shots, 18)
 		paintTrail()
@@ -446,6 +709,19 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		end
 		draw()
 	end)
+
+	maid:add(RunService.Heartbeat:Connect(function(dt: number)
+		local blow: number = if seat == 1 then state.wind else -state.wind
+		if blow == 0 or Motion.reduced() then
+			return
+		end
+		for i, x in drift do
+			-- a field's width in about a minute in the strongest wind; wraps round
+			local moved = x + blow * dt * 0.0017 * (1 + 0.1 * i)
+			drift[i] = (moved + 0.2) % 1.4 - 0.2
+		end
+		placeClouds()
+	end))
 
 	-- Flying and landing --------------------------------------------------------
 
@@ -494,11 +770,13 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		local words = "Missed"
 		local them, me = event.damage[3 - seat], event.damage[seat]
 		if them > 0 and me > 0 then
-			words = `Both hit: them {them}, you {me}`
+			words = "Both hit!"
 		elseif them > 0 then
-			words = if them >= 50 then `Direct hit! {them}` else `Hit them for {them}`
+			words = "Hit them!"
 		elseif me > 0 then
-			words = `You lose {me}`
+			words = if own then "You hit yourself" else "You are hit"
+		elseif event.hit == "block" then
+			words = "Blocked"
 		elseif event.hit == "out" then
 			words = "Off the field"
 		end
@@ -506,11 +784,11 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		banner.TextColor3 = Theme.color(if own then "you" else "opp")
 		banner.Visible = true
 		fit(banner, 34)
-		at(banner, width / 2, 72)
+		at(banner, width / 2, 92)
 		Sound.play(if them > 0 then "good" elseif me > 0 then "bad" else "tap")
 		if event.hit ~= "out" and not Motion.reduced() then
 			local x, y = pixel(event.x, event.y)
-			local big = unit * Physics.CRATER * 2.2
+			local big = unit * Physics.BLAST * 2
 			at(puff, x, y, big * 0.4)
 			puff.Visible = true
 			local fade = if pictures then "ImageTransparency" else "BackgroundTransparency"
@@ -530,7 +808,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 			return
 		end
 		local action = { shot = state.count + 1, angle = angle, power = power }
-		local flight = Physics.fly(state.heights, state.tanks, seat, angle, power, state.wind)
+		local flight = Physics.fly(state.heights, state.tanks, seat, angle, power, state.wind, state.block)
 		sent = action.shot
 		flying = true
 		banner.Visible = false
@@ -542,7 +820,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 	-- Choosing ------------------------------------------------------------------
 
 	local held: InputObject? = nil
-	local holding: "aim" | "angle" | "power" = "aim"
+	local holding: "aim" | "power" = "aim"
 
 	local function move(point: Vector2)
 		if not canFire() then
@@ -557,19 +835,14 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				return
 			end
 			angle = math.clamp(math.floor(math.deg(math.atan2(math.max(0, dy), dx)) + 0.5), 5, 89)
-			power = math.clamp(math.floor(long / (width * 0.6) * 100 + 0.5), 10, 100)
 		else
-			local bar = if holding == "angle" then angles.button else powers.button
+			local bar = powers.button
 			local share = math.clamp(
 				(point.X - bar.AbsolutePosition.X - 10) / math.max(1, bar.AbsoluteSize.X - 20),
 				0,
 				1
 			)
-			if holding == "angle" then
-				angle = 5 + math.floor(share * 84 + 0.5)
-			else
-				power = 10 + math.floor(share * 90 + 0.5)
-			end
+			power = 10 + math.floor(share * 90 + 0.5)
 		end
 		paintAim()
 	end
@@ -578,9 +851,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		return Vector2.new(input.Position.X, input.Position.Y)
 	end
 
-	for what, object in
-		{ aim = zone, angle = angles.button, power = powers.button } :: { [string]: TextButton }
-	do
+	for what, object in { aim = zone, power = powers.button } :: { [string]: TextButton } do
 		maid:add(object.InputBegan:Connect(function(input: InputObject)
 			local kind = input.UserInputType
 			if held or not canFire() then
@@ -623,23 +894,27 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 		if size.X < 1 or size.Y < 1 then
 			return
 		end
-		local room = size.Y - CONTROLS - 8
+		local room = size.Y - BELOW
 		width = math.floor(math.max(100, math.min(size.X, room / TALL)))
 		-- a tall screen gets more sky
 		height = math.floor(math.min(room, width * 1.15))
 		unit = width / Physics.WIDTH
-		block.Size = UDim2.fromOffset(math.max(width, math.min(size.X, 300)), height + 8 + CONTROLS)
+		block.Size = UDim2.fromOffset(math.max(width, math.min(size.X, 300)), height + BELOW)
 		scene.Size = UDim2.fromOffset(width, height)
-		controls.Size = UDim2.new(1, 0, 0, CONTROLS)
 		if sky then
-			local across = math.min(1, TALL * width / height)
-			Pictures.show(sky, "tankSky", across)
+			Pictures.show(sky, "tankSky")
 		end
-		for _, each in decor do
-			at(each.frame, each.x * unit, height - each.y * unit, each.w * unit, each.h * unit)
+		at(moon, width * 0.22, height * 0.24, unit * 9)
+		for i, cloud in clouds do
+			cloud.Size = UDim2.fromOffset(width * CLOUDS[i][3], width * CLOUDS[i][3] * 0.43)
 		end
-		at(wind, width / 2, 20)
-		at(shots, width / 2, 44)
+		for i, hill in hills do
+			local x = ({ 0.08, 0.36, 0.66, 0.94 })[i]
+			at(hill, width * x, height - unit * 8, width * 0.46, unit * (30 + (i % 2) * 10))
+		end
+		at(wind, width / 2, 14)
+		at(windBar, width / 2, 34)
+		at(shots, width / 2, 56)
 		at(hint, width / 2, height - 16)
 		draw()
 	end
@@ -685,7 +960,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				banner.TextColor3 = Theme.color(if event.seat == seat then "you" else "opp")
 				banner.Visible = true
 				fit(banner, 34)
-				at(banner, width / 2, 72)
+				at(banner, width / 2, 92)
 				run += 1
 				local this = run
 				task.delay(1.2, function()
@@ -707,8 +982,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
 				held = nil
 			end
 			if not flying then
-				paintAim()
-				paintTrail()
+				draw()
 			end
 		end,
 		destroy = function()

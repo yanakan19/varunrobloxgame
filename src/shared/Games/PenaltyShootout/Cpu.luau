@@ -1,93 +1,40 @@
 --!strict
--- The computer player. It never looks at the other side's choice: only at which
--- kick it is and at the kicks already taken. A level is how often it thinks the
--- choice through instead of just picking a spot.
+-- The computer player. It never looks at the other side's choice, nor the seed:
+-- only at the kicks already taken in this match. With five equal spots nothing
+-- beats a player who picks at random, so the levels differ in what they make of
+-- habits. Hard reads yours: it dives where you shoot most and shoots where you
+-- dive least. Easy has habits of its own: it often does what it did last time,
+-- and otherwise leans the wrong way about yours. Medium just picks.
 local Rules = require("./Rules")
 
 local Cpu = {}
 
-local SMART: { [string]: number } = { easy = 0, medium = 0.05, hard = 0.35 }
-local CLUMSY: { [string]: number } = { easy = 0.75, medium = 0.25, hard = 0 }
-local TRIES = 24
+local READ = 1 -- how often hard acts on what it has seen
+local SHARP = 3 -- how strongly a habit draws it
+local REPEAT = 0.4 -- how often easy does the same again
+local WRONG = 1 -- and, when not, how often it leans the wrong way
 
-local function side(rng: any): number
-	return if rng:float() < 0.5 then -1 else 1
-end
-
-local function anyShot(rng: any): Rules.Shot
-	return {
-		x = if rng:float() < 0.15 then rng:range(-0.2, 0.2) else side(rng) * rng:range(0.4, 0.9),
-		y = rng:range(0.05, 0.75),
-		power = rng:range(0.4, 0.8),
-	}
-end
-
-local function anyDive(rng: any): Rules.Dive
-	return {
-		x = if rng:float() < 0.2 then rng:range(-0.15, 0.15) else side(rng) * rng:range(0.35, 0.85),
-		y = rng:range(0.15, 0.65),
-		early = rng:range(0.2, 0.9),
-	}
-end
-
--- The shot the fewest of a spread of likely dives would stop, leaning away from
--- where this keeper has been going.
-local function shoot(state: Rules.State, keeper: number, rng: any): Rules.Shot
-	local dives = {}
-	for i = 1, TRIES do
-		dives[i] = anyDive(rng)
+-- A spot drawn by how often it was `seen`: much more the usual ones (`want` 1) or
+-- the rare ones (-1), but never for certain, so it cannot be led by the nose.
+local function lean(seen: { number }, want: number, rng: any): number
+	local weights = { 0.4, 0.4, 0.4, 0.4, 0.4 }
+	for i, spot in seen do
+		-- what was done lately counts a little more
+		weights[spot] += 1 + i * 0.05
 	end
-	for _, kick in state.history do
-		if kick.shooter ~= keeper then
-			table.insert(dives, kick.dive)
-			table.insert(dives, kick.dive)
+	local total = 0
+	for spot, n in weights do
+		weights[spot] = n ^ (want * SHARP)
+		total += weights[spot]
+	end
+	local roll = rng:float() * total
+	for spot, n in weights do
+		roll -= n
+		if roll < 0 then
+			return spot
 		end
 	end
-	local best, bestScore = anyShot(rng), -1
-	for _ = 1, TRIES do
-		local shot: Rules.Shot = {
-			x = side(rng) * rng:range(0.3, 0.96),
-			y = rng:range(0.05, 0.9),
-			power = rng:range(0.45, 0.85),
-		}
-		local score = 0
-		for _, dive in dives do
-			if Rules.resolve(1, shot, dive).outcome == "goal" then
-				score += 1
-			end
-		end
-		if score > bestScore then
-			best, bestScore = shot, score
-		end
-	end
-	return best
-end
-
-local function save(state: Rules.State, shooter: number, rng: any): Rules.Dive
-	local shots = {}
-	for i = 1, TRIES do
-		shots[i] = anyShot(rng)
-	end
-	for _, kick in state.history do
-		if kick.shooter == shooter then
-			table.insert(shots, kick.shot)
-			table.insert(shots, kick.shot)
-		end
-	end
-	local best, bestScore = anyDive(rng), -1
-	for _ = 1, TRIES do
-		local dive = anyDive(rng)
-		local score = 0
-		for _, shot in shots do
-			if Rules.resolve(1, shot, dive).outcome == "save" then
-				score += 1
-			end
-		end
-		if score > bestScore then
-			best, bestScore = dive, score
-		end
-	end
-	return best
+	return 5
 end
 
 function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, _now: number): (number, any?)
@@ -95,21 +42,28 @@ function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, _no
 		return 0.2, nil
 	end
 	local shooting = seat == state.shooter
-	local clumsy = rng:float() < CLUMSY[level]
-	local smart = rng:float() < SMART[level]
-	local pick: any
-	if clumsy then
-		-- Weak and near the middle, or a dive that hardly goes anywhere.
-		pick = if shooting
-			then { x = rng:range(-0.45, 0.45), y = rng:range(0.05, 0.4), power = rng:range(0.2, 0.55) }
-			else { x = rng:range(-0.3, 0.3), y = rng:range(0.2, 0.5), early = rng:range(0.6, 1) }
-	elseif shooting then
-		pick = table.clone(if smart then shoot(state, 3 - seat, rng) else anyShot(rng))
-	else
-		pick = table.clone(if smart then save(state, 3 - seat, rng) else anyDive(rng))
+	-- what they did in the other role to mine now, and what I did in this one
+	local theirs, mine = {}, {}
+	for _, kick in state.history do
+		local iShot = kick.shooter == seat
+		if iShot == shooting then
+			table.insert(theirs, if shooting then kick.dive else kick.spot)
+			table.insert(mine, if shooting then kick.spot else kick.dive)
+		end
 	end
-	pick.kick = state.kick
-	return rng:range(0.8, 2), pick
+	local spot = rng:int(1, Rules.SPOTS)
+	if level == "hard" then
+		if #theirs > 0 and rng:float() < READ then
+			spot = lean(theirs, if shooting then -1 else 1, rng)
+		end
+	elseif level == "easy" then
+		if #mine > 0 and rng:float() < REPEAT then
+			spot = mine[#mine]
+		elseif #theirs > 0 and rng:float() < WRONG then
+			spot = lean(theirs, if shooting then 1 else -1, rng)
+		end
+	end
+	return rng:range(0.8, 2), { kick = state.kick, spot = spot }
 end
 
 return Cpu

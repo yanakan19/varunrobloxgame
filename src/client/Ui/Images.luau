@@ -22,6 +22,7 @@ Images.sheets = {
 	["play-map"] = "",
 	["play-pool"] = "",
 	["play-sea"] = "",
+	["play-soil"] = "", -- Tank Duel's ground, a tile that repeats (play-tanks.js)
 	["play-tanks"] = "",
 	["shapes-1"] = "", -- Country Shapes' outlines: 4 x 4 cells of 256 px (shapes.js)
 	["shapes-2"] = "",

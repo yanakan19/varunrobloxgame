@@ -35,7 +35,7 @@ local PLAIN = {
 	["sudden death"] = "Decided in sudden death",
 	["all square"] = "All square after ten each",
 	zero = "Checked out on zero",
-	knockout = "A tank ran out of health",
+	knockout = "A tank ran out of lives",
 	pins = "Most points wins",
 	-- reason Shuffleboard
 	-- reason ColourSort

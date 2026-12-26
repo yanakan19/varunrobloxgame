@@ -105,20 +105,36 @@ return function(t)
 	end
 
 	for name, screen in { phone = PHONE, small = SMALL, pc = PC } do
-		t.test("aim, slide, fire and see the crater: " .. name, function()
+		t.test("aim, set the power, fire and see a life lost: " .. name, function()
 			local s = stage(screen, 1, 1)
-			for _, id in { "Field", "AngleSlider", "PowerSlider", "Fire", "Wind", "Shots", "Hint" } do
+			for _, id in
+				{
+					"Field",
+					"PowerSlider",
+					"Fire",
+					"Wind",
+					"WindBar",
+					"Shots",
+					"Hint",
+					"Obstacle",
+					"Degrees",
+					"Life1_1",
+					"Life2_3",
+				}
+			do
 				inside(s, s.find(id))
 			end
-			for _, id in { "AngleSlider", "PowerSlider", "Fire" } do
+			for _, id in { "PowerSlider", "Fire" } do
 				t.ok(s.find(id).AbsoluteSize.Y >= 44, id .. " is too small")
 			end
+			t.ok(not s.find("AngleSlider"))
 			local zone = s.find("AimZone")
 			local tank = s.find("Tank1")
 			local from = tank.AbsolutePosition + tank.AbsoluteSize * Vector2.new(0.5, 0.54)
 			local w = zone.AbsoluteSize.X
-			s.client:drag({ from, from + Vector2.new(w * 0.3, -w * 0.3) }, 0.3)
+			s.client:drag({ from, from + Vector2.new(w * 0.1, -w * 0.25) }, 0.3)
 			t.eq(#s.sent, 0, "a drag never fires")
+			t.eq(s.find("Degrees").Text, "68°")
 			s.client:shot("tanks_" .. name .. "_aim")
 			local bar = s.find("PowerSlider")
 			local mid = s.middle(bar)
@@ -128,17 +144,21 @@ return function(t)
 			s.client:tap(s.find("Fire"))
 			t.eq(#s.sent, 1)
 			local sent = s.sent[1]
-			t.eq(sent.angle, 45)
+			t.eq(sent.angle, 68)
 			t.ok(s.Rules.validate(s.state, 1, sent, 1))
 			s.world:advance(0.4)
 			t.ok(s.find("Shell"))
-			local before = s.find("Ground").Size
 			local events = s.Rules.apply(s.state, 1, sent, 1)
+			-- as if it had landed on them
+			s.state.hp[2], events[1].damage = 2, { 0, 1 }
 			s.push(events)
 			s.world:advance(events[1].time)
-			t.ok(before and s.find("Banner"))
+			t.eq(s.find("Banner").Text, "Hit them!")
 			inside(s, s.find("Banner"))
 			t.ok(not s.find("Shell"))
+			t.eq(s.find("Life2_3").BackgroundTransparency, 1)
+			t.ok(s.find("Life2_3"):FindFirstChild("Gone").Visible)
+			t.eq(s.find("Life2_2").BackgroundTransparency, 0)
 			s.client:shot("tanks_" .. name .. "_landed")
 
 			-- their shell flies, leaves a faint path, and nothing can be fired meanwhile
@@ -149,12 +169,57 @@ return function(t)
 			t.ok(not s.find("Fire").Active)
 			s.world:advance(theirs[1].time + 1.5)
 			t.ok(s.find("Trail"), "no faint path")
-			t.ok(s.find("Fire").Active)
 			s.client:shot("tanks_" .. name .. "_path")
 			s.client:run(s.view.destroy)
 			t.eq(#s.area:GetChildren(), 0)
 		end)
 	end
+
+	t.test("clouds drift with the wind, and hold still with less movement or once closed", function()
+		for _, still in { false, true } do
+			local s = stage(PHONE, 1, 1, still)
+			s.state.wind = 8
+			s.push({})
+			local cloud = s.find("Cloud1")
+			local before = cloud.Position.X.Scale
+			s.world:advance(2)
+			if still then
+				t.eq(cloud.Position.X.Scale, before)
+			else
+				t.ok(cloud.Position.X.Scale > before)
+				s.client:run(s.view.destroy)
+				local last = cloud.Position.X.Scale
+				s.world:advance(1)
+				t.eq(cloud.Position.X.Scale, last)
+			end
+		end
+	end)
+
+	t.test("each kind of obstacle is drawn, with and without the pictures", function()
+		for _, kind in { "tower", "windmill", "rocks" } do
+			local s = stage(PHONE, 1, 1)
+			s.client:run(s.view.destroy)
+			s.state.block.kind = kind
+			local globals = s.client.ctx.globals
+			local View = s.client:require(s.client.ctx.playerScripts.Client.Games.TankDuelView)
+			s.client:run(function()
+				s.view = View.mount({
+					parent = s.area,
+					seat = 2,
+					state = copy(s.Rules.view(s.state, 2)),
+					act = function() end,
+					now = function()
+						return 0
+					end,
+				})
+				globals.task.wait()
+			end)
+			s.world:advance(0.3)
+			t.eq(s.find("Obstacle"):GetAttribute("Kind"), kind)
+			inside(s, s.find("Obstacle"))
+			s.client:shot("tanks_obstacle_" .. kind)
+		end
+	end)
 
 	t.test("the second seat sees itself on the left; less movement; resync", function()
 		local s = stage(PHONE, 2, 2, true)
@@ -162,7 +227,8 @@ return function(t)
 		t.ok(s.find("Tank1").AbsolutePosition.X < field.AbsolutePosition.X + field.AbsoluteSize.X / 3)
 		s.state.wind = 6
 		s.push({})
-		t.eq(s.find("Wind").Text, "<<  Wind 6")
+		t.eq(s.find("Wind").Text, "Wind 6")
+		t.eq(s.find("Arrow1").Text, "<")
 		s.client:tap(s.find("Fire"))
 		t.eq(#s.sent, 1)
 		t.ok(not s.find("Shell"))
