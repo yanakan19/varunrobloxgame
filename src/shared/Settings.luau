@@ -125,18 +125,18 @@ rounds(1, { 1, 3, 5 }, { "NameThemAll" })
 rounds(6, { 4, 6, 9 }, { "Sudoku" }) -- the grid's size: easy, medium, hard
 
 -- rounds Shuffleboard
--- rounds ColourSort
+rounds(1, { 1, 3 }, { "ColourSort" })
 -- rounds MemoryMatch
 -- rounds Checkers
 -- rounds Reversi
--- rounds Archery
+rounds(3, { 3, 5, 10 }, { "Archery" }) -- turns of three arrows: nine usually
 -- rounds EmojiRiddles
 -- rounds MysteryAnimal
 -- rounds WordBits
 -- rounds WordCross
 -- rounds WordRescue
 -- rounds Minesweeper
--- rounds Knockout
+rounds(1, { 1, 3 }, { "Knockout" })
 -- rounds AirHockey
 -- rounds ReactionDuel
 -- rounds Mancala

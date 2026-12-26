@@ -41,8 +41,8 @@ return function(t)
 				"play-soil",
 				"play-bowling",
 				-- sheet Shuffleboard
-				-- sheet Archery
-				-- sheet Knockout
+				"play-archery",
+				"play-knockout",
 				-- sheet AirHockey
 				-- sheet BlockTower
 			}

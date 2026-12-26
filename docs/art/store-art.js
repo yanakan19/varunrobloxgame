@@ -41,18 +41,18 @@ const games = {
   // two tiles of the periodic table, one in front of the other
   elements: ['#d9663b', () => G('translate(128 82) rotate(10)', R(-44, -52, 88, 104, 14, '#ffd84d', 7)) + G('translate(82 112) rotate(-7)', R(-60, -70, 120, 140, 16, '#fff', 8) + T(-30, -44, 28, '79', K) + T(0, 8, 72, 'Au', K) + R(-36, 44, 72, 12, 6, '#5aa5ff', 4))],
   // tile shuffle: Shuffleboard
-  // tile coloursort: ColourSort
+  coloursort: ['#e86aa6', () => { const nut = (x, y, f) => R(x - 26, y - 14, 52, 28, 9, f, 6) + `<path d="M${x - 12} ${y - 11} V${y + 11} M${x + 12} ${y - 11} V${y + 11}" stroke="${K}" stroke-width="3" opacity=".45"/>`; const bolt = (x, list) => R(x - 7, 40, 14, 130, 7, '#dfe3ea', 6) + R(x - 30, 166, 60, 16, 7, '#fff', 6) + list.map((f, i) => nut(x, 152 - i * 29, f)).join(''); return bolt(38, ['#4b93ff', '#4b93ff', '#4b93ff']) + bolt(100, ['#ffd84d', '#ff5d5d']) + bolt(162, ['#ff5d5d', '#ffd84d', '#ffd84d']) + nut(100, 44, '#4b93ff'); }],
   // tile memory: MemoryMatch
   // tile checkers: Checkers
   // tile reversi: Reversi
-  // tile archery: Archery
+  archery: ['#4fb45a', () => R(58, 150, 12, 36, 4, '#a8672f', 5) + R(130, 150, 12, 36, 4, '#a8672f', 5) + C(100, 100, 74, '#fff', 8) + C(100, 100, 59, '#2b2733', 0) + C(100, 100, 45, '#4b93ff', 0) + C(100, 100, 30, '#ff5d5d', 0) + C(100, 100, 15, '#ffd84d', 4) + G('translate(100 100) rotate(-38)', P('M0 0 H84', 'none', 9) + P('M58 0 L74 -18 L100 -18 L86 0 L100 18 L74 18 Z', '#5aa5ff', 6))],
   // tile emoji: EmojiRiddles
   // tile animal: MysteryAnimal
   // tile bits: WordBits
   // tile wordcross: WordCross
   // tile rescue: WordRescue
   // tile mines: Minesweeper
-  // tile knockout: Knockout
+  knockout: ['#1f8fb8', () => R(22, 46, 140, 130, 18, '#7fc4ec', 7) + R(22, 36, 140, 122, 18, '#e8f8ff', 7) + `<circle cx="92" cy="97" r="30" fill="none" stroke="#9fd2ee" stroke-width="6"/>` + `<path d="M76 118 L122 76" stroke="${K}" stroke-width="9" stroke-linecap="round" stroke-dasharray="1 18"/>` + ball(62, 128, 27, '#4b93ff') + C(62, 128, 10, '#fff', 4) + ball(152, 56, 27, '#ff5d5d') + P('M152 44 L164 56 L152 68 L140 56 Z', '#fff', 4) + `<path d="M166 96 L190 108 M158 108 L174 130" stroke="#fff" stroke-width="7" stroke-linecap="round"/>`],
   // tile airhockey: AirHockey
   // tile reaction: ReactionDuel
   // tile mancala: Mancala

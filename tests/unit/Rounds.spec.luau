@@ -107,18 +107,18 @@ local GAMES = {
 	TankDuel = { 1, 3 },
 	Bowling = { 3, 5, 10 },
 	-- choices Shuffleboard
-	-- choices ColourSort
+	ColourSort = { 1, 3 },
 	-- choices MemoryMatch
 	-- choices Checkers
 	-- choices Reversi
-	-- choices Archery
+	Archery = { 3, 5, 10 },
 	-- choices EmojiRiddles
 	-- choices MysteryAnimal
 	-- choices WordBits
 	-- choices WordCross
 	-- choices WordRescue
 	-- choices Minesweeper
-	-- choices Knockout
+	Knockout = { 1, 3 },
 	-- choices AirHockey
 	-- choices ReactionDuel
 	-- choices Mancala
@@ -135,18 +135,16 @@ local COUNTED = {
 	MiniGolf = true,
 	Bowling = true,
 	-- counted Shuffleboard
-	-- counted ColourSort
 	-- counted MemoryMatch
 	-- counted Checkers
 	-- counted Reversi
-	-- counted Archery
+	Archery = true,
 	-- counted EmojiRiddles
 	-- counted MysteryAnimal
 	-- counted WordBits
 	-- counted WordCross
 	-- counted WordRescue
 	-- counted Minesweeper
-	-- counted Knockout
 	-- counted AirHockey
 	-- counted ReactionDuel
 	-- counted Mancala

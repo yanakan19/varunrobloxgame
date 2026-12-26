@@ -42,7 +42,7 @@ t.test("rounds", function()
 	for _, bad in { 4, "3", 0 / 0, {} } :: { any } do
 		t.ok(not Settings.round("MiniGolf", bad))
 	end
-	t.ok(not Settings.round("ColourSort", 3))
+	t.ok(not Settings.round("Chess", 3))
 	t.eq({ Settings.round("UltimateTicTacToe", 3) }, { true, 3 })
 	t.ok(not Settings.round("UltimateTicTacToe", 5))
 	for id, each in Settings.rounds do

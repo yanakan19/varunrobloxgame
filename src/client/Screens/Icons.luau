@@ -520,7 +520,18 @@ end
 
 -- icon Shuffleboard
 
--- icon ColourSort
+function drawings.ColourSort(root)
+	-- three bolts, their nuts half sorted
+	local bolts = { { "you", "you", "you" }, { "opp", "good", "opp" }, { "good", "good" } }
+	for i, stack in bolts :: { { Theme.Token } } do
+		local x = 22 + (i - 1) * 28
+		box(root, x, 52, 6, 72, "line", 0.5)
+		box(root, x, 89, 26, 8, "quiet", 0.3)
+		for slot, token in stack do
+			box(root, x, 86 - slot * 15, 24, 14, token, 0.25)
+		end
+	end
+end
 
 -- icon MemoryMatch
 
@@ -528,7 +539,17 @@ end
 
 -- icon Reversi
 
--- icon Archery
+function drawings.Archery(root, s)
+	-- the target, and an arrow in the gold
+	dot(root, 50, 50, 88, "card")
+	dot(root, 50, 50, 70, "text")
+	dot(root, 50, 50, 52, "you")
+	dot(root, 50, 50, 34, "opp")
+	dot(root, 50, 50, 16, "accent")
+	box(root, 67, 34, 40, 6, "text", 1, -42)
+	box(root, 81, 21, 18, 16, "you", 0.2, -42)
+	ring(root, 50, 50, 88, "quiet", 2 * s)
+end
 
 -- icon EmojiRiddles
 
@@ -542,7 +563,17 @@ end
 
 -- icon Minesweeper
 
--- icon Knockout
+function drawings.Knockout(root, s)
+	-- a slab of ice, two pucks and one going over the edge
+	box(root, 50, 56, 82, 72, "you", 0.1)
+	box(root, 50, 49, 82, 68, "card", 0.1)
+	dot(root, 30, 64, 24, "you")
+	ring(root, 30, 64, 24, "text", 2 * s)
+	box(root, 52, 48, 22, 5, "you", 0.5, -40)
+	dot(root, 73, 30, 24, "opp")
+	ring(root, 73, 30, 24, "text", 2 * s)
+	box(root, 73, 30, 8, 8, "card", 0, 45)
+end
 
 -- icon AirHockey
 

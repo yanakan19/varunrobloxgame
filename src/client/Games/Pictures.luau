@@ -51,8 +51,16 @@ local pieces: { [string]: Piece } = {
 	keeperOpp = piece("goal", 800, 430, 180, 250),
 }
 -- pieces Shuffleboard
--- pieces Archery
--- pieces Knockout
+pieces.archeryField = piece("archery", 0, 0, 560, 700) -- play-archery.js
+pieces.archeryTarget = piece("archery", 572, 0, 440, 520)
+pieces.archeryBow = piece("archery", 0, 712, 700, 200)
+pieces.archeryArrow = piece("archery", 720, 540, 48, 400)
+pieces.archeryYou = piece("archery", 800, 540, 100, 100)
+pieces.archeryOpp = piece("archery", 912, 540, 100, 100)
+pieces.iceSlab = piece("knockout", 0, 0, 640, 690) -- Knockout (play-knockout.js)
+pieces.iceWater = piece("knockout", 0, 700, 320, 320)
+pieces.puckYou = piece("knockout", 660, 0, 200, 200)
+pieces.puckOpp = piece("knockout", 660, 210, 200, 200)
 -- pieces AirHockey
 -- pieces BlockTower
 pieces.worldMap = piece("map", 0, 0, 1024, 512) -- Map Pin's world (map.js)

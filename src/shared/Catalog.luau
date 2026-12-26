@@ -134,7 +134,7 @@ local games: { Types.GameInfo } = {
 		howTo = {
 			"Tap a bolt to lift its top nuts, then tap another to move them.",
 			"Nuts only go on the same colour or an empty bolt.",
-			"Solve more puzzles than they do.",
+			"Most puzzles in two minutes wins, then most full bolts.",
 		},
 	},
 	{
@@ -317,9 +317,9 @@ local games: { Types.GameInfo } = {
 		best = "high",
 		unit = "points",
 		howTo = {
-			"Drag to aim, and let go to shoot.",
+			"Pull down to aim, and let go to shoot.",
 			"The wind pushes your arrow sideways.",
-			"Most points after nine arrows wins.",
+			"Three arrows a turn. Most points wins.",
 		},
 	},
 	{
@@ -386,9 +386,9 @@ local games: { Types.GameInfo } = {
 		category = "arcade",
 		blurb = "Push them off the edge",
 		howTo = {
-			"You both aim your pucks, then they all go at once.",
-			"Knock theirs off the platform and stay on yourself.",
-			"The platform shrinks every round.",
+			"Drag from each of your pucks to where it should slide.",
+			"Press Ready. All pucks go at once: knock theirs off the ice.",
+			"The ice outside the line breaks off after each go.",
 		},
 	},
 	{

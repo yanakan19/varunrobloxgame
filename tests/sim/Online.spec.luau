@@ -29,18 +29,17 @@ return function(t)
 		{ "OddOneOut", "ElementSymbols" },
 		{ "Backwords" },
 		-- group Shuffleboard
-		-- group ColourSort
+		{ "ColourSort" },
 		-- group MemoryMatch
 		-- group Checkers
 		-- group Reversi
-		-- group Archery
+		{ "Archery", "Knockout" },
 		-- group EmojiRiddles
 		-- group MysteryAnimal
 		-- group WordBits
 		-- group WordCross
 		-- group WordRescue
 		-- group Minesweeper
-		-- group Knockout
 		-- group AirHockey
 		-- group ReactionDuel
 		-- group Mancala

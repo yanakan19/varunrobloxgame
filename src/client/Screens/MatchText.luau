@@ -38,18 +38,23 @@ local PLAIN = {
 	knockout = "A tank ran out of lives",
 	pins = "Most points wins",
 	-- reason Shuffleboard
-	-- reason ColourSort
+	bolts = "Most bolts finished",
 	-- reason MemoryMatch
 	-- reason Checkers
 	-- reason Reversi
-	-- reason Archery
+	arrows = "Most points wins",
+	tens = "More tens breaks the tie",
+	level = "Level on points and tens",
 	-- reason EmojiRiddles
 	-- reason MysteryAnimal
 	-- reason WordBits
 	-- reason WordCross
 	-- reason WordRescue
 	-- reason Minesweeper
-	-- reason Knockout
+	["pushed off"] = "Knocked off the ice",
+	["all off"] = "Everyone fell off",
+	["most pucks"] = "Most pucks left",
+	["level pucks"] = "Level on pucks",
 	-- reason AirHockey
 	-- reason ReactionDuel
 	-- reason Mancala
