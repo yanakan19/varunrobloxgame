@@ -40,9 +40,10 @@ local function choose(cups: { Rules.Cup }, level: string, rng: any): Rules.Cup
 	return rng:pick(choices)
 end
 
-function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, _now: number): (number, any?)
+function Cpu.next(state: Rules.State, seat: number, level: string, rng: any, now: number): (number, any?)
 	local cups = state.racks[3 - seat]
-	local wait = rng:range(0.9, 1.8)
+	-- Never before the cups have come to rest.
+	local wait = math.max(rng:range(0.9, 1.8), state.settled - now + 0.1)
 	local cup = choose(cups, level, rng)
 	local x, y = Physics.flickAt(cup.x, cup.y)
 	-- A thinning rack gets more care, or the last cups would take for ever.
