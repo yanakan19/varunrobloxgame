@@ -1,0 +1,488 @@
+diff --git a/src/client/Games/AirHockeyView.luau b/src/client/Games/AirHockeyView.luau
+index cc5b022..27b2c02 100644
+--- a/src/client/Games/AirHockeyView.luau
++++ b/src/client/Games/AirHockeyView.luau
+@@ -1,7 +1,8 @@
+ --!strict
+ -- Air Hockey from above, your end always at the bottom. Your mallet follows your
+--- finger at once; the puck is worked out here from the server's last settled one
+--- and eased over when the server knows better.
++-- finger at once; the puck is worked out here from the server's last settled one.
++-- When the server knows better the drawn puck glides there, never jumps, and it is
++-- never drawn inside a mallet, so every hit is seen at the mallet's edge.
+ local ReplicatedStorage = game:GetService("ReplicatedStorage")
+ local RunService = game:GetService("RunService")
+ local UserInputService = game:GetService("UserInputService")
+@@ -19,8 +20,12 @@ local Types = require(ReplicatedStorage.Shared.Types)
+ local WIDTH, LENGTH = Physics.WIDTH, Physics.LENGTH
+ local RAIL = 10 -- pixels
+ local LIFT = 0.09 -- a finger's mallet sits this far above it, so it can be seen
+-local EASE = 0.09 -- seconds for a correction to mostly fade
+-local SNAP = 0.4 -- a correction this big is a serve, not a slip
++local GLIDE = Physics.PUCK_SPEED * 1.6 -- the drawn puck's fastest, to catch up
++local LOST = 1.2 -- this far out (back from another app) it is simply redrawn
++local REACH = Physics.PUCK + Physics.MALLET
++local NEAR = REACH + 0.05 -- close enough to a mallet to be touching it on screen
++local WAIT = 0.25 -- seconds a late hit's flash waits for the puck to get there
++local FLASH = 0.14 -- seconds it shows
+ 
+ local View = {}
+ 
+@@ -38,7 +43,10 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
+ 	local tx, ty = x, y -- and where the finger wants it
+ 	local sentX, sentY, sentAt = x, y, -math.huge
+ 	local holding: InputObject? = nil
+-	local offX, offY = 0, 0 -- what is left of the last correction
++	local dx, dy = 0, 0 -- where the puck is drawn
++	local drawn = false -- whether it was on screen last frame
++	local struck: number? = nil -- since when a hit is waiting to be flashed
++	local flashUntil = 0
+ 	local theirX, theirY: number? = 0, nil
+ 	local lastHits = predict.base.hits
+ 	local noteUntil = 0
+@@ -150,6 +158,13 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
+ 		puck = body
+ 	end
+ 
++	local squash = Kit.new("UIScale", { Parent = puck })
++	-- one ring, shown for a moment where a mallet meets the puck
++	local impact = dot("Impact", Physics.PUCK * 0.9, "card", board, 6)
++	impact.BackgroundTransparency = 0.25
++	impact.Visible = false
++	Kit.new("UIStroke", { Thickness = 3, Theme = { Color = "accent" }, Parent = impact })
++
+ 	local note = Kit.text("", Theme.Size.Title, {
+ 		Name = "Note",
+ 		AnchorPoint = Vector2.new(0.5, 0.5),
+@@ -244,6 +259,94 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
+ 		end
+ 	end
+ 
++	-- A point for the puck that is outside the mallet at (mx, my). Meeting it head
++	-- on it slips to one side, or it would sit there with the truth behind.
++	local function clear(px: number, py: number, mx: number, my: number, step: number): (number, number)
++		local ax, ay = px - mx, py - my
++		local d = math.sqrt(ax * ax + ay * ay)
++		if d >= REACH then
++			return px, py
++		end
++		local nx, ny = 0, if my < LENGTH / 2 then 1 else -1
++		if d > 1e-6 then
++			nx, ny = ax / d, ay / d
++		end
++		-- the side it is already on, so it never flips across the mallet
++		local side = if nx > 1e-3 then 1 elseif nx < -1e-3 then -1 elseif mx < WIDTH / 2 then 1 else -1
++		if step > 0 and math.abs(nx) < 0.15 then
++			nx += side * step / REACH
++			local long = math.sqrt(nx * nx + ny * ny)
++			nx, ny = nx / long, ny / long
++		end
++		local r = Physics.PUCK
++		px, py = mx + nx * REACH, my + ny * REACH
++		-- pinned on a rail, it goes along the rail instead
++		if px < r or px > WIDTH - r then
++			px = math.clamp(px, r, WIDTH - r)
++			local rise = math.sqrt(math.max(0, REACH * REACH - (px - mx) ^ 2))
++			py = my + (if ny < 0 then -rise else rise)
++		end
++		if (py < r or py > LENGTH - r) and math.abs(px - WIDTH / 2) > Physics.GOAL / 2 then
++			py = math.clamp(py, r, LENGTH - r)
++			local run = math.sqrt(math.max(0, REACH * REACH - (py - my) ^ 2))
++			px = mx + side * run
++		end
++		return px, py
++	end
++
++	-- Moves the drawn puck towards `head` and keeps it off both mallets.
++	local function glide(head: Physics.Puck, delta: number)
++		local ax, ay = head.x - dx, head.y - dy
++		local far = math.sqrt(ax * ax + ay * ay)
++		-- a serve is put down where it goes; everything else is a slide
++		local served = head.vx == 0
++			and head.vy == 0
++			and head.x == 0.5
++			and (head.y == 0.5 or head.y == LENGTH - 0.5)
++		if not drawn or served or far > LOST then
++			dx, dy = head.x, head.y
++			return
++		end
++		local most = GLIDE * delta
++		local wantX, wantY = head.x, head.y
++		if far > most then
++			wantX, wantY = dx + ax * most / far, dy + ay * most / far
++		end
++		wantX, wantY = clear(wantX, wantY, theirX, theirY :: number, most)
++		dx, dy = clear(wantX, wantY, x, y, most)
++	end
++
++	-- A hit is flashed once the drawn puck has reached the mallet that made it.
++	local function flash()
++		local now = os.clock()
++		if impact.Visible and now > flashUntil then
++			impact.Visible = false
++			squash.Scale = 1
++		end
++		local since = struck
++		if not since then
++			return
++		end
++		local mx, my = x, y
++		if (theirX - dx) ^ 2 + (theirY :: number - dy) ^ 2 < (x - dx) ^ 2 + (y - dy) ^ 2 then
++			mx, my = theirX, theirY :: number
++		end
++		local ax, ay = dx - mx, dy - my
++		local d = math.max(1e-6, math.sqrt(ax * ax + ay * ay))
++		if d > NEAR and now - since < WAIT then
++			return
++		end
++		struck = nil
++		Sound.play("place")
++		if Motion.reduced() then
++			return
++		end
++		impact.Position = show(mx + ax / d * Physics.MALLET, my + ay / d * Physics.MALLET)
++		impact.Visible = true
++		squash.Scale = 1.2
++		flashUntil = now + FLASH
++	end
++
+ 	local function frame(delta: number)
+ 		local now = ctx.now()
+ 		if note.Visible and os.clock() > noteUntil then
+@@ -252,10 +355,10 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
+ 		local live: Physics.Key? = nil
+ 		if now >= 0 and not over then
+ 			local step = Physics.MALLET_SPEED * delta
+-			local dx, dy = tx - x, ty - y
+-			local far = math.sqrt(dx * dx + dy * dy)
++			local ax, ay = tx - x, ty - y
++			local far = math.sqrt(ax * ax + ay * ay)
+ 			if far > step then
+-				x, y = x + dx * step / far, y + dy * step / far
++				x, y = x + ax * step / far, y + ay * step / far
+ 			else
+ 				x, y = tx, ty
+ 			end
+@@ -270,40 +373,41 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
+ 			end
+ 		end
+ 
+-		local head = predict:head(math.max(now, 0), live)
+-		local fade = math.exp(-delta / EASE)
+-		offX, offY = offX * fade, offY * fade
+-		place(puck, show(head.x + offX, head.y + offY))
+-		puck.Visible = head.goalAt < 0 or head.n - head.goalAt < Physics.COUNT / 4
+-		if head.hits > lastHits then
+-			Sound.play("place")
+-		end
+-		lastHits = head.hits
+-
++		-- Their mallet slides between the points they sent, no faster than it can go.
+ 		local ox, oy = Physics.mallet(predict.keys[them], math.max(now, 0))
+-		if theirY == nil or Motion.reduced() then
++		if theirY == nil then
+ 			theirX, theirY = ox, oy
+ 		else
++			local ax, ay = ox - theirX, oy - (theirY :: number)
++			local far = math.sqrt(ax * ax + ay * ay)
+ 			local u = math.min(1, delta * 20)
+-			theirX += (ox - theirX) * u
+-			theirY += (oy - (theirY :: number)) * u
++			if far * u > Physics.MALLET_SPEED * delta then
++				u = Physics.MALLET_SPEED * delta / far
++			end
++			theirX += ax * u
++			theirY += ay * u
++		end
++
++		local head = predict:head(math.max(now, 0), live)
++		local seen = head.goalAt < 0 or head.n - head.goalAt < Physics.COUNT / 4
++		glide(head, delta)
++		drawn = seen
++		if head.hits > lastHits and seen and os.clock() > flashUntil then
++			struck = struck or os.clock()
+ 		end
++		lastHits = head.hits
++
++		place(puck, show(dx, dy))
++		puck.Visible = seen
+ 		place(other, show(theirX, theirY :: number))
+ 		place(mine, show(x, y))
++		flash()
+ 	end
+ 	frame(0)
+ 	maid:add(RunService.Heartbeat:Connect(frame))
+ 
+ 	local function adopt(state: any)
+-		local t = math.max(ctx.now(), 0)
+-		local before = predict:head(t)
+ 		predict:adopt(state)
+-		local after = predict:head(t)
+-		offX += before.x - after.x
+-		offY += before.y - after.y
+-		if offX * offX + offY * offY > SNAP * SNAP then
+-			offX, offY = 0, 0
+-		end
+ 		over = state.done == true
+ 		if state.score[seat] > score[seat] then
+ 			say("Goal!", "you")
+@@ -319,7 +423,7 @@ function View.mount(ctx: Types.ViewContext): Types.GameView
+ 		update = function(state: any, events: { Types.Event })
+ 			for _, event in events do
+ 				if event.kind == "resync" then
+-					offX, offY = 0, 0
++					drawn = false
+ 				end
+ 			end
+ 			adopt(state)
+diff --git a/tests/sim/AirHockey.spec.luau b/tests/sim/AirHockey.spec.luau
+index 0e912d0..b8a908b 100644
+--- a/tests/sim/AirHockey.spec.luau
++++ b/tests/sim/AirHockey.spec.luau
+@@ -19,10 +19,15 @@ return function(t)
+ 		return out
+ 	end
+ 
+-	local function stage(screen, seat, theme, pictures)
++	local function stage(screen, seat, theme, pictures, reducedMotion)
+ 		local world = t.World.new()
+ 		local server = world:startServer()
+-		local client = server:join({ UserId = 7, Name = "Tester", viewport = screen.viewport })
++		local client = server:join({
++			UserId = 7,
++			Name = "Tester",
++			viewport = screen.viewport,
++			reducedMotion = reducedMotion,
++		})
+ 		world:advance(3)
+ 		local globals = client.ctx.globals
+ 		local shared = globals.game:GetService("ReplicatedStorage").Shared
+@@ -76,9 +81,9 @@ return function(t)
+ 			return object.AbsolutePosition + object.AbsoluteSize / 2
+ 		end
+ 		function s.run(seconds)
+-			for _ = 1, math.floor(seconds * 30) do
+-				s.now += 1 / 30
+-				world:advance(1 / 30)
++			for _ = 1, math.floor(seconds * 60) do
++				s.now += 1 / 60
++				world:advance(1 / 60)
+ 			end
+ 		end
+ 		return s
+@@ -135,6 +140,190 @@ return function(t)
+ 		s.client:shot("airhockey-pictures")
+ 	end)
+ 
++	local GLIDE_DEBUG = 3.57
++	local Physics -- of the last stage
++	local function centre(object)
++		return object.AbsolutePosition + object.AbsoluteSize / 2
++	end
++
++	-- Records what is on screen after every frame. A serve may move the puck at
++	-- once; anything else must be a glide, and it never goes inside a mallet.
++	local function watch(client, root)
++		local seen = { frames = 0, worst = 0, inside = 0, moved = 0, flashes = 0 }
++		client:run(function()
++			local RunService = game:GetService("RunService")
++			local last = nil
++			local lit = false
++			RunService.Heartbeat:Connect(function(delta)
++				local function find(name)
++					return client:find(function(x)
++						return x.Name == name and (not root or x:IsDescendantOf(root()))
++					end)
++				end
++				local puck, mine, theirs, board = find("Puck"), find("Mine"), find("Theirs"), find("Table")
++				if not (puck and mine and theirs and board) then
++					last = nil
++					return
++				end
++				local unit = board.AbsoluteSize.X
++				local p = centre(puck)
++				seen.frames += 1
++				for _, mallet in { mine, theirs } do
++					local reach = puck.AbsoluteSize.X / 2 + mallet.AbsoluteSize.X / 2
++					seen.inside = math.max(seen.inside, (reach - (centre(mallet) - p).Magnitude) / unit)
++				end
++				if last then
++					local u = (p.X - board.AbsolutePosition.X) / unit
++					local v = (p.Y - board.AbsolutePosition.Y) / board.AbsoluteSize.Y
++					local served = math.abs(u - 0.5) < 0.02
++						and (math.abs(v - 0.3125) < 0.02 or math.abs(v - 0.6875) < 0.02)
++					local step = (p - last).Magnitude / unit
++					if not served and delta > 0 then
++						seen.worst = math.max(seen.worst, step / delta)
++						if step / delta > GLIDE_DEBUG then
++							local b = board.AbsolutePosition
++							local function w(o)
++								local c = centre(o) - b
++								return string.format("(%.3f,%.3f)", c.X / unit, c.Y / unit)
++							end
++							local l = last - b
++							print("DBG", step / delta, delta, string.format("from (%.3f,%.3f)", l.X/unit, l.Y/unit), "to", w(puck), "mine", w(mine), "their", w(theirs))
++						end
++					end
++					if step > 0.001 then
++						seen.moved += 1
++					end
++				end
++				last = p
++				local flash = find("Impact")
++				if flash and not lit then
++					seen.flashes += 1
++				end
++				lit = flash ~= nil
++			end)
++		end)
++		return seen
++	end
++
++	-- The fastest the puck is ever drawn going, in table widths a second.
++	local GLIDE = 2.2 * 1.6 + 0.05
++
++	-- Their swing, which the server hears of `late` seconds after it was made.
++	local function lateHit(seat, late, reducedMotion)
++		local s = stage(SCREENS[2], seat, "light", true, reducedMotion)
++		Physics = s.client:require(s.client.ctx.globals.game:GetService("ReplicatedStorage").Shared.Games.AirHockey.Physics)
++		local them = 3 - seat
++		local far = if them == 1 then 1 else -1 -- from their goal towards the middle
++		local base = s.state.base
++		base.x, base.y = 0.5, if them == 1 then 0.5 else 1.1
++		base.vx, base.vy = 0.05, 0
++		base.side, base.sideAt = them, 0
++		local function push()
++			local view = copy(s.Rules.view(s.state, seat))
++			s.client:run(function()
++				s.view.update(view, {})
++			end)
++		end
++		local behind = base.y - far * 0.3
++		s.state.keys[them] = { { t = -100, x = 0.5, y = behind } }
++		push()
++		local seen = watch(s.client, function()
++			return s.area
++		end)
++		s.run(1)
++		local struck = s.now
++		s.run(late)
++		table.insert(s.state.keys[them], { t = struck, x = 0.5, y = behind + far * 0.3 })
++		push()
++		s.run(0.8)
++		return s, seen
++	end
++
++	t.test("between words from the server the puck glides", function()
++		local s = stage(SCREENS[2], 1, "light", true)
++		s.state.base.vx, s.state.base.vy = 0.3, 0.8
++		s.client:run(function()
++			s.view.update(copy(s.Rules.view(s.state, 1)), {})
++		end)
++		local seen = watch(s.client, function()
++			return s.area
++		end)
++		s.run(1)
++		t.ok(seen.moved >= seen.frames - 2, `moved in {seen.moved} of {seen.frames}`)
++		t.ok(seen.worst <= GLIDE, "jumped: " .. seen.worst)
++	end)
++
++	t.test("a hit heard of late is shown as a glide off the mallet, in both seats", function()
++		for seat = 1, 2 do
++			for _, late in { 0.1, 0.25, 0.38 } do
++				local s, seen = lateHit(seat, late)
++				local tag = `seat {seat}, {late}s late: `
++				t.ok(seen.worst <= GLIDE, tag .. "jumped at " .. seen.worst)
++				t.ok(seen.inside <= 0.012, tag .. "inside a mallet by " .. seen.inside)
++				t.ok(seen.flashes >= 1, tag .. "no flash")
++				t.ok(not s.find("Impact"), tag .. "the flash stayed")
++				-- and it ends where the server says it is
++				local board = s.find("Table")
++				local head = s.client:require(
++					s.client.ctx.globals.game:GetService("ReplicatedStorage").Shared.Games.AirHockey.Predict
++				).new(seat, s.Rules.view(s.state, seat))
++				local puck = head:head(s.now)
++				local u = if seat == 1 then puck.x else 1 - puck.x
++				local v = if seat == 1 then 1 - puck.y / 1.6 else puck.y / 1.6
++				local want = board.AbsolutePosition + board.AbsoluteSize * Vector2.new(u, v)
++				local off = (s.centre("Puck") - want).Magnitude / board.AbsoluteSize.X
++				t.ok(off < 0.02, tag .. "ended away from the truth by " .. off)
++			end
++		end
++	end)
++
++	t.test("less movement: the hit is not flashed", function()
++		local _, seen = lateHit(1, 0.25, true)
++		t.eq(seen.flashes, 0)
++		t.ok(seen.worst <= GLIDE, "jumped: " .. seen.worst)
++	end)
++
++	t.test("a computer match glides and hits", function()
++		local world = t.World.new({ pictures = true })
++		local server = world:startServer()
++		local c = server:join({ UserId = 1, Name = "Robin", viewport = Vector2.new(390, 844) })
++		world:advance(3)
++		local scripts = c.ctx.playerScripts.Client
++		local Store = c:require(scripts.Core.Store)
++		local Session = c:require(scripts.Core.Session)
++		local Match = c:require(scripts.Screens.Match)
++		local app = { overlay = c.gui, versus = {} }
++		function app.warmupKind()
++			return nil
++		end
++		function app.roomCode()
++			return nil
++		end
++		for _, name in { "mainMenu", "closeMatch", "react", "rematch", "changeGame", "changeOpponent" } do
++			app[name] = function() end
++		end
++		c:run(function()
++			local settings = table.clone(Store.get("settings"))
++			settings.howToSeen = { AirHockey = true }
++			Store.set("settings", settings)
++			Match.open(app, Session.cpu("AirHockey", "hard"), nil)
++		end)
++		world:advance(3.2)
++		local seen = watch(c)
++		for _ = 1, 20 do
++			local puck, mine = c:find({ Name = "Puck" }), c:find({ Name = "Mine" })
++			if puck and mine then
++				c:drag({ centre(mine), centre(puck) + Vector2.new(0, 40), centre(puck) - Vector2.new(0, 20) }, 0.4)
++			end
++			world:advance(0.5)
++		end
++		t.ok(seen.frames > 300, "frames " .. seen.frames)
++		t.ok(seen.worst <= GLIDE, "jumped: " .. seen.worst)
++		t.ok(seen.inside <= 0.012, "inside a mallet by " .. seen.inside)
++		t.ok(seen.flashes > 0, "no hit was flashed")
++		c:shot("airhockey-cpu")
++	end)
++
+ 	-- The whole game: two screens, the server, and fingers dragging.
+ 	t.test("two people play over 150 ms with jitter", function()
+ 		local world = t.World.new({ latency = 0.15 })
+@@ -173,10 +362,9 @@ return function(t)
+ 		call(2, "RoomJoin", { code = room.code })
+ 		world:advance(8)
+ 
++		local seen = { watch(clients[1]), watch(clients[2]) }
++
+ 		-- Each finger goes after the puck it can see.
+-		local function centre(object)
+-			return object.AbsolutePosition + object.AbsoluteSize / 2
+-		end
+ 		for turn = 1, 24 do
+ 			local i = 1 + turn % 2
+ 			local client = clients[i]
+@@ -192,6 +380,11 @@ return function(t)
+ 				clients[2]:shot("airhockey-match-small")
+ 			end
+ 		end
++		for i = 1, 2 do
++			t.ok(seen[i].worst <= GLIDE, `seat {i} jumped: {seen[i].worst}`)
++			t.ok(seen[i].inside <= 0.012, `seat {i} inside a mallet by {seen[i].inside}`)
++			t.ok(seen[i].flashes > 0, `seat {i} saw no hit flashed`)
++		end
+ 		local seconds = 24 * 0.7
+ 		t.ok(updates[1] > 0 and updates[1] / seconds <= 20, "updates " .. updates[1] / seconds)
+ 		world:advance(125, { dt = 0.05 })
