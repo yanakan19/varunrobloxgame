@@ -37,6 +37,23 @@ local PLAIN = {
 	zero = "Checked out on zero",
 	knockout = "A tank ran out of health",
 	pins = "Most points wins",
+	-- reason Shuffleboard
+	-- reason ColourSort
+	-- reason MemoryMatch
+	-- reason Checkers
+	-- reason Reversi
+	-- reason Archery
+	-- reason EmojiRiddles
+	-- reason MysteryAnimal
+	-- reason WordBits
+	-- reason WordCross
+	-- reason WordRescue
+	-- reason Minesweeper
+	-- reason Knockout
+	-- reason AirHockey
+	-- reason ReactionDuel
+	-- reason Mancala
+	-- reason BlockTower
 	tiles = "Most tiles wins",
 	checkmate = "Checkmate",
 	stalemate = "Stalemate: no legal moves",

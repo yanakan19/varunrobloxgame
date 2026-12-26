@@ -28,6 +28,23 @@ return function(t)
 		{ "Sudoku", "Bowling" },
 		{ "OddOneOut", "ElementSymbols" },
 		{ "Backwords" },
+		-- group Shuffleboard
+		-- group ColourSort
+		-- group MemoryMatch
+		-- group Checkers
+		-- group Reversi
+		-- group Archery
+		-- group EmojiRiddles
+		-- group MysteryAnimal
+		-- group WordBits
+		-- group WordCross
+		-- group WordRescue
+		-- group Minesweeper
+		-- group Knockout
+		-- group AirHockey
+		-- group ReactionDuel
+		-- group Mancala
+		-- group BlockTower
 	}
 
 	local function play(IDS)

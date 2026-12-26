@@ -50,6 +50,11 @@ local pieces: { [string]: Piece } = {
 	keeperYou = piece("goal", 600, 350, 180, 250),
 	keeperOpp = piece("goal", 800, 350, 180, 250),
 }
+-- pieces Shuffleboard
+-- pieces Archery
+-- pieces Knockout
+-- pieces AirHockey
+-- pieces BlockTower
 pieces.worldMap = piece("map", 0, 0, 1024, 512) -- Map Pin's world (map.js)
 pieces.laneArt = piece("bowling", 0, 0, 600, 960)
 pieces.pin = piece("bowling", 620, 0, 120, 270)

@@ -518,6 +518,40 @@ function drawings.TankDuel(root, s)
 	dot(root, 67, 28, 13, "text")
 end
 
+-- icon Shuffleboard
+
+-- icon ColourSort
+
+-- icon MemoryMatch
+
+-- icon Checkers
+
+-- icon Reversi
+
+-- icon Archery
+
+-- icon EmojiRiddles
+
+-- icon MysteryAnimal
+
+-- icon WordBits
+
+-- icon WordCross
+
+-- icon WordRescue
+
+-- icon Minesweeper
+
+-- icon Knockout
+
+-- icon AirHockey
+
+-- icon ReactionDuel
+
+-- icon Mancala
+
+-- icon BlockTower
+
 function drawings.Filler(root)
 	local rows: { { Theme.Token } } = {
 		{ "near", "good", "well", "opp" },

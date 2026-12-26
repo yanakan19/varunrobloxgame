@@ -124,6 +124,24 @@ rounds(1, { 1 }, { "Chess" })
 rounds(1, { 1, 3, 5 }, { "NameThemAll" })
 rounds(6, { 4, 6, 9 }, { "Sudoku" }) -- the grid's size: easy, medium, hard
 
+-- rounds Shuffleboard
+-- rounds ColourSort
+-- rounds MemoryMatch
+-- rounds Checkers
+-- rounds Reversi
+-- rounds Archery
+-- rounds EmojiRiddles
+-- rounds MysteryAnimal
+-- rounds WordBits
+-- rounds WordCross
+-- rounds WordRescue
+-- rounds Minesweeper
+-- rounds Knockout
+-- rounds AirHockey
+-- rounds ReactionDuel
+-- rounds Mancala
+-- rounds BlockTower
+
 -- Games with a choice of length. A game not listed has only one.
 Settings.rounds = byGame
 
